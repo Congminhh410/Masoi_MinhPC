@@ -61,13 +61,13 @@ export function createGame(
 
 /** Next step after an announcement, a result or a last-words turn. */
 function settle(state: GameState): void {
-  const next = state.queue[0];
-  if (next && !state.unannounced.includes(next.id)) {
-    state.phase = 'lastWords';
-    return;
-  }
+  // Announce first: the next speaker's target grid already leaves out the newly dead.
   if (state.unannounced.length > 0) {
     announceDeaths(state, 'extra');
+    return;
+  }
+  if (state.queue.length > 0) {
+    state.phase = 'lastWords';
     return;
   }
 

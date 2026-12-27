@@ -146,7 +146,7 @@ function NightTurn({ view, seat, mine, dispatch, title }: NightScreenProps & { t
       <TimerBar left={left} seconds={view.timers.night} />
       <Heading>{text.yourTurn(name(seat))}</Heading>
       {showsLovers && <Notice kind="warn">{loverId === null ? text.noLover : text.lover(name(loverId))}</Notice>}
-      <div className="card info" role="status">
+      <div className="card info night" role="status">
         <b>{heading}</b>
         <p>{first}</p>
         <p>{second}</p>

@@ -486,14 +486,23 @@ describe('GĐ-5 Hunter and death chains', () => {
     expect(errorOf(state, { type: 'lastWords', actorId: 3, shot: 6, heir: 5 })).toBe('badTarget');
     state = lastWords(state, 3, 6, 7);
     expect(state.mayorId).toBe(7);
-    // The new death stays hidden until it is announced.
-    expect(publicView(state).players[6]!.alive).toBe(true);
-    expect(state.queue[0]!.id).toBe(5);
-    state = lastWords(state, 5);
+    // The shot is announced before anybody else takes the phone.
     expect(publicView(state).announcement).toEqual({ kind: 'extra', deaths: [6] });
     expect(publicView(state).players[6]!.alive).toBe(false);
-    state = lastWords(next(state), 6);
+    state = lastWords(next(state), 5);
+    state = lastWords(state, 6);
     expect(state).toMatchObject({ phase: 'night', night: 2 });
+  });
+
+  it('announces a shot before the next last-words turn, so the targets do not expose the Hunter', () => {
+    let state = next(playNight(started(BASE), { wolf: HUNTER, poison: V2 }));
+    state = lastWords(state, HUNTER, V1);
+    expect(state.phase).toBe('dawn');
+    expect(publicView(state).announcement).toEqual({ kind: 'extra', deaths: [V1] });
+    expect(publicView(state).players[V1]!.alive).toBe(false);
+    state = next(state);
+    expect(state.phase).toBe('lastWords');
+    expect(publicView(state).waitingFor).toEqual([V1]);
   });
 
   it('lets an heir who dies in the same chain name the next Mayor', () => {
