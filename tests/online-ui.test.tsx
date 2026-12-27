@@ -347,6 +347,21 @@ describe('lobby screens', () => {
     expect(content).not.toContain('Phù thủy');
   });
 
+  it('keeps the role summary in step with the cards and the players', async () => {
+    const code = await createRoom(3);
+    await press('Roles');
+    const total = () => screen.getByRole('region', { name: 'Tổng hợp vai' }).querySelector('.row')!.textContent;
+    expect(total()).toBe('4/4 láĐủ');
+    await press('Bớt Dân thường');
+    expect(total()).toBe('3/4 láThiếu 1 lá');
+    await act(async () => {
+      expect(await post(uid(4), { op: 'join', code, name: 'P4' })).toEqual({ ok: true });
+    });
+    expect(total()).toBe('3/5 láThiếu 2 lá');
+    await press('Dùng lại gợi ý');
+    expect(total()).toBe('5/5 láĐủ');
+  });
+
   it('closes the room when the host leaves', async () => {
     const code = await createRoom(1);
     await press('Thoát');

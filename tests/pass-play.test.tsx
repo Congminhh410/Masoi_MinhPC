@@ -1114,6 +1114,47 @@ describe('setup and sheets', () => {
     expect(find('Bớt Kẻ chán đời')!.disabled).toBe(true);
   });
 
+  it('sums up the picked roles above the role cards', () => {
+    render(<App rng={seededRng(1)} />);
+    press('Ván mới');
+    press('Tiếp: chia vai');
+    const summary = () => screen.getByRole('region', { name: 'Tổng hợp vai' });
+    const total = () => summary().querySelector('.row')!.textContent;
+    const picked = () => [...summary().querySelectorAll('.picked span')].map((node) => node.textContent!);
+    const teams = () => [...summary().querySelectorAll('.teams span')].map((node) => node.textContent!);
+    const teamSum = () => teams().reduce((sum, line) => sum + Number(line.split(': ')[1]), 0);
+
+    const firstCard = button(`Bớt ${ROLES[ROLE_IDS[0]!].name}`);
+    expect(summary().compareDocumentPosition(firstCard) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const suggested = picked();
+    const suggestedTeams = teams();
+    expect(total()).toBe('8/8 láĐủ');
+    expect(suggested).toContain('Tiên tri × 1');
+    expect(suggestedTeams[2]).toBe('Phe độc lập: 0');
+    expect(teamSum()).toBe(8);
+
+    tap('Thêm Kẻ chán đời');
+    expect(total()).toBe('9/8 láThừa 1 lá');
+    expect(picked()).toContain('Kẻ chán đời × 1');
+    expect(teams()[2]).toBe('Phe độc lập: 1');
+    expect(teamSum()).toBe(9);
+    tap('Bớt Dân thường');
+    expect(total()).toBe('8/8 láĐủ');
+    expect(teamSum()).toBe(8);
+
+    tap('Dùng lại gợi ý');
+    expect(picked()).toEqual(suggested);
+    expect(teams()).toEqual(suggestedTeams);
+
+    for (const role of ROLE_IDS) {
+      const less = button(`Bớt ${ROLES[role].name}`);
+      while (!less.disabled) fireEvent.click(less);
+    }
+    expect(total()).toBe('0/8 láThiếu 8 lá');
+    expect(picked()).toEqual(['Chưa chọn vai nào']);
+    expect(teams()).toEqual(['Phe Ma sói: 0', 'Phe Dân làng: 0', 'Phe độc lập: 0']);
+  });
+
   it('closes a sheet with Esc, keeps Tab inside and asks before quitting', () => {
     startGame();
     tap('Nhật ký');

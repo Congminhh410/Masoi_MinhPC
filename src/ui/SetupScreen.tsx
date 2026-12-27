@@ -14,7 +14,7 @@ import {
 import type { GameConfig, HouseRules, RoleCounts, RoleId, Timers } from '../engine';
 import { WikiButton } from './InfoSheets';
 import { Heading, Notice, Shell } from './components';
-import { T, setupErrorText } from './text';
+import { T, TEAM_NAMES, setupErrorText } from './text';
 
 export interface SetupDraft {
   names: string[];
@@ -167,6 +167,36 @@ interface RolesStepProps extends StepProps {
   counts: RoleCounts;
 }
 
+/** What is picked so far, pinned above the role cards. */
+function RoleSummary({ playerCount, counts }: Pick<RolesStepProps, 'playerCount' | 'counts'>) {
+  const picked = ROLE_IDS.filter((role) => counts[role] > 0);
+  const sum = (roles: readonly RoleId[]) => roles.reduce((total, role) => total + counts[role], 0);
+  const cards = sum(picked);
+  const gap = playerCount - cards;
+
+  return (
+    <section className="card rolesum" aria-label={text.summary}>
+      <div className="row">
+        <b>{text.cardTotal(cards, playerCount)}</b>
+        <span className={`badge ${gap === 0 ? 'ok' : gap > 0 ? 'warn' : 'dead'}`}>{text.cardGap(gap)}</span>
+      </div>
+      <div className="picked">
+        {picked.length === 0 && <span>{text.noRoles}</span>}
+        {picked.map((role) => (
+          <span key={role}>{text.roleCount(ROLES[role].name, counts[role])}</span>
+        ))}
+      </div>
+      <div className="muted teams">
+        {(['wolf', 'village', 'third'] as const).map((team) => (
+          <span key={team}>
+            {TEAM_NAMES[team]}: {sum(picked.filter((role) => ROLES[role].team === team))}
+          </span>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 export function RolesStep({ draft, playerCount, counts, onChange }: RolesStepProps) {
   const change = (role: RoleId, by: number) =>
     onChange({ ...draft, manualCounts: { ...counts, [role]: counts[role] + by } });
@@ -177,6 +207,7 @@ export function RolesStep({ draft, playerCount, counts, onChange }: RolesStepPro
       <p className="muted">
         {draft.manualCounts ? text.manual : text.suggested(playerCount)} {draft.rules.mayor && text.mayorHint}
       </p>
+      <RoleSummary playerCount={playerCount} counts={counts} />
       {ROLE_IDS.map((role) => {
         const { name, description } = ROLES[role];
         return (
