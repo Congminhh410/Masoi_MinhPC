@@ -1,0 +1,212 @@
+import { isLoverVote } from './day';
+import { canShoot, eligibleHeirs, shotTargets } from './deaths';
+import { currentRound, healProblem, jobOf, nightTargets, thiefForced, tonightsVictim } from './night';
+import { playerOf } from './state';
+import type {
+  Announcement,
+  GameState,
+  LogEntry,
+  NightRound,
+  Phase,
+  PlayerId,
+  PollResult,
+  RoleId,
+  Timers,
+  Winner,
+} from './types';
+
+export type NightTask =
+  | { kind: 'idle' }
+  | { kind: 'thief'; cards: RoleId[]; forced: boolean }
+  | { kind: 'cupid'; targets: PlayerId[] }
+  | { kind: 'guard'; targets: PlayerId[]; lastGuarded: PlayerId | null }
+  | { kind: 'wolf'; targets: PlayerId[]; pack: PlayerId[]; current: PlayerId | null }
+  | { kind: 'seer'; targets: PlayerId[]; inspected: { id: PlayerId; isWolf: boolean } | null }
+  | {
+      kind: 'witch';
+      targets: PlayerId[];
+      victimHidden: boolean;
+      victim: PlayerId | null;
+      healLeft: boolean;
+      poisonLeft: boolean;
+      canHeal: boolean;
+      bothAllowed: boolean;
+    };
+
+export type PrivateView =
+  | { kind: 'none' }
+  | { kind: 'reveal'; role: RoleId }
+  | { kind: 'night'; loverId: PlayerId | null; task: NightTask }
+  | { kind: 'lastWords'; canShoot: boolean; targets: PlayerId[]; namesHeir: boolean; heirs: PlayerId[] }
+  | { kind: 'ballot'; options: { id: PlayerId; isLover: boolean }[]; weight: 1 | 2 };
+
+export interface PublicPlayer {
+  id: PlayerId;
+  name: string;
+  alive: boolean;
+  canVote: boolean;
+  isMayor: boolean;
+  /** Known to everybody: only a Fool who showed the card. */
+  shownRole: RoleId | null;
+}
+
+export interface PublicView {
+  phase: Phase;
+  night: number;
+  timers: Timers;
+  players: PublicPlayer[];
+  /** Players who still have to take a private turn, in passing order. */
+  waitingFor: PlayerId[];
+  nightRound: { kind: NightRound; index: number; total: number; loversInDeck: boolean } | null;
+  announcement: Announcement | null;
+  poll: { kind: 'election' | 'lynch'; round: 1 | 2; voterCount: number } | null;
+  result: PollResult | null;
+  log: LogEntry[];
+  /** Filled only when the game is over. */
+  ending: {
+    winner: Winner;
+    sideWinners: PlayerId[];
+    players: { id: PlayerId; dealtRole: RoleId; role: RoleId; loverId: PlayerId | null }[];
+  } | null;
+}
+
+function nightTask(state: GameState, id: PlayerId): NightTask {
+  const kind = jobOf(state, id);
+  const targets = nightTargets(state, id, kind);
+  switch (kind) {
+    case 'idle':
+      return { kind };
+    case 'thief':
+      return { kind, cards: [...state.spares], forced: thiefForced(state) };
+    case 'cupid':
+      return { kind, targets };
+    case 'guard':
+      return { kind, targets, lastGuarded: state.config.rules.guardNoRepeat ? state.lastGuarded : null };
+    case 'wolf': {
+      const pack = state.players.filter((p) => p.role === 'werewolf' && p.id !== id).map((p) => p.id);
+      return { kind, targets, pack, current: state.nightData.wolf };
+    }
+    case 'seer': {
+      const { inspected } = state.nightData;
+      return {
+        kind,
+        targets,
+        inspected:
+          inspected === null ? null : { id: inspected, isWolf: playerOf(state, inspected).role === 'werewolf' },
+      };
+    }
+    case 'witch': {
+      const { rules } = state.config;
+      const victimHidden = rules.witchHideVictim && !state.healLeft;
+      return {
+        kind,
+        targets,
+        victimHidden,
+        victim: victimHidden ? null : tonightsVictim(state),
+        healLeft: state.healLeft,
+        poisonLeft: state.poisonLeft,
+        canHeal: healProblem(state, id) === null,
+        bothAllowed: rules.witchBothPotions,
+      };
+    }
+  }
+}
+
+/** What one player may see now. Players without a task and dead players get the same shape. */
+export function privateView(state: GameState, playerId: PlayerId): PrivateView {
+  const player = playerOf(state, playerId);
+  switch (state.phase) {
+    case 'reveal':
+      return { kind: 'reveal', role: player.role };
+    case 'night': {
+      const meetsLover = state.night === 1 && currentRound(state) === 'main';
+      return { kind: 'night', loverId: meetsLover ? player.loverId : null, task: nightTask(state, playerId) };
+    }
+    case 'lastWords': {
+      if (state.queue[0]?.id !== playerId) return { kind: 'none' };
+      return {
+        kind: 'lastWords',
+        canShoot: canShoot(state, playerId),
+        targets: shotTargets(state).filter((id) => id !== playerId),
+        namesHeir: state.mayorId === playerId,
+        heirs: state.mayorId === playerId ? eligibleHeirs(state, playerId) : [],
+      };
+    }
+    case 'election':
+    case 'vote': {
+      const poll = state.poll!;
+      if (!poll.voters.includes(playerId)) return { kind: 'none' };
+      return {
+        kind: 'ballot',
+        options: poll.candidates.map((id) => ({ id, isLover: isLoverVote(state, playerId, id) })),
+        weight: state.phase === 'vote' && state.mayorId === playerId ? 2 : 1,
+      };
+    }
+    default:
+      return { kind: 'none' };
+  }
+}
+
+function waitingFor(state: GameState): PlayerId[] {
+  switch (state.phase) {
+    case 'reveal':
+    case 'night':
+      return state.players.map((p) => p.id).filter((id) => !state.submitted.includes(id));
+    case 'lastWords':
+      return state.queue.slice(0, 1).map((turn) => turn.id);
+    case 'election':
+    case 'vote': {
+      const { voters, ballots } = state.poll!;
+      return voters.filter((id) => !ballots.some((ballot) => ballot.by === id));
+    }
+    default:
+      return [];
+  }
+}
+
+/** What everybody may see. Roles and the secret log appear only at the end. */
+export function publicView(state: GameState): PublicView {
+  const over = state.phase === 'end';
+  const polling = state.phase === 'election' || state.phase === 'vote';
+  return {
+    phase: state.phase,
+    night: state.night,
+    timers: { ...state.config.timers },
+    players: state.players.map((p) => ({
+      id: p.id,
+      name: p.name,
+      // A death caused by last words stays private until it is announced.
+      alive: p.alive || state.unannounced.includes(p.id),
+      canVote: p.canVote,
+      isMayor: state.mayorId === p.id,
+      shownRole: p.revealed ? p.role : null,
+    })),
+    waitingFor: waitingFor(state),
+    nightRound:
+      state.phase === 'night'
+        ? {
+            kind: currentRound(state),
+            index: state.roundIndex,
+            total: state.rounds.length,
+            loversInDeck: state.config.counts.cupid > 0,
+          }
+        : null,
+    announcement: state.phase === 'dawn' ? state.announcement : null,
+    poll: polling
+      ? {
+          kind: state.phase === 'election' ? 'election' : 'lynch',
+          round: state.poll!.round,
+          voterCount: state.poll!.voters.length,
+        }
+      : null,
+    result: state.phase === 'result' ? state.result : null,
+    log: state.log.filter((entry) => over || entry.visibility === 'public'),
+    ending: over
+      ? {
+          winner: state.winner!,
+          sideWinners: [...state.sideWinners],
+          players: state.players.map(({ id, dealtRole, role, loverId }) => ({ id, dealtRole, role, loverId })),
+        }
+      : null,
+  };
+}
