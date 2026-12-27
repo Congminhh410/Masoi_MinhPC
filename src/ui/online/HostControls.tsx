@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { ReactNode } from 'react';
-import { HOST_AWAY_MS } from '../../online/protocol';
-import { useNow } from '../../online/useRoom';
+import { HOST_AWAY_MS, NIGHT_MIN_MAX_MS } from '../../online/protocol';
+import { isWaitingNight, useNow } from '../../online/useRoom';
 import { Sheet } from '../components';
 import { T } from '../text';
 import { useRequest } from './Frame';
@@ -15,6 +15,13 @@ export function useCanContinue({ room, seat, now }: Pick<GameProps, 'room' | 'se
   const time = useNow(now);
   const from = seat.control?.from ?? null;
   return !isPaused(room) && from !== null && time >= from;
+}
+
+/** The host has been offline long enough for others to stand in, counted from `begin` at the earliest. */
+export function useHostAway({ room, presence, now }: Pick<GameProps, 'room' | 'presence' | 'now'>, begin: number): boolean {
+  const time = useNow(now);
+  if (!presence || presence[room.hostPid] === true) return false;
+  return time - Math.max(begin, Number(presence[room.hostPid] ?? 0)) >= HOST_AWAY_MS;
 }
 
 interface HostControlsProps extends GameProps {
@@ -41,12 +48,17 @@ export function HostControls(props: HostControlsProps) {
     </button>
   );
 
+  const waitingNight = isWaitingNight(room);
   if (room.hostPid !== seat.pid) {
-    if (!paused) return waiting && <Waiting>{waiting}</Waiting>;
+    if (!paused && !waitingNight) return waiting && <Waiting>{waiting}</Waiting>;
     return (
       <>
         {notice}
-        <StandIn {...props}>{resume(text.standIn)}</StandIn>
+        {paused ? (
+          <StandIn {...props}>{resume(text.standIn)}</StandIn>
+        ) : (
+          <SkipForHost {...props} busy={busy} onLeave={leaveStep} />
+        )}
       </>
     );
   }
@@ -63,7 +75,8 @@ export function HostControls(props: HostControlsProps) {
           <button type="button" disabled={busy} onClick={() => setPaused(true)}>
             {text.pause}
           </button>
-          {isNight && canContinue && !editing && (
+          {waitingNight && <SkipNight {...props} busy={busy} onLeave={leaveStep} />}
+          {isNight && !waitingNight && canContinue && !editing && (
             <button type="button" className="primary" disabled={busy} onClick={leaveStep}>
               {T.continue}
             </button>
@@ -76,29 +89,81 @@ export function HostControls(props: HostControlsProps) {
 }
 
 /** The host is gone long enough: anybody may resume. */
-function StandIn({ room, presence, now, children }: GameProps & { children: ReactNode }) {
-  const time = useNow(now);
+function StandIn({ children, ...props }: GameProps & { children: ReactNode }) {
+  const { room, presence } = props;
+  const away = useHostAway(props, room.pausedAt ?? 0);
   if (!presence || presence[room.hostPid] === true) return <Waiting>{text.waitResume}</Waiting>;
-  const since = Math.max(room.pausedAt ?? 0, Number(presence[room.hostPid] ?? 0));
-  return time - since >= HOST_AWAY_MS ? children : <Waiting>{text.waitStandIn}</Waiting>;
+  return away ? children : <Waiting>{text.waitStandIn}</Waiting>;
 }
 
+type LeaveProps = GameProps & { busy: boolean; onLeave(): void };
+
 /** Ends last words or a poll early, after a question. */
-function LeaveStep({ room, seat, busy, onLeave }: GameProps & { busy: boolean; onLeave(): void }) {
-  const [asking, setAsking] = useState(false);
+function LeaveStep({ room, seat, busy, onLeave }: LeaveProps) {
   const { sent } = seat.control!;
-  const label = sent ? T.continue : text.skip;
-  const title = sent ? text.continueTitle : text.skipTitle;
+  return (
+    <AskToLeave
+      label={sent ? T.continue : text.skip}
+      primary
+      disabled={busy}
+      title={sent ? text.continueTitle : text.skipTitle}
+      onLeave={onLeave}
+    >
+      <p>{sent ? text.continueBody : text.skipBody}</p>
+      {!sent && gameOf(room).phase === 'election' && <p className="muted">{text.skipElection}</p>}
+    </AskToLeave>
+  );
+}
+
+/** Ends a night that waits for everybody. The countdown is public, so it does not tell who has confirmed. */
+function SkipNight({ room, now, busy, onLeave }: LeaveProps) {
+  const left = room.stepStartedAt + NIGHT_MIN_MAX_MS - useNow(now);
+  return (
+    <AskToLeave
+      label={text.skip}
+      caption={left > 0 ? text.skipIn(Math.ceil(left / 1000)) : text.skip}
+      disabled={busy || left > 0}
+      title={text.skipNightTitle}
+      onLeave={onLeave}
+    >
+      <p>{text.skipNightBody}</p>
+    </AskToLeave>
+  );
+}
+
+/** Without it a night that waits for everybody would be stuck when the host is gone. */
+function SkipForHost(props: LeaveProps) {
+  const { room, busy, onLeave } = props;
+  if (!useHostAway(props, room.stepStartedAt)) return null;
+  return (
+    <AskToLeave label={text.skip} caption={text.skipStandIn} disabled={busy} title={text.skipNightTitle} onLeave={onLeave}>
+      <p>{text.skipNightBody}</p>
+    </AskToLeave>
+  );
+}
+
+interface AskToLeaveProps {
+  /** The answer that ends the step, and the button that asks unless there is a `caption`. */
+  label: string;
+  caption?: string;
+  primary?: boolean;
+  disabled: boolean;
+  title: string;
+  onLeave(): void;
+  children: ReactNode;
+}
+
+function AskToLeave({ label, caption = label, primary = false, disabled, title, onLeave, children }: AskToLeaveProps) {
+  const [asking, setAsking] = useState(false);
   return (
     <>
-      <button type="button" className="primary" disabled={busy} onClick={() => setAsking(true)}>
-        {label}
+      <button type="button" className={primary ? 'primary' : ''} disabled={disabled} onClick={() => setAsking(true)}>
+        {caption}
       </button>
       {asking && (
         <Sheet label={title} dismiss={text.wait} onClose={() => setAsking(false)}>
           <h2>{title}</h2>
-          <p>{sent ? text.continueBody : text.skipBody}</p>
-          {!sent && gameOf(room).phase === 'election' && <p className="muted">{text.skipElection}</p>}
+          {children}
           <button
             type="button"
             className="primary"

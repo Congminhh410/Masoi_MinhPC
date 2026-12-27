@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, MouseEvent, ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useCountdown } from '../passplay/useCountdown';
@@ -155,6 +155,21 @@ export function DoneButton({ minWait, disabled = false, label = T.done, onDone }
   );
 }
 
+/** Calls `hide` as soon as the player leaves the app: another tab, another app, a locked phone. */
+export function useHideOnLeave(hide: () => void): void {
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.hidden) hide();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('blur', hide);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('blur', hide);
+    };
+  }, [hide]);
+}
+
 interface HoldToRevealProps {
   cover: ReactNode;
   children: ReactNode;
@@ -164,24 +179,12 @@ interface HoldToRevealProps {
 /** Shows the children only while pressed, and hides them as soon as the press may have ended. */
 export function HoldToReveal({ cover, children, onSeen }: HoldToRevealProps) {
   const [held, setHeld] = useState(false);
-  const hide = () => setHeld(false);
+  const hide = useCallback(() => setHeld(false), []);
   const show = () => {
     setHeld(true);
     onSeen();
   };
-
-  useEffect(() => {
-    const onVisibility = () => {
-      if (document.hidden) setHeld(false);
-    };
-    const onBlur = () => setHeld(false);
-    document.addEventListener('visibilitychange', onVisibility);
-    window.addEventListener('blur', onBlur);
-    return () => {
-      document.removeEventListener('visibilitychange', onVisibility);
-      window.removeEventListener('blur', onBlur);
-    };
-  }, []);
+  useHideOnLeave(hide);
 
   const isHoldKey = (event: KeyboardEvent) => event.key === ' ' || event.key === 'Enter';
   return (

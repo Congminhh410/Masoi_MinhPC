@@ -17,7 +17,7 @@ export function roomView(room: Room): RoomView {
     code,
     stage: game ? 'game' : 'lobby',
     hostPid: room.players[0]!.pid,
-    players: room.players.map(({ pid, name }) => ({ pid, name })),
+    players: room.players.map(({ pid, name, bot }) => ({ pid, name, bot })),
     settings,
     step,
     stepStartedAt,
@@ -101,14 +101,16 @@ export interface RoomNode {
 
 export function toNode(room: Room): RoomNode {
   const kicked: SeatView = { kicked: true };
+  // Nobody reads the seat of a bot, so its secrets are not written.
+  const people = room.players.map(({ uid, pid, bot }, seat) => ({ uid, pid, bot, seat })).filter(({ bot }) => !bot);
   return {
     createdAt: room.createdAt,
     server: JSON.stringify(room),
-    members: Object.fromEntries(room.players.map(({ uid, pid }) => [uid, pid])),
+    members: Object.fromEntries(people.map(({ uid, pid }) => [uid, pid])),
     public: JSON.stringify(roomView(room)),
     secrets: Object.fromEntries([
       ...room.kicked.map((uid) => [uid, JSON.stringify(kicked)]),
-      ...room.players.map(({ uid }, seat) => [uid, JSON.stringify(seatView(room, seat))]),
+      ...people.map(({ uid, seat }) => [uid, JSON.stringify(seatView(room, seat))]),
     ]),
   };
 }

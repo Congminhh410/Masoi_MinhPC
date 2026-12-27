@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import type { Action, ActionError, NightChoice, PlayerId, PrivateView, PublicView } from '../engine';
 import { useCountdown } from '../passplay/useCountdown';
+import { PublicMenu } from './PublicScreens';
+import type { LeaveGame } from './PublicScreens';
 import { RevealScreen } from './RevealScreen';
 import { RolesButton } from './RolesSheet';
 import { DoneButton, Heading, LockScreen, Notice, PlayerGrid, Shell, TimerBar } from './components';
@@ -9,7 +11,7 @@ import { T, errorText } from './text';
 
 const text = T.night;
 
-interface NightScreenProps {
+interface NightScreenProps extends LeaveGame {
   view: PublicView;
   seat: PlayerId;
   mine: Extract<PrivateView, { kind: 'night' }>;
@@ -31,7 +33,7 @@ export function NightScreen(props: NightScreenProps) {
     return (
       <LockScreen
         title={title}
-        menu={menu}
+        menu={<PublicMenu view={view} onQuit={props.onQuit} onRestart={props.onRestart} />}
         name={name}
         reopened={props.reopened}
         onUnlock={() => setStep(mine.card === null ? 'turn' : 'card')}

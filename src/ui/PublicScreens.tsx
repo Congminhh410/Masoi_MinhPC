@@ -8,36 +8,42 @@ import { RolesButton } from './RolesSheet';
 import { Heading, Notice, Shell, TimerBar, clockText } from './components';
 import { T, WINNER_TEXT, resultText } from './text';
 
-interface PublicProps {
+/** Ways out of a running game on this device. */
+export interface LeaveGame {
+  onQuit(): void;
+  /** Drops the game and goes back to its setup. */
+  onRestart(): void;
+}
+
+interface PublicProps extends LeaveGame {
   view: PublicView;
   onNext(): void;
-  onQuit(): void;
 }
 
 function logProps(view: PublicView, onQuit: () => void) {
   return { log: view.log, names: view.players.map((p) => p.name), over: view.ending !== null, onQuit };
 }
 
-interface PublicShellProps {
+/** Header buttons of the screens that everybody may see, the lock screens included. */
+export function PublicMenu({ view, onQuit, onRestart }: LeaveGame & { view: PublicView }) {
+  return (
+    <>
+      <LogButton label={T.log} small {...logProps(view, onQuit)} onRestart={onRestart} />
+      <RolesButton game={view} />
+    </>
+  );
+}
+
+interface PublicShellProps extends LeaveGame {
   view: PublicView;
-  onQuit(): void;
   title: string;
   footer: ReactNode;
   children: ReactNode;
 }
 
-export function PublicShell({ view, onQuit, title, footer, children }: PublicShellProps) {
+export function PublicShell({ view, onQuit, onRestart, title, footer, children }: PublicShellProps) {
   return (
-    <Shell
-      title={title}
-      footer={footer}
-      menu={
-        <>
-          <LogButton label={T.log} small {...logProps(view, onQuit)} />
-          <RolesButton game={view} />
-        </>
-      }
-    >
+    <Shell title={title} footer={footer} menu={<PublicMenu view={view} onQuit={onQuit} onRestart={onRestart} />}>
       {children}
     </Shell>
   );
@@ -51,12 +57,13 @@ function NextButton({ label = T.continue, onNext }: { label?: string; onNext(): 
   );
 }
 
-export function RoundIntro({ view, onNext, onQuit }: PublicProps) {
+export function RoundIntro({ view, onNext, onQuit, onRestart }: PublicProps) {
   const { index, total } = view.nightRound!;
   return (
     <PublicShell
       view={view}
       onQuit={onQuit}
+      onRestart={onRestart}
       title={T.night.title(view.night)}
       footer={<NextButton label={T.night.startRound} onNext={onNext} />}
     >
@@ -96,13 +103,14 @@ export function DawnDetails({ view }: { view: PublicView }) {
   );
 }
 
-export function Dawn({ view, onNext, onQuit }: PublicProps) {
+export function Dawn({ view, onNext, onQuit, onRestart }: PublicProps) {
   const { kind, deaths } = view.announcement!;
   const extra = kind === 'extra';
   return (
     <PublicShell
       view={view}
       onQuit={onQuit}
+      onRestart={onRestart}
       title={extra ? T.dawn.extraTitle : T.dawn.title(view.night)}
       footer={<NextButton label={deaths.length > 0 ? T.dawn.toLastWords : T.continue} onNext={onNext} />}
     >
@@ -160,13 +168,14 @@ interface DiscussionProps extends PublicProps {
   reopened: boolean;
 }
 
-export function Discussion({ view, clock, reopened, onNext, onQuit }: DiscussionProps) {
+export function Discussion({ view, clock, reopened, onNext, onQuit, onRestart }: DiscussionProps) {
   const { left, paused, togglePause, add } = clock;
   const [added, setAdded] = useState(0);
   return (
     <PublicShell
       view={view}
       onQuit={onQuit}
+      onRestart={onRestart}
       title={T.day.discussionTitle(view.night)}
       footer={
         <>
@@ -237,10 +246,16 @@ export function VoteTable({ totals, names, blank = 0 }: { totals: Result['totals
 }
 
 /** After a table vote: there are no counts to show. */
-export function PollResult({ view, onNext, onQuit }: PublicProps) {
+export function PollResult({ view, onNext, onQuit, onRestart }: PublicProps) {
   const names = view.players.map((p) => p.name);
   return (
-    <PublicShell view={view} onQuit={onQuit} title={T.poll.resultTitle} footer={<NextButton onNext={onNext} />}>
+    <PublicShell
+      view={view}
+      onQuit={onQuit}
+      onRestart={onRestart}
+      title={T.poll.resultTitle}
+      footer={<NextButton onNext={onNext} />}
+    >
       <div className="grow center">
         <Heading>{T.poll.resultTitle}</Heading>
         <Notice kind="warn">
@@ -286,11 +301,12 @@ export function EndDetails({ view }: { view: PublicView }) {
   );
 }
 
-export function EndScreen({ view, onReplay, onQuit }: { view: PublicView; onReplay(): void; onQuit(): void }) {
+export function EndScreen({ view, onReplay, onQuit, onRestart }: LeaveGame & { view: PublicView; onReplay(): void }) {
   return (
     <PublicShell
       view={view}
       onQuit={onQuit}
+      onRestart={onRestart}
       title={T.end.title}
       footer={
         <>

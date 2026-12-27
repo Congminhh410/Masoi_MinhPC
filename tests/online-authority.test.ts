@@ -6,7 +6,7 @@ import type { Room } from '../server/room';
 import { firebaseStore } from '../server/store';
 import { ROLE_IDS, applyAction, defaultRules, defaultTimers, isWolfRole } from '../src/engine';
 import type { GameState, NightChoice, NightTask, PlayerId, RoleCounts, RoleId } from '../src/engine';
-import { GRACE_MS, HOST_AWAY_MS, NIGHT_MIN_MS, NIGHT_MIN_SPREAD_MS } from '../src/online/protocol';
+import { GRACE_MS, HOST_AWAY_MS, NIGHT_MIN_MAX_MS, NIGHT_MIN_MS, NIGHT_MIN_SPREAD_MS } from '../src/online/protocol';
 import type { RoomRequest, RoomSettings, RoomView, SeatAction, SeatState, SeatView } from '../src/online/protocol';
 import { upgradeRoomView, upgradeSeat } from '../src/online/upgrade';
 import { MemoryStore, seededRng } from './helpers';
@@ -43,6 +43,7 @@ function settings(patch: Partial<RoomSettings> = {}): RoomSettings {
     wolfTie: 'random',
     continueWithoutHost: false,
     keepAwake: true,
+    nightWaitsForAll: false,
     ...patch,
   };
 }
@@ -123,9 +124,9 @@ describe('lobby', () => {
     const view = viewOf(code);
     expect(view).toMatchObject({ stage: 'lobby', hostPid: 'p1', step: 0, game: null });
     expect(view.players).toEqual([
-      { pid: 'p1', name: 'P0' },
-      { pid: 'p2', name: 'P1' },
-      { pid: 'p3', name: 'P2' },
+      { pid: 'p1', name: 'P0', bot: false },
+      { pid: 'p2', name: 'P1', bot: false },
+      { pid: 'p3', name: 'P2', bot: false },
     ]);
     expect(store.node(code)!.members).toEqual({ [uid(0)]: 'p1', [uid(1)]: 'p2', [uid(2)]: 'p3' });
     expect(view.settings).toEqual(settings());
@@ -218,6 +219,10 @@ describe('request format', () => {
       { op: 'extend', code: 'ABCD', step: 1 },
       { op: 'skip', code: 'ABCD', step: 1 },
       { op: 'tick', code: 'ABCD', step: 1 },
+      { op: 'restart', code: 'ABCD', step: 1 },
+      { op: 'bots', code: 'ABCD', count: 0 },
+      { op: 'bots', code: 'ABCD', count: 30 },
+      { op: 'settings', code: 'ABCD', settings: settings({ nightWaitsForAll: true }) },
       act_({ type: 'inspect', target: 0 }),
       act_({ type: 'lastWords', shot: null, heir: 3 }),
       act_({ type: 'ballot', target: null }),
@@ -256,6 +261,13 @@ describe('request format', () => {
       { op: 'pause', code: 'ABCD', step: 1, paused: 1 },
       { op: 'extend', code: 'ABCD' },
       { op: 'extend', code: 'ABCD', step: 1, seconds: 600 },
+      { op: 'restart', code: 'ABCD' },
+      { op: 'bots', code: 'ABCD' },
+      { op: 'bots', code: 'ABCD', count: -1 },
+      { op: 'bots', code: 'ABCD', count: 31 },
+      { op: 'bots', code: 'ABCD', count: 1.5 },
+      withSettings({ nightWaitsForAll: 'yes' }),
+      withSettings({ nightWaitsForAll: undefined }),
       act_({ type: 'continue', from: 'dawn' }),
       act_({ type: 'decide', target: 1 }),
       act_({ type: 'reopen' }),
@@ -300,6 +312,14 @@ describe('request format', () => {
     for (const bad of [missing, { ...old, extra: true }, { ...old, mayor: 1 }, { ...old, mayor: undefined }, []]) {
       expect(parseRequest(body(bad)), JSON.stringify(bad)).toBeNull();
     }
+  });
+
+  it('accepts settings without the waiting night from an app that does not know the option yet', () => {
+    const { nightWaitsForAll: _waits, ...old } = settings();
+    const body = (all: object) => ({ op: 'settings', code: 'ABCD', settings: all });
+    expect(parseRequest(body(old))).toEqual(body(settings()));
+    const { keepAwake: _awake, ...missing } = old;
+    expect(parseRequest(body(missing))).toBeNull();
   });
 
   it('reports a malformed body without touching the room', async () => {
@@ -987,6 +1007,192 @@ describe('pause', () => {
   });
 });
 
+describe('a night that waits for everybody', () => {
+  const quiet: NightChoice[] = [{ kind: 'wolf', targets: [4] }, { kind: 'seer' }, { kind: 'guard', target: null }];
+  async function confirm(code: string, seats: number[]): Promise<void> {
+    for (const seat of seats) expect(await choose(code, seat, quiet[seat] ?? { kind: 'idle' })).toBeNull();
+  }
+  const ALL = VILLAGE.map((_, seat) => seat);
+  const waiting = () => started(VILLAGE, { nightWaitsForAll: true });
+  const tick = (code: string, seat = 1) => errorOf(uid(seat), { op: 'tick', code, step: viewOf(code).step });
+  const fromOf = (code: string) => roomOf(code).advanceFrom!;
+
+  it('never ends while somebody is missing, and ends with the last confirmation', async () => {
+    const code = await waiting();
+    const { step } = viewOf(code);
+    expect(viewOf(code)).toMatchObject({ deadline: null, pausedLeft: null });
+    await confirm(code, ALL.slice(0, -1));
+    clock += 60 * 60_000;
+    for (const seat of ALL) expect(await tick(code, seat)).toBe('tooEarly');
+    expect(await act(code, 1, { type: 'inspect', target: 0 })).toBeNull();
+    expect(viewOf(code).step).toBe(step);
+    await confirm(code, ALL.slice(-1));
+    expect(viewOf(code)).toMatchObject({ step: step + 1, deadline: null, game: { nightRound: { kind: 'witch' } } });
+    expect(seatOf(code, 3).view).toMatchObject({ task: { victims: [4] } });
+  });
+
+  it('never ends before the random minimum; then the first phone that reports it is enough', async () => {
+    for (let game = 0; game < 10; game++) {
+      const code = await waiting();
+      const { step, stepStartedAt } = viewOf(code);
+      const from = fromOf(code);
+      expect(from - stepStartedAt).toBeGreaterThanOrEqual(NIGHT_MIN_MS);
+      expect(from - stepStartedAt).toBeLessThan(NIGHT_MIN_MAX_MS);
+      await confirm(code, ALL);
+      clock = from - 1;
+      expect(await tick(code)).toBe('tooEarly');
+      // A changed choice does not end it either.
+      await confirm(code, [0]);
+      expect(viewOf(code).step).toBe(step);
+      clock = from;
+      expect(await tick(code, game % 6)).toBeNull();
+      expect(viewOf(code).step).toBe(step + 1);
+    }
+  });
+
+  it('tells nobody but the host that everybody has confirmed', async () => {
+    const code = await waiting();
+    const before = store.node(code)!.public;
+    await confirm(code, ALL);
+    expect(store.node(code)!.public).toBe(before);
+    expect(controlsOf(code)).toEqual([{ from: fromOf(code), sent: true }, ...Array(5).fill(null)]);
+    expectNoLeak(code);
+  });
+
+  it('does not wait for the dead, and announces the deaths after the last round', async () => {
+    const code = await waiting();
+    await patchRoom(code, (_, game) => void (game.players[5]!.alive = false));
+    for (const kind of ['main', 'witch']) {
+      expect(viewOf(code).game!.nightRound!.kind).toBe(kind);
+      clock = fromOf(code);
+      if (kind === 'main') await confirm(code, [0, 1, 2, 3, 4]);
+      else for (const seat of [0, 1, 2, 3, 4]) await choose(code, seat, seat === 3 ? { kind: 'witch', heal: null, poison: null } : { kind: 'idle' });
+    }
+    expect(viewOf(code).game!.announcement).toEqual({ kind: 'dawn', deaths: [4] });
+    expect(await next(code)).toBeNull();
+    // Last words keep their clock.
+    expect(viewOf(code)).toMatchObject({ deadline: clock + 30_000, game: { phase: 'lastWords' } });
+  });
+
+  it('stands still in a pause, and the minimum with it', async () => {
+    const code = await waiting();
+    const { stepStartedAt, step } = viewOf(code);
+    const from = fromOf(code);
+    await confirm(code, ALL.slice(1));
+    clock += 4000;
+    expect(await pause(code, true)).toBeNull();
+    expect(viewOf(code)).toMatchObject({ deadline: null, pausedLeft: null, pausedAt: clock });
+    clock += 100_000;
+    expect(await choose(code, 0, { kind: 'wolf', targets: [] })).toBe('paused');
+    expect(await skip(code)).toBe('paused');
+    expect(await tick(code)).toBe('tooEarly');
+    expect(await pause(code, false)).toBeNull();
+    expect(viewOf(code)).toMatchObject({ step, deadline: null, pausedLeft: null, pausedAt: null, stepStartedAt: stepStartedAt + 100_000 });
+    await confirm(code, [0]);
+    clock = from + 100_000 - 1;
+    expect(await tick(code)).toBe('tooEarly');
+    clock += 1;
+    expect(await tick(code)).toBeNull();
+  });
+
+  it('can be skipped by the host after the minimum, whoever is missing', async () => {
+    const code = await waiting();
+    const { step } = viewOf(code);
+    await confirm(code, [0]);
+    clock = fromOf(code) - 1;
+    expect(await skip(code)).toBe('tooEarly');
+    clock += 1;
+    expect(await skip(code, 1)).toBe('notHost');
+    expect(await skip(code)).toBeNull();
+    expect(viewOf(code).step).toBe(step + 1);
+    expect(seatOf(code, 3).view).toMatchObject({ task: { victims: [4] } });
+  });
+
+  it('can be skipped by anybody once the host is gone for 60 s, without the room option', async () => {
+    const code = await waiting();
+    const begin = clock;
+    store.setPresence(code, 'p1', begin - 10 * HOST_AWAY_MS);
+    clock = begin + HOST_AWAY_MS - 1;
+    expect(await skip(code, 2)).toBe('notHost');
+    clock += 1;
+    expect(await skip(code, 2)).toBeNull();
+    clock += HOST_AWAY_MS;
+    expect(await skip(code, 2)).toBeNull();
+    // Only the night: at dawn the room option decides.
+    clock += HOST_AWAY_MS;
+    expect(await skip(code, 2)).toBe('notHost');
+    expect(await next(code, 2)).toBe('notHost');
+  });
+
+  it('is off by default: the clock runs, and only the host may skip', async () => {
+    const code = await started(VILLAGE);
+    expect(viewOf(code).deadline).toBe(clock + 30_000);
+    await confirm(code, ALL);
+    store.setPresence(code, 'p1', clock - 10 * HOST_AWAY_MS);
+    await patchRoom(code, (room) => void (room.deadline! += 10 * HOST_AWAY_MS));
+    clock += 2 * HOST_AWAY_MS;
+    expect(await skip(code, 1)).toBe('notHost');
+    expect(await tick(code)).toBe('tooEarly');
+    expect(await skip(code)).toBeNull();
+  });
+});
+
+describe('restart', () => {
+  const restart = (code: string, seat = 0, step = viewOf(code).step) => errorOf(uid(seat), { op: 'restart', code, step });
+
+  async function expectLobby(code: string, before: RoomView): Promise<void> {
+    expect(viewOf(code)).toMatchObject({
+      stage: 'lobby',
+      game: null,
+      step: before.step + 1,
+      stepStartedAt: clock,
+      deadline: null,
+      pausedLeft: null,
+      pausedAt: null,
+      players: before.players,
+      settings: before.settings,
+    });
+    before.players.forEach((_, seat) => {
+      expect(seatOf(code, seat)).toMatchObject({ step: before.step + 1, role: null, loverId: null, sent: null, view: { kind: 'none' } });
+    });
+    expect(roomOf(code)).toMatchObject({ drafts: {}, advanceFrom: null });
+  }
+
+  it.each(['night', 'paused', 'dawn', 'vote'] as const)('drops the game (%s), keeps people and settings, and a new one can start', async (when) => {
+    const patch = { wolfTie: 'none', rules: { ...defaultRules(), mayor: false }, nightWaitsForAll: when === 'paused' } as const;
+    const code = await started(VILLAGE, patch);
+    await choose(code, 0, { kind: 'wolf', targets: [] });
+    clock += 1000;
+    if (when === 'paused') expect(await pause(code, true)).toBeNull();
+    if (when === 'dawn' || when === 'vote') await sleep(code);
+    if (when === 'vote') for (let i = 0; i < 2; i++) expect(await next(code)).toBeNull();
+    if (when === 'dawn' || when === 'vote') expect(viewOf(code).game!.phase).toBe(when);
+
+    const before = viewOf(code);
+    expect(await restart(code, 1)).toBe('notHost');
+    expect(await restart(code, 0, before.step - 1)).toBe('staleStep');
+    expect(await restart(code)).toBeNull();
+    await expectLobby(code, before);
+    expect(await restart(code)).toBe('wrongPhase');
+
+    await ok('late', { op: 'join', code, name: 'Late' });
+    await ok(uid(0), { op: 'start', code, settings: { ...before.settings, counts: null } });
+    const after = viewOf(code);
+    expect(after).toMatchObject({ stage: 'game', step: before.step + 2, game: { phase: 'night', night: 1 } });
+    expect(after.players).toHaveLength(7);
+    // A phone that still shows the old game cannot touch the new one.
+    expect(await act(code, 0, { type: 'night', choice: { kind: 'idle' } }, before.step)).toBe('staleStep');
+    expect(await restart(code, 0, before.step)).toBe('staleStep');
+  });
+
+  it('is not for a game that is over', async () => {
+    const code = await started(VILLAGE);
+    await patchRoom(code, (_, game) => void Object.assign(game, { phase: 'end', winner: 'village' }));
+    expect(await restart(code)).toBe('wrongPhase');
+    expect(await errorOf('outsider', { op: 'restart', code, step: viewOf(code).step })).toBe('notFound');
+  });
+});
+
 describe('data stored by an older version', () => {
   /** Removes everything that was added with the Mayor option and the pause. */
   async function age(code: string): Promise<void> {
@@ -995,6 +1201,8 @@ describe('data stored by an older version', () => {
       delete old.pausedAt;
       delete old.advanceFrom;
       delete (room.settings.rules as { mayor?: boolean }).mayor;
+      delete (room.settings as Partial<RoomSettings>).nightWaitsForAll;
+      for (const player of room.players) delete (player as { bot?: boolean }).bot;
       if (game) delete (game.config.rules as { mayor?: boolean }).mayor;
     });
   }
@@ -1031,6 +1239,7 @@ describe('data stored by an older version', () => {
     await age(code);
     await ok(uid(4), { op: 'join', code, name: 'P4' });
     expect(viewOf(code).settings).toEqual(settings());
+    expect(viewOf(code).players.map((player) => player.bot)).toEqual(Array(5).fill(false));
   });
 
   it('completes the views that a phone reads', async () => {
@@ -1041,6 +1250,8 @@ describe('data stored by an older version', () => {
     delete (old.game as { roles?: unknown }).roles;
     delete (old.game as { rules?: unknown }).rules;
     delete (old.settings.rules as { mayor?: boolean }).mayor;
+    delete (old.settings as Partial<RoomSettings>).nightWaitsForAll;
+    for (const player of old.players) delete (player as { bot?: boolean }).bot;
     expect(upgradeRoomView(old)).toEqual(now);
     expect(upgradeRoomView(now)).toEqual(now);
     expect(upgradeRoomView({ ...old, pausedLeft: 5 }).pausedAt).toBe(now.stepStartedAt);

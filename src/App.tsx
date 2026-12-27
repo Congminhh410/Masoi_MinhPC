@@ -12,6 +12,7 @@ import { HomeScreen } from './ui/HomeScreen';
 import { LastWordsScreen } from './ui/LastWordsScreen';
 import { NightScreen } from './ui/NightScreen';
 import { Dawn, EndScreen, PollResult, RoundIntro } from './ui/PublicScreens';
+import type { LeaveGame } from './ui/PublicScreens';
 import { SetupScreen, draftOf, initialSetup, toConfig } from './ui/SetupScreen';
 import { Landing } from './ui/online/Landing';
 import type { OnlineAppProps, OnlineStart } from './ui/online/OnlineApp';
@@ -26,11 +27,16 @@ const OnlineApp = lazy(() =>
 );
 
 const config = onlineConfig();
-const connect = () => firebaseClient(config!);
+// The full test is written out each time, so that a build drops the local playtest.
+const hasOnline = config !== null || (import.meta.env.DEV && import.meta.env.MODE === 'devroom');
+const connect = () =>
+  import.meta.env.DEV && import.meta.env.MODE === 'devroom'
+    ? import('./online/devClient').then((module) => module.devClient())
+    : firebaseClient(config!);
 
 /** An invitation link wins over the room this device was in. */
 function onlineStart(): OnlineStart | null {
-  if (!config) return null;
+  if (!hasOnline) return null;
   const saved = savedRoom();
   const invited = location.pathname === '/join' ? new URLSearchParams(location.search).get('room') : null;
   if (invited !== null && invited.toUpperCase() !== saved) return { screen: 'join', code: invited };
@@ -41,8 +47,9 @@ export function App({ rng = Math.random }: { rng?: Rng }) {
   const offline = useOfflineStatus();
   const game = useGame(rng);
   const [online, setOnline] = useState(onlineStart);
-  const [screen, setScreen] = useState<'landing' | 'home' | 'setup'>(config ? 'landing' : 'home');
+  const [screen, setScreen] = useState<'landing' | 'home' | 'setup'>(hasOnline ? 'landing' : 'home');
   const [draft, setDraft] = useState(() => (game.restored ? draftOf(game.restored.config) : initialSetup()));
+  const [restarted, setRestarted] = useState(false);
   function start() {
     // A reload must reopen the game that was played last.
     if (game.start(toConfig(draft)).length === 0) saveRoom(null);
@@ -57,14 +64,19 @@ export function App({ rng = Math.random }: { rng?: Rng }) {
     );
   }
   if (game.view) {
-    const quit = () => {
-      setScreen('home');
+    const leaveTo = (next: 'home' | 'setup') => () => {
+      setScreen(next);
+      setRestarted(next === 'setup');
       game.quit();
     };
-    return <GameScreen game={game} onReplay={start} onQuit={quit} />;
+    return <GameScreen game={game} onReplay={start} onQuit={leaveTo('home')} onRestart={leaveTo('setup')} />;
   }
   if (screen === 'setup') {
-    return <SetupScreen draft={draft} onChange={setDraft} onStart={start} onBack={() => setScreen('home')} />;
+    const back = () => {
+      setScreen('home');
+      setRestarted(false);
+    };
+    return <SetupScreen draft={draft} restarted={restarted} onChange={setDraft} onStart={start} onBack={back} />;
   }
   if (screen === 'landing') {
     return (
@@ -79,7 +91,7 @@ export function App({ rng = Math.random }: { rng?: Rng }) {
     <HomeScreen
       offline={offline}
       onNewGame={() => setScreen('setup')}
-      onBack={config ? () => setScreen('landing') : undefined}
+      onBack={hasOnline ? () => setScreen('landing') : undefined}
     />
   );
 }
@@ -96,7 +108,7 @@ function AfterIntro({ skip, intro, children }: AfterIntroProps) {
   return started ? children : intro(() => setStarted(true));
 }
 
-function GameScreen({ game, onReplay, onQuit }: { game: GameApi; onReplay(): void; onQuit(): void }) {
+function GameScreen({ game, onReplay, onQuit, onRestart }: LeaveGame & { game: GameApi; onReplay(): void }) {
   const { dispatch, restored } = game;
   const reopened = restored !== null;
   const view = game.view!;
@@ -104,6 +116,7 @@ function GameScreen({ game, onReplay, onQuit }: { game: GameApi; onReplay(): voi
   const seat = game.seat ?? 0;
   const mine = game.privateFor(seat);
   const leave = (from: 'dawn' | 'result') => () => void dispatch({ type: 'continue', actorId: 0, from });
+  const exits = { onQuit, onRestart };
 
   switch (view.phase) {
     case 'night':
@@ -111,28 +124,28 @@ function GameScreen({ game, onReplay, onQuit }: { game: GameApi; onReplay(): voi
         <AfterIntro
           key={`night-${view.night}-${view.nightRound!.index}`}
           skip={reopened}
-          intro={(onNext) => <RoundIntro view={view} onNext={onNext} onQuit={onQuit} />}
+          intro={(onNext) => <RoundIntro view={view} onNext={onNext} {...exits} />}
         >
           {mine.kind === 'night' && (
-            <NightScreen key={seat} view={view} seat={seat} mine={mine} reopened={reopened} dispatch={dispatch} />
+            <NightScreen key={seat} view={view} seat={seat} mine={mine} reopened={reopened} dispatch={dispatch} {...exits} />
           )}
         </AfterIntro>
       );
     case 'dawn':
-      return <Dawn view={view} onNext={leave('dawn')} onQuit={onQuit} />;
+      return <Dawn view={view} onNext={leave('dawn')} {...exits} />;
     case 'lastWords':
       return mine.kind === 'lastWords' ? (
-        <LastWordsScreen key={seat} view={view} seat={seat} mine={mine} reopened={reopened} dispatch={dispatch} />
+        <LastWordsScreen key={seat} view={view} seat={seat} mine={mine} reopened={reopened} dispatch={dispatch} {...exits} />
       ) : null;
     case 'election':
-      return <TableVote view={view} dispatch={dispatch} onQuit={onQuit} />;
+      return <TableVote view={view} dispatch={dispatch} {...exits} />;
     case 'discussion':
     case 'vote':
       // One element for both phases, so that the clock survives the way to the vote and back.
-      return <DayScreen key={view.night} view={view} dispatch={dispatch} onQuit={onQuit} restored={restored} />;
+      return <DayScreen key={view.night} view={view} dispatch={dispatch} restored={restored} {...exits} />;
     case 'result':
-      return <PollResult view={view} onNext={leave('result')} onQuit={onQuit} />;
+      return <PollResult view={view} onNext={leave('result')} {...exits} />;
     case 'end':
-      return <EndScreen view={view} onReplay={onReplay} onQuit={onQuit} />;
+      return <EndScreen view={view} onReplay={onReplay} {...exits} />;
   }
 }

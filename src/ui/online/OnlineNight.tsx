@@ -2,23 +2,30 @@ import { useState } from 'react';
 import { rankWolfVotes } from '../../engine';
 import type { NightTask, PlayerId } from '../../engine';
 import type { SeatAction, SeatState } from '../../online/protocol';
-import { Heading, Notice, PlayerGrid } from '../components';
+import { isWaitingNight } from '../../online/useRoom';
+import { Heading, PlayerGrid } from '../components';
 import { taskText, useNightPick } from '../nightPick';
 import { T } from '../text';
 import { Choices, useRequest } from './Frame';
-import { HostControls, useCanContinue } from './HostControls';
+import { HostControls, useCanContinue, useHostAway } from './HostControls';
 import { GameFrame, SecretCard, StepBar, Waiting, gameOf, isPaused } from './OnlineGame';
 import type { GameProps } from './OnlineGame';
+import { CoveredTurn, TurnFooter, useTurnCover } from './TurnCover';
 
 const text = T.online.night;
 
 export function OnlineNight(props: GameProps) {
   const { room, seat } = props;
   const { view } = seat;
-  const game = gameOf(room);
-  if (game.players[seat.seat!]!.alive && view.kind === 'night') return <Turn {...props} task={view.task} />;
+  if (gameOf(room).players[seat.seat!]!.alive && view.kind === 'night') return <Turn {...props} task={view.task} />;
+  return <Watching {...props} />;
+}
+
+function Watching(props: GameProps) {
+  const { room, seat } = props;
+  const away = useHostAway(props, room.stepStartedAt);
   // Otherwise there is nothing to press.
-  const hasControls = room.hostPid === seat.pid || isPaused(room);
+  const hasControls = room.hostPid === seat.pid || isPaused(room) || (isWaitingNight(room) && away);
   return (
     <GameFrame game={props} label={stepLabel(props)} footer={hasControls && <HostControls {...props} />}>
       <div className="grow center">
@@ -36,9 +43,12 @@ function stepLabel({ room }: GameProps): string {
 }
 
 function SentText(props: GameProps) {
+  const canContinue = useCanContinue(props);
+  let sent = canContinue ? text.allSent : text.sent;
+  if (isWaitingNight(props.room)) sent = text.sentWaiting;
   return (
     <p className="center" role="status">
-      {useCanContinue(props) ? text.allSent : text.sent}
+      {sent}
     </p>
   );
 }
@@ -58,6 +68,8 @@ function Turn(props: GameProps & { task: NightTask }) {
   const act = (action: SeatAction) => send({ op: 'act', code: room.code, step: room.step, action });
   const stored = seat.sent?.type === 'night' ? seat.sent.choice : undefined;
   const [confirmed, setConfirmed] = useState(stored !== undefined);
+  // The picks live here, so covering the turn does not lose them.
+  const cover = useTurnCover();
   const night = useNightPick({
     task,
     round: round.kind,
@@ -90,7 +102,9 @@ function Turn(props: GameProps & { task: NightTask }) {
 
   const tag = (id: PlayerId) => (counts.has(id) ? text.votes(counts.get(id)!) : night.tag(id));
   const confirm = async () => {
-    if (await act({ type: 'night', choice: night.choice() })) setConfirmed(true);
+    if (!(await act({ type: 'night', choice: night.choice() }))) return;
+    setConfirmed(true);
+    cover.hide();
   };
 
   const [heading, first, second] = lines();
@@ -100,66 +114,65 @@ function Turn(props: GameProps & { task: NightTask }) {
     <GameFrame
       game={props}
       label={stepLabel(props)}
-      footer={
+      ownFooter={
+        <TurnFooter
+          cover={cover}
+          paused={paused}
+          busy={busy}
+          confirmed={confirmed}
+          stored={stored !== undefined}
+          incomplete={night.incomplete}
+          status={<SentText {...props} />}
+          notice={notice}
+          confirmLabel={T.online.game.confirm}
+          onConfirm={() => void confirm()}
+          onChange={() => setConfirmed(false)}
+        />
+      }
+      footer={<HostControls {...props} split editing={!confirmed} />}
+    >
+      {isWaitingNight(room) ? <Waiting>{text.noClock}</Waiting> : <StepBar room={room} now={now} seconds={game.timers.night} />}
+      <SecretCard room={room} seat={seat} />
+      {cover.open ? (
         <>
+          <div className="card night open" role="status">
+            <b>{heading}</b>
+            <p>{first}</p>
+            <p>{second}</p>
+            {game.night === 1 && round.kind === 'main' && round.loversInDeck && (
+              <p className="muted">{loverId === null ? T.night.noLover : T.night.lover(name(loverId))}</p>
+            )}
+          </div>
           <Choices paused={paused}>
-            {confirmed ? (
-              <>
-                <SentText {...props} />
-                <button type="button" className="ghost" onClick={() => setConfirmed(false)}>
-                  {T.online.game.change}
-                </button>
-              </>
-            ) : (
-              <>
-                {stored && !busy && <Waiting>{T.online.game.stillCounts}</Waiting>}
-                <button type="button" className="primary" disabled={night.incomplete || busy} onClick={confirm}>
-                  {T.online.game.confirm}
-                </button>
-              </>
+            {(round.kind === 'thief' || round.kind === 'witch') && (
+              <div className="grid options">
+                {([0, 1] as const).map((index) => (
+                  <button
+                    key={index}
+                    type="button"
+                    aria-pressed={night.options[index]}
+                    disabled={confirmed || night.isOptionDisabled(index)}
+                    onClick={() => night.pickOption(index)}
+                  >
+                    {night.optionLabel(index)}
+                  </button>
+                ))}
+              </div>
+            )}
+            {round.kind !== 'thief' && (
+              <PlayerGrid
+                players={game.players}
+                picked={night.picked}
+                onPick={night.pick}
+                isDisabled={(id) => confirmed || night.isDisabled(id)}
+                tag={tag}
+              />
             )}
           </Choices>
-          <HostControls {...props} split editing={!confirmed} />
         </>
-      }
-    >
-      <StepBar room={room} now={now} seconds={game.timers.night} />
-      <SecretCard room={room} seat={seat} />
-      {game.night === 1 && round.kind === 'main' && round.loversInDeck && (
-        <Notice kind="warn">{loverId === null ? T.night.noLover : T.night.lover(name(loverId))}</Notice>
+      ) : (
+        <CoveredTurn kind="night" players={game.players} />
       )}
-      <div className="card night" role="status">
-        <b>{heading}</b>
-        <p>{first}</p>
-        <p>{second}</p>
-      </div>
-      <Choices paused={paused}>
-        {(round.kind === 'thief' || round.kind === 'witch') && (
-          <div className="grid options">
-            {([0, 1] as const).map((index) => (
-              <button
-                key={index}
-                type="button"
-                aria-pressed={night.options[index]}
-                disabled={confirmed || night.isOptionDisabled(index)}
-                onClick={() => night.pickOption(index)}
-              >
-                {night.optionLabel(index)}
-              </button>
-            ))}
-          </div>
-        )}
-        {round.kind !== 'thief' && (
-          <PlayerGrid
-            players={game.players}
-            picked={night.picked}
-            onPick={night.pick}
-            isDisabled={(id) => confirmed || night.isDisabled(id)}
-            tag={tag}
-          />
-        )}
-      </Choices>
-      {notice}
     </GameFrame>
   );
 }

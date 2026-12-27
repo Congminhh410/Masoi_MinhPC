@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import { MAX_PLAYERS, rolesInGame, suggestRoles, validateSetup } from '../../engine';
 import type { WolfTie } from '../../engine';
 import type { Presence, RoomClient } from '../../online/client';
@@ -20,7 +21,17 @@ interface LobbyProps {
   room: RoomView;
   pid: string;
   presence: Presence | null;
+  /** The host dropped the game that this phone was in. */
+  restarted: boolean;
   onLeave(): void;
+}
+
+function RestartedNotice() {
+  return (
+    <div className="card notice ok" role="status">
+      {text.restarted}
+    </div>
+  );
 }
 
 function LeaveButton({ isHost, onLeave }: { isHost: boolean; onLeave(): void }) {
@@ -45,23 +56,27 @@ function LeaveButton({ isHost, onLeave }: { isHost: boolean; onLeave(): void }) 
 
 interface PlayerListProps extends Pick<LobbyProps, 'room' | 'pid' | 'presence'> {
   onKick?(player: RoomView['players'][number]): void;
+  /** Shown between the heading and the list. */
+  children?: ReactNode;
 }
 
-function PlayerList({ room, pid, presence, onKick }: PlayerListProps) {
+function PlayerList({ room, pid, presence, onKick, children }: PlayerListProps) {
   return (
     <>
       <h2>{text.inRoom(room.players.length, MAX_PLAYERS)}</h2>
       {onKick && room.players.length < 2 && <Notice>{text.alone}</Notice>}
+      {children}
       <ul className="plist">
         {room.players.map((player) => (
           <li key={player.pid}>
             <span className="fill">{player.name}</span>
             {player.pid === room.hostPid && <span className="badge warn">{T.online.host}</span>}
             {player.pid === pid && <span className="badge ok">{T.online.you}</span>}
-            {presence && player.pid !== pid && presence[player.pid] !== true && (
+            {player.bot && <span className="badge info">{T.online.bot}</span>}
+            {!player.bot && presence && player.pid !== pid && presence[player.pid] !== true && (
               <span className="badge dead">{T.online.offline}</span>
             )}
-            {onKick && player.pid !== room.hostPid && (
+            {onKick && !player.bot && player.pid !== room.hostPid && (
               <Live>
                 <button
                   type="button"
@@ -77,6 +92,38 @@ function PlayerList({ room, pid, presence, onKick }: PlayerListProps) {
         ))}
       </ul>
     </>
+  );
+}
+
+/** Sends the wanted number. The shown one comes back from the server. */
+function BotStepper({ client, room }: Pick<LobbyProps, 'client' | 'room'>) {
+  const { busy, notice, send } = useRequest(client);
+  const count = room.players.filter((player) => player.bot).length;
+  const button = (change: 1 | -1, label: string, disabled: boolean) => (
+    <button
+      type="button"
+      aria-label={label}
+      disabled={disabled || busy}
+      onClick={() => void send({ op: 'bots', code: room.code, count: count + change })}
+    >
+      {change > 0 ? '+' : '−'}
+    </button>
+  );
+  return (
+    <Live>
+      <div className="card">
+        <div className="row">
+          <b className="fill">{text.bots}</b>
+          <div className="stepper" role="group" aria-label={text.bots}>
+            {button(-1, text.lessBots, count === 0)}
+            <b>{count}</b>
+            {button(1, text.moreBots, room.players.length >= MAX_PLAYERS)}
+          </div>
+        </div>
+        <p className="muted">{text.botsHint}</p>
+        {notice}
+      </div>
+    </Live>
   );
 }
 
@@ -116,7 +163,7 @@ interface SettingsProps {
 
 /** The two parts of the rules form that only exist online. */
 function RoomRules({ settings, onChange }: SettingsProps) {
-  const toggle = (key: 'continueWithoutHost' | 'keepAwake') => (
+  const toggle = (key: 'continueWithoutHost' | 'keepAwake' | 'nightWaitsForAll') => (
     <label className="switch">
       <input
         type="checkbox"
@@ -128,7 +175,7 @@ function RoomRules({ settings, onChange }: SettingsProps) {
   );
   return (
     <>
-      <p className="muted">{text.fullTime}</p>
+      <p className="muted">{settings.nightWaitsForAll ? text.waitsTime : text.fullTime}</p>
       <div className="card">
         <h2>{text.wolves}</h2>
         <label>
@@ -147,6 +194,8 @@ function RoomRules({ settings, onChange }: SettingsProps) {
       </div>
       <div className="card">
         <h2>{text.room}</h2>
+        {toggle('nightWaitsForAll')}
+        <p className="muted">{text.waitsHint}</p>
         {toggle('continueWithoutHost')}
         {toggle('keepAwake')}
       </div>
@@ -154,7 +203,7 @@ function RoomRules({ settings, onChange }: SettingsProps) {
   );
 }
 
-export function HostLobby({ client, room, pid, presence, onLeave }: LobbyProps) {
+export function HostLobby({ client, room, pid, presence, restarted, onLeave }: LobbyProps) {
   const { code, players } = room;
   const [tab, setTab] = useState<'players' | 'roles' | 'rules'>('players');
   const [settings, setSettings] = useState(room.settings);
@@ -210,6 +259,7 @@ export function HostLobby({ client, room, pid, presence, onLeave }: LobbyProps) 
         </>
       }
     >
+      {restarted && <RestartedNotice />}
       <div className="row" role="group" aria-label={text.tabs}>
         {(Object.keys(tabs) as (keyof typeof tabs)[]).map((id) => (
           <button key={id} type="button" className="small fill" aria-pressed={tab === id} onClick={() => setTab(id)}>
@@ -220,7 +270,9 @@ export function HostLobby({ client, room, pid, presence, onLeave }: LobbyProps) 
       {tab === 'players' && (
         <>
           <Invitation code={code} />
-          <PlayerList room={room} pid={pid} presence={presence} onKick={setKicking} />
+          <PlayerList room={room} pid={pid} presence={presence} onKick={setKicking}>
+            <BotStepper client={client} room={room} />
+          </PlayerList>
         </>
       )}
       {tab === 'roles' && <RolesStep draft={draft} playerCount={players.length} counts={counts} onChange={onDraft} />}
@@ -246,7 +298,7 @@ export function HostLobby({ client, room, pid, presence, onLeave }: LobbyProps) 
   );
 }
 
-export function PlayerLobby({ room, pid, presence, onLeave }: LobbyProps) {
+export function PlayerLobby({ room, pid, presence, restarted, onLeave }: LobbyProps) {
   const { settings, players } = room;
   const { night, discussion, vote } = settings.timers;
   const roles = rolesInGame(settings.counts ?? suggestRoles(players.length));
@@ -261,6 +313,7 @@ export function PlayerLobby({ room, pid, presence, onLeave }: LobbyProps) {
       }
       footer={<WikiButton label={T.home.wiki} />}
     >
+      {restarted && <RestartedNotice />}
       <Heading>{text.hello(players.find((player) => player.pid === pid)?.name ?? '')}</Heading>
       <Notice kind="ok">{text.waiting}</Notice>
       <PlayerList room={room} pid={pid} presence={presence} />
@@ -269,6 +322,7 @@ export function PlayerLobby({ room, pid, presence, onLeave }: LobbyProps) {
         <p className="muted">
           {text.summary(night, discussion, vote, settings.wolfTie)} {settings.rules.mayor && text.withMayor}
         </p>
+        {settings.nightWaitsForAll && <p className="muted">{text.withWait}</p>}
       </div>
     </Frame>
   );

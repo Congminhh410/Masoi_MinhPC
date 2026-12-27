@@ -42,7 +42,7 @@ export async function handleRequest({ store, now, rng }: Deps, uid: string, body
     const { room: stored, etag } = await store.load(request.code);
     if (!stored) return { ok: false, error: 'notFound' };
     const room = upgradeRoom(stored);
-    const needsPresence = request.op === 'next' || (request.op === 'pause' && !request.paused);
+    const needsPresence = request.op === 'next' || request.op === 'skip' || (request.op === 'pause' && !request.paused);
     const offlineSince = needsPresence ? await store.offlineSince(request.code) : () => null;
     const result = applyRequest(room, uid, request, { now: arrival, rng, offlineSince });
     if (!result.ok) return result;

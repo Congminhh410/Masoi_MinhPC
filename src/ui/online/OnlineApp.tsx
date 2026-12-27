@@ -87,6 +87,8 @@ function RoomScreen({ client, code, onExit }: { client: RoomClient; code: string
   const { status, snapshot, presence, now } = state;
   const connection = useConnection(state.connected || status !== 'ready');
   const [leaving, setLeaving] = useState(false);
+  const [hasPlayed, setHasPlayed] = useState(false);
+  if (snapshot?.room.stage === 'game' && !hasPlayed) setHasPlayed(true);
   const over = status === 'gone' || status === 'kicked';
 
   useEffect(() => {
@@ -122,7 +124,7 @@ function RoomScreen({ client, code, onExit }: { client: RoomClient; code: string
   return (
     <ConnectionContext value={connection}>
       {room.stage === 'lobby' ? (
-        <Lobby client={client} room={room} pid={seat.pid} presence={presence} onLeave={leave} />
+        <Lobby client={client} room={room} pid={seat.pid} presence={presence} restarted={hasPlayed} onLeave={leave} />
       ) : (
         <OnlineGame client={client} room={room} seat={seat} presence={presence} now={now} onExit={forget} />
       )}

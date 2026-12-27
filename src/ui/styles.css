@@ -21,7 +21,7 @@ body { font: 16px/1.5 system-ui, "Segoe UI", Roboto, sans-serif; }
 
 .top { display: flex; align-items: center; gap: var(--s2); padding: var(--s2) var(--s4); border-bottom: 1px solid var(--line); }
 .top .title { flex: 1; min-width: 0; font-size: 14px; color: var(--muted); }
-/* The Online menu has three buttons, so it gets its own row. */
+/* The Online menu has three buttons, four for the host, so it gets its own row. */
 .top.wrap { flex-wrap: wrap; }
 .top.wrap .title { flex-basis: 100%; }
 .top.wrap button { flex: 1; }
@@ -52,6 +52,11 @@ button[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 0
 .card.info { min-height: 112px; }
 /* Same height for every night task, so the grid below never shifts. */
 .card.night { height: 12.5em; flex-shrink: 0; overflow-y: auto; }
+/* A private turn on the player's own phone: covered until it is opened. */
+.card.night.covered { align-items: center; justify-content: center; text-align: center; border-style: dashed; }
+.card.night.covered b { font-size: 18px; }
+.card.night.open { border-color: var(--accent); }
+.card.info.covered { align-items: center; text-align: center; border-style: dashed; }
 .notice { border-left: 4px solid var(--info); }
 .notice.err { border-left-color: var(--danger); }
 .notice.ok { border-left-color: var(--ok); }

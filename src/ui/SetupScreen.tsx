@@ -48,12 +48,14 @@ export function toConfig({ names, manualCounts, rules, timers }: SetupDraft): Ga
 
 interface SetupScreenProps {
   draft: SetupDraft;
+  /** Opened because the table dropped a running game. */
+  restarted: boolean;
   onChange(draft: SetupDraft): void;
   onStart(): void;
   onBack(): void;
 }
 
-export function SetupScreen({ draft, onChange, onStart, onBack }: SetupScreenProps) {
+export function SetupScreen({ draft, restarted, onChange, onStart, onBack }: SetupScreenProps) {
   const [step, setStep] = useState(0);
   const config = toConfig(draft);
   const errors = validateSetup(config).map(setupErrorText);
@@ -94,6 +96,11 @@ export function SetupScreen({ draft, onChange, onStart, onBack }: SetupScreenPro
         </>
       }
     >
+      {restarted && (
+        <div className="card notice ok" role="status">
+          {text.restarted}
+        </div>
+      )}
       <div className="row">
         {text.steps.map((label, i) => (
           <button key={label} type="button" className="small fill" aria-pressed={step === i} onClick={() => setStep(i)}>

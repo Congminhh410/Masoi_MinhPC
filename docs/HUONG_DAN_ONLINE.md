@@ -45,9 +45,21 @@ npm run dev -- --host
 - Không vào được từ điện thoại: cho phép Node.js qua tường lửa Windows (mạng riêng).
 - Địa chỉ Wi-Fi là `http://`, nên trên điện thoại hai việc sau không chạy: giữ màn hình luôn sáng và nút copy link. Khi lên Vercel (`https://`) thì chạy.
 
+### Thử nhanh một mình, không cần Firebase
+
+```
+npm run dev:room
+```
+
+- Phòng chỉ nằm trong bộ nhớ của máy đang chạy lệnh: tắt lệnh là mất phòng. Cách này không có trong bản build và không đọc khóa nào.
+- Mở địa chỉ **Local**, bấm **Tạo phòng**, bấm **+** ở "Máy chơi cho đủ người" đến khi đủ 4 người trở lên, rồi **Bắt đầu ván**.
+- Mỗi **tab** là một người chơi. Mở tab mới bằng link mời để thêm người thật; đừng nhân đôi tab đang chơi, vì tab đó sẽ thành cùng một người. Trình duyệt chỉ giữ được khoảng 5 tab cùng lúc, còn lại hãy thêm Máy.
+- Muốn chủ phòng nhận đúng một vai: mở app bằng `/?role=seer` rồi mới tạo phòng. Tên vai: `werewolf`, `wolfCub`, `seer`, `apprentice`, `guard`, `witch`, `hunter`, `cupid`, `elder`, `fool`, `thief`, `tanner`, `cursed`, `diseased`, `villager`. Vai đó phải có trong bộ bài của ván.
+- `npm test` cũng tự chơi trọn nhiều ván với Máy, qua đủ các vai.
+
 ### Thử một ván với 4 người
 
-Mỗi người chơi phải là một **hồ sơ trình duyệt (profile) riêng**, hoặc trình duyệt khác, hoặc điện thoại khác. Nhiều tab trong cùng một hồ sơ bị tính là **cùng một người**.
+Với `npm run dev` (có Firebase), mỗi người chơi phải là một **hồ sơ trình duyệt (profile) riêng**, hoặc trình duyệt khác, hoặc điện thoại khác. Nhiều tab trong cùng một hồ sơ bị tính là **cùng một người**.
 
 1. Người 1 bấm **Tạo phòng**. Ba người còn lại quét QR hoặc nhập mã.
 2. Bấm **Bắt đầu ván** và chơi đến màn **Kết thúc**.
@@ -88,21 +100,27 @@ Trong sảnh chờ, chủ phòng mở **Luật & giờ**:
 
 Thẻ **Phòng**:
 
+- **Đêm đợi mọi người chọn xong** (mặc định tắt). Bật thì đêm không đếm ngược: khi mọi người còn sống đã Xác nhận và bước đã chạy được 10–15 giây (ngẫu nhiên) thì tự sang bước sau. Lời cuối, thảo luận và bỏ phiếu vẫn tính giờ.
+  Có người không chọn: chủ phòng bấm **Bỏ qua**. Chủ phòng mất mạng quá 60 giây thì người khác bấm **Bỏ qua thay chủ phòng** được.
 - **Chủ phòng mất mạng quá 60 giây: ai cũng bấm tiếp được** (mặc định tắt). Chỉ áp dụng ở màn buổi sáng và màn kết quả phiếu.
 - **Giữ màn hình luôn sáng** (mặc định bật). Máy không hỗ trợ thì tự bỏ qua.
 
+Thiếu người thì trong mục **Người chơi**, chủ phòng bấm **+** ở "Máy chơi cho đủ người". Máy chọn ngẫu nhiên và có nhãn **Máy**. Một người thật là chơi được.
+
 Trong ván, chỉ chủ phòng có các nút sau:
 
-- **Tiếp tục** ban đêm: chỉ hiện khi mọi người còn sống đã Xác nhận và bước đã chạy được 10–15 giây (ngẫu nhiên). Thiếu người xác nhận thì chờ hết giờ.
+- **↺ Chơi lại** (trên cùng): hủy ván đang chơi, cả phòng về sảnh chờ, giữ nguyên người và cài đặt.
+- **Tiếp tục** ban đêm (khi không bật "Đêm đợi mọi người chọn xong"): chỉ hiện khi mọi người còn sống đã Xác nhận và bước đã chạy được 10–15 giây (ngẫu nhiên). Thiếu người xác nhận thì chờ hết giờ.
 - **Bỏ qua** / **Tiếp tục** ở lời cuối và bỏ phiếu: bấm được bất cứ lúc nào. Nút là **Tiếp tục** khi đã có người chọn. Lựa chọn đã gửi vẫn tính, ai chưa gửi coi như không làm gì (phiếu trắng).
 - **Tạm dừng** / **Chạy tiếp** ở đêm, lời cuối, bỏ phiếu và thảo luận: đồng hồ đứng yên, không ai chọn được.
   Chủ phòng mất mạng quá 60 giây khi đang tạm dừng thì người khác bấm **Chạy tiếp thay chủ phòng** được, không cần bật tùy chọn nào.
 
 ## 6. Cần biết khi chơi
 
-- Đêm không tự chuyển bước sớm: chờ hết đồng hồ hoặc chủ phòng bấm **Tiếp tục**.
+- Đêm không tự chuyển bước sớm: chờ hết đồng hồ hoặc chủ phòng bấm **Tiếp tục**. Muốn tự chuyển thì bật "Đêm đợi mọi người chọn xong".
+- Lượt đêm và lời cuối luôn được che, vai nào cũng thấy màn hình giống nhau. Bấm **Mở lượt của tôi** để xem và chọn, **Che lại** để giấu. Màn hình tự che khi xác nhận xong, khi rời app và khi sang bước mới; lựa chọn không bị mất.
 - Nút **Luật vai** có ở mọi màn hình trong ván, nội dung giống nhau cho mọi người.
-- Phiếu bầu đã gửi thì không đổi được. Lựa chọn ban đêm đổi được đến khi hết giờ.
+- Phiếu bầu đã gửi thì không đổi được. Lựa chọn ban đêm đổi được đến khi sang bước mới.
 - Hết giờ mà mọi máy đều tắt màn hình thì ván chờ đến khi có một máy mở lại.
 - Phòng quá 24 giờ bị xóa khi có người tạo phòng mới.
 

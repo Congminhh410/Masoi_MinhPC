@@ -4,15 +4,15 @@ import { storeClock } from '../passplay/savedGame';
 import type { GameApi, Restored } from '../passplay/useGame';
 import { useCountdown } from '../passplay/useCountdown';
 import { Discussion, PublicShell, playerTags } from './PublicScreens';
+import type { LeaveGame } from './PublicScreens';
 import { Heading, Notice, PlayerGrid, clockText } from './components';
 import { T } from './text';
 
 const text = T.tableVote;
 
-interface DayProps {
+interface DayProps extends LeaveGame {
   view: PublicView;
   dispatch: GameApi['dispatch'];
-  onQuit(): void;
 }
 
 interface TableVoteProps extends DayProps {
@@ -21,7 +21,7 @@ interface TableVoteProps extends DayProps {
 }
 
 /** The table votes by hand and one person enters the result. */
-export function TableVote({ view, dispatch, onQuit, back }: TableVoteProps) {
+export function TableVote({ view, dispatch, onQuit, onRestart, back }: TableVoteProps) {
   const [picked, setPicked] = useState<PlayerId | 'nobody' | null>(null);
   const { kind, candidates } = view.poll!;
   const pick = (choice: PlayerId | 'nobody') => setPicked(picked === choice ? null : choice);
@@ -35,6 +35,7 @@ export function TableVote({ view, dispatch, onQuit, back }: TableVoteProps) {
     <PublicShell
       view={view}
       onQuit={onQuit}
+      onRestart={onRestart}
       title={T.poll.title(view.night, T.poll[kind])}
       footer={
         <>
@@ -78,7 +79,7 @@ export function TableVote({ view, dispatch, onQuit, back }: TableVoteProps) {
 }
 
 /** Discussion and lynch vote of one day. Owns the clock, which stands still during the vote and after a reload. */
-export function DayScreen({ view, dispatch, onQuit, restored }: DayProps & { restored: Restored | null }) {
+export function DayScreen({ view, dispatch, onQuit, onRestart, restored }: DayProps & { restored: Restored | null }) {
   const fullTime = view.timers.discussion;
   const clock = useCountdown(fullTime, toVote, restored && (restored.clockLeft ?? fullTime * 1000));
   const wasRunning = useRef(false);
@@ -103,13 +104,16 @@ export function DayScreen({ view, dispatch, onQuit, restored }: DayProps & { res
   }
 
   if (view.phase === 'discussion') {
-    return <Discussion view={view} clock={clock} reopened={reopened} onNext={toVote} onQuit={onQuit} />;
+    return (
+      <Discussion view={view} clock={clock} reopened={reopened} onNext={toVote} onQuit={onQuit} onRestart={onRestart} />
+    );
   }
   return (
     <TableVote
       view={view}
       dispatch={dispatch}
       onQuit={onQuit}
+      onRestart={onRestart}
       back={{ label: text.back(clockText(clock.left)), onBack: back }}
     />
   );

@@ -39565,6 +39565,8 @@ function publicView(state) {
 /** The host may end a night step only after this time plus a random part, so that the step of a dead role does not stand out. */
 var NIGHT_MIN_MS = 1e4;
 var NIGHT_MIN_SPREAD_MS = 5e3;
+/** Name of the n-th player that the server plays. */
+var botName = (n) => `Máy ${n}`;
 // server/parse.ts
 var BadRequest = class extends Error {};
 /** Exactly these keys: the engine trusts the shape of its input. */
@@ -39698,23 +39700,24 @@ var RULES = {
 	hunterAlwaysShoots: [true, false],
 	wolfWin: ["parity", "wipe"]
 };
-/** An app that was opened before the Mayor became an option does not send it. */
-function withMayor(rules) {
-	return typeof rules === "object" && rules !== null && !Object.hasOwn(rules, "mayor") ? {
-		...rules,
-		mayor: false
-	} : rules;
+/** An app that was opened before `key` became an option does not send it: the option is off then. */
+function withOption(options, key) {
+	return typeof options === "object" && options !== null && !Object.hasOwn(options, key) ? {
+		...options,
+		[key]: false
+	} : options;
 }
 function parseSettings(value) {
-	const all = fields(value, [
+	const all = fields(withOption(value, "nightWaitsForAll"), [
 		"counts",
 		"rules",
 		"timers",
 		"wolfTie",
 		"continueWithoutHost",
-		"keepAwake"
+		"keepAwake",
+		"nightWaitsForAll"
 	]);
-	const rules = fields(withMayor(all.rules), Object.keys(defaultRules()));
+	const rules = fields(withOption(all.rules, "mayor"), Object.keys(defaultRules()));
 	for (const [key, allowed] of Object.entries(RULES)) oneOf(rules[key], allowed);
 	const timers = fields(all.timers, Object.keys(defaultTimers()));
 	for (const seconds of Object.values(timers)) integer(seconds, 0, 3600);
@@ -39725,7 +39728,8 @@ function parseSettings(value) {
 		timers,
 		wolfTie: oneOf(all.wolfTie, ["random", "none"]),
 		continueWithoutHost: boolean(all.continueWithoutHost),
-		keepAwake: boolean(all.keepAwake)
+		keepAwake: boolean(all.keepAwake),
+		nightWaitsForAll: boolean(all.nightWaitsForAll)
 	};
 }
 function parse(value) {
@@ -39776,6 +39780,14 @@ function parse(value) {
 				settings: parseSettings(all.settings)
 			};
 		}
+		case "bots": {
+			const all = read("count");
+			return {
+				op,
+				code: all.code,
+				count: integer(all.count, 0, 30)
+			};
+		}
 		case "act": {
 			const all = read("step", "action");
 			return {
@@ -39797,7 +39809,8 @@ function parse(value) {
 		case "next":
 		case "extend":
 		case "skip":
-		case "tick": {
+		case "tick":
+		case "restart": {
 			const all = read("step");
 			return {
 				op,
@@ -39825,6 +39838,91 @@ function upgradeRules(rules, running) {
 		mayor: rules.mayor ?? running
 	};
 }
+function upgradeSettings(settings, running) {
+	return {
+		...settings,
+		rules: upgradeRules(settings.rules, running),
+		nightWaitsForAll: settings.nightWaitsForAll ?? false
+	};
+}
+// server/bots.ts
+function drawOne(items, rng) {
+	return items[Math.floor(rng() * items.length)];
+}
+/** `null` when there is nothing to draw, and half of the time otherwise. */
+function maybeOne(items, rng) {
+	return items.length > 0 && rng() < .5 ? drawOne(items, rng) : null;
+}
+function nightChoice(task, rng) {
+	switch (task.kind) {
+		case "idle":
+		case "seer": return { kind: task.kind };
+		case "thief": return {
+			kind: "thief",
+			card: drawOne(task.forced ? [0, 1] : [
+				0,
+				1,
+				null
+			], rng)
+		};
+		case "cupid": {
+			const first = drawOne(task.targets, rng);
+			return {
+				kind: "cupid",
+				pair: [first, drawOne(task.targets.filter((id) => id !== first), rng)]
+			};
+		}
+		case "guard": return {
+			kind: "guard",
+			target: drawOne([null, ...task.targets], rng)
+		};
+		case "wolf": {
+			const targets = Array.from({ length: task.limit }, () => drawOne([null, ...task.targets], rng));
+			return {
+				kind: "wolf",
+				targets: [...new Set(targets)].filter((id) => id !== null)
+			};
+		}
+		case "witch": {
+			const heal = maybeOne(task.healable, rng);
+			return {
+				kind: "witch",
+				heal,
+				poison: task.poisonLeft && (heal === null || task.bothAllowed) ? maybeOne(task.targets, rng) : null
+			};
+		}
+	}
+}
+/** A random legal move for a seat, or null when it has none. It knows no more than a player in that seat. */
+function botAction(view, rng) {
+	switch (view.kind) {
+		case "none": return null;
+		case "night": {
+			const { task } = view;
+			if (task.kind === "seer" && !task.inspected && task.targets.length > 0) return {
+				type: "inspect",
+				target: drawOne(task.targets, rng)
+			};
+			return {
+				type: "night",
+				choice: nightChoice(task, rng)
+			};
+		}
+		case "lastWords": {
+			const heir = view.heirs.length > 0 ? drawOne(view.heirs, rng) : null;
+			const targets = view.targets.filter((id) => id !== heir);
+			return {
+				type: "lastWords",
+				shot: view.canShoot ? drawOne([null, ...targets], rng) : null,
+				heir
+			};
+		}
+		case "ballot": return {
+			type: "ballot",
+			target: drawOne([null, ...view.options.filter((option) => !option.isLover).map((option) => option.id)], rng)
+		};
+	}
+}
 // server/room.ts
 var fail = (error) => ({
 	ok: false,
@@ -39846,7 +39944,8 @@ function defaultSettings() {
 		timers: defaultTimers(),
 		wolfTie: "random",
 		continueWithoutHost: false,
-		keepAwake: true
+		keepAwake: true,
+		nightWaitsForAll: false
 	};
 }
 /** null when the name cannot be used. */
@@ -39863,7 +39962,8 @@ function createRoom(code, uid, name, now) {
 		players: [{
 			uid,
 			pid: "p1",
-			name
+			name,
+			bot: false
 		}],
 		nextPid: 2,
 		kicked: [],
@@ -39884,10 +39984,11 @@ function upgradeRoom(room) {
 	const running = game !== null;
 	return {
 		...room,
-		settings: {
-			...settings,
-			rules: upgradeRules(settings.rules, running)
-		},
+		players: room.players.map((player) => ({
+			...player,
+			bot: player.bot ?? false
+		})),
+		settings: upgradeSettings(settings, running),
 		game: game && {
 			...game,
 			config: {
@@ -39896,7 +39997,7 @@ function upgradeRoom(room) {
 			}
 		},
 		pausedAt: room.pausedAt ?? (pausedLeft === null ? null : stepStartedAt),
-		advanceFrom: room.advanceFrom ?? (game?.phase === "night" ? stepStartedAt + 1e4 + 5e3 : null)
+		advanceFrom: room.advanceFrom ?? (game?.phase === "night" ? stepStartedAt + 15e3 : null)
 	};
 }
 function join(room, uid, rawName) {
@@ -39911,10 +40012,36 @@ function join(room, uid, rawName) {
 		players: [...room.players, {
 			uid,
 			pid: `p${room.nextPid}`,
-			name
+			name,
+			bot: false
 		}],
 		nextPid: room.nextPid + 1,
 		kicked: room.kicked.filter((other) => other !== uid)
+	});
+}
+/** Adds bots, or removes the last ones, until there are `count`. */
+function setBots(room, count) {
+	const bots = room.players.filter((player) => player.bot);
+	if (count === bots.length) return done(room);
+	if (room.players.length - bots.length + count > 30) return fail("full");
+	const removed = bots.slice(count);
+	const players = room.players.filter((player) => !removed.includes(player));
+	let { nextPid } = room;
+	for (let n = 1; nextPid < room.nextPid + count - bots.length; n++) {
+		const name = botName(n);
+		if (players.some((player) => nameKey(player.name) === nameKey(name))) continue;
+		const pid = `p${nextPid++}`;
+		players.push({
+			uid: `bot:${pid}`,
+			pid,
+			name,
+			bot: true
+		});
+	}
+	return done({
+		...room,
+		players,
+		nextPid
 	});
 }
 /** How long a step lasts, null when somebody has to end it by hand. */
@@ -39929,8 +40056,37 @@ function stepSeconds(game) {
 		default: return null;
 	}
 }
-function advance(room, game, { now, rng }) {
-	const seconds = stepSeconds(game);
+/** This step has no clock: it ends when every living player has confirmed. */
+function waitsForAll(room, game) {
+	return game.phase === "night" && room.settings.nightWaitsForAll;
+}
+/** The bots answer the moment a step begins, from what their seats may see. Their ballots may close a poll. */
+function playBots(room, game, rng) {
+	const drafts = {};
+	room.players.forEach(({ bot }, seat) => {
+		if (!bot || game.phase === "night" && !game.players[seat].alive) return;
+		let action = botAction(privateView(game, seat), rng);
+		if (action?.type === "inspect") {
+			game = must(game, {
+				...action,
+				actorId: seat
+			}, rng);
+			action = botAction(privateView(game, seat), rng);
+		}
+		if (action?.type === "ballot") game = must(game, {
+			...action,
+			actorId: seat
+		}, rng);
+		else if (action) drafts[seat] = action;
+	});
+	return {
+		game,
+		drafts
+	};
+}
+function advance(room, begun, { now, rng }) {
+	const { game, drafts } = playBots(room, begun, rng);
+	const seconds = waitsForAll(room, game) ? null : stepSeconds(game);
 	return {
 		...room,
 		game,
@@ -39940,8 +40096,23 @@ function advance(room, game, { now, rng }) {
 		pausedLeft: null,
 		pausedAt: null,
 		advanceFrom: game.phase === "night" ? now + NIGHT_MIN_MS + Math.floor(rng() * NIGHT_MIN_SPREAD_MS) : null,
-		drafts: {}
+		drafts
 	};
+}
+/** Back to the lobby with the same people and settings. The step goes on: phones pair their data by it. */
+function restart(room, game, now) {
+	if (game.phase === "end") return fail("wrongPhase");
+	return done({
+		...room,
+		game: null,
+		step: room.step + 1,
+		stepStartedAt: now,
+		deadline: null,
+		pausedLeft: null,
+		pausedAt: null,
+		advanceFrom: null,
+		drafts: {}
+	});
 }
 function start(room, settings, ctx) {
 	const names = room.players.map((player) => player.name);
@@ -39968,12 +40139,10 @@ function must(game, action, rng) {
 	if (!result.ok) throw new Error(`Default action rejected: ${action.type} ${result.error}`);
 	return result.state;
 }
-function drawOne(items, rng) {
-	return items[Math.floor(rng() * items.length)];
-}
 /** Leaves only what may be stored for `seat` in this phase; the engine checks everything else. */
 function submit(room, game, seat, action, ctx) {
-	if (room.deadline === null || ctx.now > room.deadline + 1e3) return fail("staleStep");
+	const waiting = waitsForAll(room, game);
+	if (room.deadline === null ? !waiting : ctx.now > room.deadline + 1e3) return fail("staleStep");
 	if (game.phase === "night" && !game.players[seat].alive) return fail("wrongActor");
 	const result = applyAction(game, {
 		...action,
@@ -39982,13 +40151,16 @@ function submit(room, game, seat, action, ctx) {
 	if (!result.ok) return fail(result.error);
 	switch (action.type) {
 		case "night":
-		case "lastWords": return done({
-			...room,
-			drafts: {
-				...room.drafts,
-				[seat]: action
-			}
-		});
+		case "lastWords": {
+			const stored = {
+				...room,
+				drafts: {
+					...room.drafts,
+					[seat]: action
+				}
+			};
+			return done(waiting && canLeaveNight(stored, game, ctx.now) ? endStep(stored, game, ctx) : stored);
+		}
 		case "inspect": return done({
 			...room,
 			game: result.state
@@ -40032,6 +40204,10 @@ function defaultChoice(task, rng) {
 /** Every living player has confirmed a night choice. The dead only watch. */
 function allConfirmed(room, game) {
 	return game.players.every(({ id, alive }) => !alive || room.drafts[id]?.type === "night");
+}
+/** Everybody has confirmed and the minimum is over. */
+function canLeaveNight(room, game, now) {
+	return allConfirmed(room, game) && now >= room.advanceFrom;
 }
 function endNightRound(room, game, rng) {
 	const choices = game.players.map(({ id }) => {
@@ -40088,9 +40264,12 @@ function timeUp(room, game, rng) {
 		}, rng);
 	}
 }
+function endStep(room, game, ctx) {
+	return advance(room, timeUp(room, game, ctx.rng), ctx);
+}
 function tick(room, game, ctx) {
-	if (room.deadline === null || ctx.now <= room.deadline + 1e3) return fail("tooEarly");
-	return done(advance(room, timeUp(room, game, ctx.rng), ctx));
+	if (room.pausedAt !== null) return fail("tooEarly");
+	return (waitsForAll(room, game) ? canLeaveNight(room, game, ctx.now) : room.deadline !== null && ctx.now > room.deadline + 1e3) ? done(endStep(room, game, ctx)) : fail("tooEarly");
 }
 /** The host has been offline long enough, counted from `begin` at the earliest. */
 function hostAway(room, begin, { now, offlineSince }) {
@@ -40115,17 +40294,22 @@ function pause(room, game, isHost, paused, ctx) {
 	if (!isHost && paused) return fail("notHost");
 	if (stepSeconds(game) === null) return fail("wrongPhase");
 	if (paused === (room.pausedAt !== null)) return done(room);
-	if (paused) return done({
-		...room,
-		deadline: null,
-		pausedLeft: Math.max(0, room.deadline - now),
-		pausedAt: now
-	});
+	if (paused) {
+		const pausedLeft = room.deadline === null ? null : Math.max(0, room.deadline - now);
+		return done({
+			...room,
+			deadline: null,
+			pausedLeft,
+			pausedAt: now
+		});
+	}
 	const pausedAt = room.pausedAt;
 	if (!isHost && !hostAway(room, pausedAt, ctx)) return fail("notHost");
+	const { pausedLeft } = room;
 	return done({
 		...room,
-		deadline: now + room.pausedLeft,
+		deadline: pausedLeft === null ? null : now + pausedLeft,
+		stepStartedAt: pausedLeft === null ? room.stepStartedAt + now - pausedAt : room.stepStartedAt,
 		pausedLeft: null,
 		pausedAt: null,
 		advanceFrom: room.advanceFrom === null ? null : room.advanceFrom + now - pausedAt
@@ -40143,18 +40327,23 @@ function extend(room, game, now) {
 		deadline: Math.max(room.deadline, now) + extra
 	});
 }
-/** The host ends the step. Like the end of the time: a choice that is already stored still counts. */
-function skip(room, game, ctx) {
+/**
+* The host ends the step. Like the end of the time: a choice that is already stored still counts.
+* A night without a clock could wait for ever, so there anybody may do it once the host is gone.
+*/
+function skip(room, game, isHost, ctx) {
+	const waiting = waitsForAll(room, game);
+	if (!isHost && !(waiting && hostAway(room, room.stepStartedAt, ctx))) return fail("notHost");
 	switch (game.phase) {
 		case "night":
-			if (!allConfirmed(room, game) || ctx.now < room.advanceFrom) return fail("tooEarly");
+			if (waiting ? ctx.now < room.advanceFrom : !canLeaveNight(room, game, ctx.now)) return fail("tooEarly");
 			break;
 		case "lastWords":
 		case "election":
 		case "vote": break;
 		default: return fail("wrongPhase");
 	}
-	return done(advance(room, timeUp(room, game, ctx.rng), ctx));
+	return done(endStep(room, game, ctx));
 }
 /** Never changes `room`. `uid` comes from the verified login, never from the request. */
 function applyRequest(room, uid, request, ctx) {
@@ -40179,9 +40368,12 @@ function applyRequest(room, uid, request, ctx) {
 			return done({
 				...room,
 				players: room.players.filter((player) => player !== target),
-				kicked: [...room.kicked, target.uid]
+				kicked: target.bot ? room.kicked : [...room.kicked, target.uid]
 			});
 		}
+		case "bots":
+			if (!isHost) return fail("notHost");
+			return game ? fail("started") : setBots(room, request.count);
 		case "settings":
 		case "start":
 			if (!isHost) return fail("notHost");
@@ -40204,7 +40396,8 @@ function applyRequest(room, uid, request, ctx) {
 		case "next": return next(room, game, isHost, ctx);
 		case "pause": return pause(room, game, isHost, request.paused, ctx);
 		case "extend": return isHost ? extend(room, game, ctx.now) : fail("notHost");
-		case "skip": return isHost ? skip(room, game, ctx) : fail("notHost");
+		case "skip": return skip(room, game, isHost, ctx);
+		case "restart": return isHost ? restart(room, game, ctx.now) : fail("notHost");
 	}
 }
 // server/views.ts
@@ -40222,9 +40415,10 @@ function roomView(room) {
 		code,
 		stage: game ? "game" : "lobby",
 		hostPid: room.players[0].pid,
-		players: room.players.map(({ pid, name }) => ({
+		players: room.players.map(({ pid, name, bot }) => ({
 			pid,
-			name
+			name,
+			bot
 		})),
 		settings,
 		step,
@@ -40313,12 +40507,18 @@ function seatView(room, seat) {
 }
 function toNode(room) {
 	const kicked = { kicked: true };
+	const people = room.players.map(({ uid, pid, bot }, seat) => ({
+		uid,
+		pid,
+		bot,
+		seat
+	})).filter(({ bot }) => !bot);
 	return {
 		createdAt: room.createdAt,
 		server: JSON.stringify(room),
-		members: Object.fromEntries(room.players.map(({ uid, pid }) => [uid, pid])),
+		members: Object.fromEntries(people.map(({ uid, pid }) => [uid, pid])),
 		public: JSON.stringify(roomView(room)),
-		secrets: Object.fromEntries([...room.kicked.map((uid) => [uid, JSON.stringify(kicked)]), ...room.players.map(({ uid }, seat) => [uid, JSON.stringify(seatView(room, seat))])])
+		secrets: Object.fromEntries([...room.kicked.map((uid) => [uid, JSON.stringify(kicked)]), ...people.map(({ uid, seat }) => [uid, JSON.stringify(seatView(room, seat))])])
 	};
 }
 // server/store.ts
@@ -40422,7 +40622,7 @@ async function handleRequest({ store, now, rng }, uid, body) {
 		const result = applyRequest(room, uid, request, {
 			now: arrival,
 			rng,
-			offlineSince: request.op === "next" || request.op === "pause" && !request.paused ? await store.offlineSince(request.code) : () => null
+			offlineSince: request.op === "next" || request.op === "skip" || request.op === "pause" && !request.paused ? await store.offlineSince(request.code) : () => null
 		});
 		if (!result.ok) return result;
 		if (result.room === room) return { ok: true };

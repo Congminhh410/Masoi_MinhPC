@@ -100,7 +100,9 @@ function holdCard(): string {
 
 function expectNoSecret() {
   const names = Object.values(ROLES).map((role) => role.name);
-  expect(names.filter((name) => pageText().includes(name))).toEqual([]);
+  // A Fool who showed the card is public, and stays in the log.
+  const secretText = pageText().replace(/Người \d+ lật bài Thằng ngốc và được sống\./g, '');
+  expect(names.filter((name) => secretText.includes(name))).toEqual([]);
   expect(pageText()).not.toMatch(/Sói chọn|Sói cắn|soi |bí mật\)/);
 }
 
@@ -146,7 +148,8 @@ function shape(): ScreenShape {
 /** One private turn: unlock, look at the card if there is one, act, count until "Xong" can be pressed. */
 function waitTurn(name: string, act_: () => void): Played {
   expect(heading()).toBe(name);
-  expect(find('Nhật ký')).toBeNull();
+  // The lock screen is public: the same menu for every seat, and nothing secret in it.
+  expectCleanPublicScreen();
   press(`Tôi là ${name} – mở khóa`);
   expect(find('Nhật ký')).toBeNull();
   expect(find('Luật')).toBeNull();
@@ -1005,6 +1008,81 @@ describe('after a reload', { timeout: 30_000 }, () => {
   });
 });
 
+describe('restart', { timeout: 30_000 }, () => {
+  const isStored = () => localStorage.getItem('ma-soi.game') !== null;
+  const NOTICE = 'Đã xóa ván cũ. Kiểm tra lại rồi bắt đầu.';
+  function restart() {
+    tap('Nhật ký');
+    tap('↺ Chơi lại ván…');
+    tap('Chơi lại');
+  }
+
+  it('goes from a lock screen in the first night to the setup, with the names and without the game', () => {
+    open();
+    press('Ván mới');
+    expect(pageText()).not.toContain(NOTICE);
+    fireEvent.change(screen.getByLabelText('Tên người 2'), { target: { value: 'Minh' } });
+    press('3. Luật');
+    fireEvent.click(screen.getByLabelText('Chơi có Thị trưởng'));
+    press('Bắt đầu ván');
+    press('Bắt đầu vòng');
+    waitTurn('Người 1', () => undefined);
+    expect(heading()).toBe('Minh');
+    expect(isStored()).toBe(true);
+
+    tap('Nhật ký');
+    tap('↺ Chơi lại ván…');
+    expect(screen.getByRole('dialog', { name: 'Chơi lại từ đầu?' }).textContent).toContain('Ván đang lưu trên máy sẽ bị xóa.');
+    tap('Chơi tiếp ván này');
+    expect(heading()).toBe('Minh');
+    expect(isStored()).toBe(true);
+
+    restart();
+    expect(pageText()).toContain(NOTICE);
+    expect(screen.getByLabelText<HTMLInputElement>('Tên người 2').value).toBe('Minh');
+    expect(isStored()).toBe(false);
+    press('3. Luật');
+    expect(screen.getByLabelText<HTMLInputElement>('Chơi có Thị trưởng').checked).toBe(true);
+
+    press('Bắt đầu ván');
+    expect(heading()).toBe('Trời tối, cả làng đi ngủ');
+    restart();
+    press('Trang chủ');
+    press('Ván mới');
+    expect(pageText()).not.toContain(NOTICE);
+    reload();
+    expect(heading()).toBe('Ma Sói');
+  });
+
+  it('is offered at the last words and by day, and never on an open private screen or at the end', () => {
+    const hunter = startKnown([])('Thợ săn')[0]!;
+    playRound(scripted({ bite: [hunter] }));
+    playRound(scripted({}));
+    press('Người chết nói lời cuối');
+    expect(heading()).toBe(hunter);
+    tap('Nhật ký');
+    expect(find('↺ Chơi lại ván…')).not.toBeNull();
+    tap('Đóng');
+    press(/mở khóa$/);
+    expect(find('Nhật ký')).toBeNull();
+    waitDone();
+    expect(heading()).toBe('Ai làm Thị trưởng?');
+    restart();
+    expect(pageText()).toContain(NOTICE);
+
+    cleanup();
+    localStorage.clear();
+    startGame();
+    for (let step = 0; !pageText().includes('Toàn bộ vai được lật'); step++) {
+      expect(step).toBeLessThan(200);
+      if (find('Bắt đầu vòng')) playRound();
+      else dayStep();
+    }
+    tap('Xem nhật ký đầy đủ');
+    expect(find('↺ Chơi lại ván…')).toBeNull();
+  });
+});
+
 describe('setup and sheets', () => {
   it('has no time per vote: the table votes by hand', () => {
     render(<App rng={seededRng(1)} />);
@@ -1044,7 +1122,7 @@ describe('setup and sheets', () => {
     fireEvent.keyDown(dialog, { key: 'Tab', shiftKey: true });
     expect(document.activeElement).toBe(button('Đóng'));
     fireEvent.keyDown(button('Đóng'), { key: 'Tab' });
-    expect(document.activeElement).toBe(button('Thoát ván…'));
+    expect(document.activeElement).toBe(button('↺ Chơi lại ván…'));
     fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
     expect(screen.queryByRole('dialog')).toBeNull();
 

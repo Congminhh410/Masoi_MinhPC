@@ -49,12 +49,14 @@ interface FrameProps {
   wrap?: boolean;
   /** Shown below the message about the connection. */
   banner?: ReactNode;
+  /** Shown above `footer` and not locked without a connection. */
+  ownFooter?: ReactNode;
   footer?: ReactNode;
   children: ReactNode;
 }
 
 /** Screen inside a room: tells when the connection is lost. */
-export function Frame({ title, menu, wrap, banner, footer, children }: FrameProps) {
+export function Frame({ title, menu, wrap, banner, ownFooter, footer, children }: FrameProps) {
   const connection = useContext(ConnectionContext);
   return (
     <Shell
@@ -71,7 +73,14 @@ export function Frame({ title, menu, wrap, banner, footer, children }: FrameProp
           {banner}
         </>
       }
-      footer={footer && <Live>{footer}</Live>}
+      footer={
+        (ownFooter || footer) && (
+          <>
+            {ownFooter}
+            {footer && <Live>{footer}</Live>}
+          </>
+        )
+      }
     >
       {children}
     </Shell>

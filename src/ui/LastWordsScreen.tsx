@@ -1,12 +1,14 @@
 import { useState } from 'react';
 import type { Action, ActionError, PlayerId, PrivateView, PublicView } from '../engine';
+import { PublicMenu } from './PublicScreens';
+import type { LeaveGame } from './PublicScreens';
 import { RolesButton } from './RolesSheet';
 import { DoneButton, Heading, LockScreen, Notice, PlayerGrid, Shell } from './components';
 import { T, errorText } from './text';
 
 const text = T.lastWords;
 
-interface LastWordsScreenProps {
+interface LastWordsScreenProps extends LeaveGame {
   view: PublicView;
   seat: PlayerId;
   mine: Extract<PrivateView, { kind: 'lastWords' }>;
@@ -23,7 +25,7 @@ export function LastWordsScreen(props: LastWordsScreenProps) {
     return (
       <LockScreen
         title={title}
-        menu={<RolesButton game={props.view} />}
+        menu={<PublicMenu view={props.view} onQuit={props.onQuit} onRestart={props.onRestart} />}
         name={player.name}
         reopened={props.reopened}
         onUnlock={() => setLocked(false)}

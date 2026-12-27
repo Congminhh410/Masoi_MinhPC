@@ -19,6 +19,8 @@ export const HOST_AWAY_MS = 60_000;
 /** The host may end a night step only after this time plus a random part, so that the step of a dead role does not stand out. */
 export const NIGHT_MIN_MS = 10_000;
 export const NIGHT_MIN_SPREAD_MS = 5_000;
+/** After this time the minimum of every night step is over. */
+export const NIGHT_MIN_MAX_MS = NIGHT_MIN_MS + NIGHT_MIN_SPREAD_MS;
 export const NAME_LENGTH = 16;
 export const CODE_LENGTH = 4;
 
@@ -30,7 +32,12 @@ export interface RoomSettings {
   wolfTie: WolfTie;
   continueWithoutHost: boolean;
   keepAwake: boolean;
+  /** Night steps have no deadline and end by themselves once every living player has confirmed. */
+  nightWaitsForAll: boolean;
 }
+
+/** Name of the n-th player that the server plays. */
+export const botName = (n: number) => `Máy ${n}`;
 
 /** An engine action without `actorId`: the server takes the seat from the login. */
 export type SeatAction =
@@ -46,13 +53,17 @@ export type RoomRequest =
   | { op: 'leave'; code: string }
   | { op: 'kick'; code: string; pid: string }
   | { op: 'settings'; code: string; settings: RoomSettings }
+  /** The wanted number of bots, not a change: a double tap is harmless. */
+  | { op: 'bots'; code: string; count: number }
   | { op: 'start'; code: string; settings: RoomSettings }
   | { op: 'act'; code: string; step: number; action: SeatAction }
   | { op: 'next'; code: string; step: number }
   | { op: 'pause'; code: string; step: number; paused: boolean }
   | { op: 'extend'; code: string; step: number }
   | { op: 'skip'; code: string; step: number }
-  | { op: 'tick'; code: string; step: number };
+  | { op: 'tick'; code: string; step: number }
+  /** Drops the running game and goes back to the lobby. */
+  | { op: 'restart'; code: string; step: number };
 
 export type RoomError =
   | 'badRequest'
@@ -81,7 +92,7 @@ export interface RoomView {
   stage: 'lobby' | 'game';
   hostPid: string;
   /** In seat order once the game runs. */
-  players: { pid: string; name: string }[];
+  players: { pid: string; name: string; bot: boolean }[];
   settings: RoomSettings;
   step: number;
   /** Server clock, like `deadline`. */

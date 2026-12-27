@@ -53,18 +53,20 @@ export function OnlineGame(props: GameProps) {
 }
 
 export const gameOf = (room: RoomView): PublicView => room.game!;
-export const isPaused = (room: RoomView): boolean => room.pausedLeft !== null;
+export const isPaused = (room: RoomView): boolean => room.pausedAt !== null;
 
 interface GameFrameProps {
   game: GameProps;
   /** Name of the step. */
   label: string;
+  /** The player's own buttons, above `footer`. They must lock themselves without a connection. */
+  ownFooter?: ReactNode;
   footer?: ReactNode;
   children: ReactNode;
 }
 
 /** Every screen of a running game: step and clock, the menu, and the news that the game is paused. */
-export function GameFrame({ game, label, footer, children }: GameFrameProps) {
+export function GameFrame({ game, label, ownFooter, footer, children }: GameFrameProps) {
   const { room, now } = game;
   return (
     <Frame
@@ -72,6 +74,7 @@ export function GameFrame({ game, label, footer, children }: GameFrameProps) {
       menu={<GameMenu {...game} />}
       wrap
       banner={isPaused(room) && <PauseBanner {...game} />}
+      ownFooter={ownFooter}
       footer={footer}
     >
       {children}
@@ -121,7 +124,32 @@ function StepTitle({ room, now, label }: Pick<GameProps, 'room' | 'now'> & { lab
   );
 }
 
-function GameMenu({ room, seat, presence, onExit }: GameProps) {
+/** Drops the game for everybody, after a question. The sheet stays open until the server has answered. */
+function RestartButton({ client, room }: GameProps) {
+  const [asking, setAsking] = useState(false);
+  const { busy, notice, send } = useRequest(client);
+  const { code, step } = room;
+  return (
+    <>
+      <button type="button" className="small ghost" onClick={() => setAsking(true)}>
+        {text.restart}
+      </button>
+      {asking && (
+        <Sheet label={text.restartTitle} dismiss={text.restartDismiss} onClose={() => setAsking(false)}>
+          <h2>{text.restartTitle}</h2>
+          <p>{text.restartBody}</p>
+          {notice}
+          <button type="button" className="primary" disabled={busy} onClick={() => void send({ op: 'restart', code, step })}>
+            {text.restartConfirm}
+          </button>
+        </Sheet>
+      )}
+    </>
+  );
+}
+
+function GameMenu(props: GameProps) {
+  const { room, seat, presence, onExit } = props;
   const [sheet, setSheet] = useState<'players' | 'log' | null>(null);
   const game = gameOf(room);
   const close = () => setSheet(null);
@@ -134,12 +162,13 @@ function GameMenu({ room, seat, presence, onExit }: GameProps) {
         {T.log}
       </button>
       <RolesButton game={game} />
+      {room.hostPid === seat.pid && <RestartButton {...props} />}
       {sheet === 'players' && (
         <Sheet label={text.players} onClose={close}>
           <h2>{text.players}</h2>
           <ul className="plist">
             {game.players.map(({ id, name, alive, canVote, isMayor, shownRole }) => {
-              const { pid } = room.players[id]!;
+              const { pid, bot } = room.players[id]!;
               return (
                 <li key={id}>
                   <span className="fill">{name}</span>
@@ -148,7 +177,8 @@ function GameMenu({ room, seat, presence, onExit }: GameProps) {
                   {isMayor && <span className="badge warn">{T.day.mayorTag}</span>}
                   {shownRole && <span className="badge warn">{T.day.foolTag}</span>}
                   {!canVote && <span className="badge">{T.day.noVoteTag}</span>}
-                  {presence && pid !== seat.pid && presence[pid] !== true && (
+                  {bot && <span className="badge info">{T.online.bot}</span>}
+                  {!bot && presence && pid !== seat.pid && presence[pid] !== true && (
                     <span className="badge">{T.online.offline}</span>
                   )}
                   <span className={alive ? 'badge ok' : 'badge dead'}>{alive ? text.alive : text.out}</span>

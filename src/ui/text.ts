@@ -291,6 +291,7 @@ export const T = {
     timerNames: TIMER_NAMES,
     seconds: 'giây',
     minutes: 'phút',
+    restarted: 'Đã xóa ván cũ. Kiểm tra lại rồi bắt đầu.',
   },
 
   lock: {
@@ -466,6 +467,11 @@ export const T = {
     quitTitle: 'Thoát ván đang chơi?',
     quitBody: 'Ván hiện tại sẽ mất và không khôi phục được.',
     quitConfirm: 'Thoát ván',
+    restart: '↺ Chơi lại ván…',
+    restartTitle: 'Chơi lại từ đầu?',
+    restartBody: 'Ván đang lưu trên máy sẽ bị xóa. Tên người chơi và cài đặt được điền sẵn.',
+    restartConfirm: 'Chơi lại',
+    restartDismiss: 'Chơi tiếp ván này',
     wiki: 'Luật chơi',
     nightOrder: 'Thứ tự đêm',
     nightSteps: [
@@ -523,6 +529,7 @@ export const T = {
     you: 'Bạn',
     host: 'Chủ phòng',
     offline: 'Mất kết nối',
+    bot: 'Máy',
 
     form: {
       createTitle: 'Tạo phòng mới',
@@ -568,6 +575,11 @@ export const T = {
       copyFailed: 'Không copy được. Hãy nhấn giữ đường link ở trên để chọn.',
       inRoom: (count: number, max: number) => `Trong phòng (${count}/${max})`,
       alone: 'Chưa có ai vào. Hãy đưa mã QR cho bạn bè.',
+      restarted: 'Đã hủy ván. Cả phòng đã về sảnh chờ.',
+      bots: 'Máy chơi cho đủ người',
+      botsHint: 'Máy tự chọn ngẫu nhiên. Một người thật là chơi được.',
+      lessBots: 'Bớt máy',
+      moreBots: 'Thêm máy',
       kick: 'Mời ra',
       kickName: (name: string) => `Mời ${name} ra khỏi phòng`,
       kickTitle: (name: string) => `Mời ${name} ra khỏi phòng?`,
@@ -584,7 +596,10 @@ export const T = {
       room: 'Phòng',
       continueWithoutHost: 'Chủ phòng mất mạng quá 60 giây: ai cũng bấm tiếp được',
       keepAwake: 'Giữ màn hình luôn sáng',
+      nightWaitsForAll: 'Đêm đợi mọi người chọn xong',
+      waitsHint: 'Lời cuối, thảo luận và bỏ phiếu vẫn tính giờ. Có người không chọn thì chủ phòng bấm "Bỏ qua".',
       fullTime: 'Đêm không tự chuyển bước. Mọi người Xác nhận xong, chủ phòng mới có nút "Tiếp tục" (sau ít nhất 10–15 giây).',
+      waitsTime: 'Đêm không đếm ngược. Đủ người chọn xong (sau ít nhất 10–15 giây) thì tự sang bước sau.',
       hello: (name: string) => `Chào ${name}!`,
       waiting: 'Bạn đã vào phòng. Chờ chủ phòng bắt đầu ván.',
       roomRules: 'Luật của phòng',
@@ -593,6 +608,7 @@ export const T = {
           tie === 'random' ? 'cắn ngẫu nhiên trong nhóm hòa' : 'không cắn ai'
         }.`,
       withMayor: 'Có Thị trưởng.',
+      withWait: 'Đêm không đếm ngược, đợi mọi người chọn xong.',
     },
 
     game: {
@@ -616,6 +632,23 @@ export const T = {
       waitHost: 'Chờ chủ phòng bấm tiếp tục…',
       hostAway: 'Chủ phòng đang mất mạng.',
       standIn: 'Tiếp tục thay chủ phòng',
+      restart: '↺ Chơi lại',
+      restartTitle: 'Chơi lại từ đầu?',
+      restartBody:
+        'Ván đang chơi sẽ bị hủy. Cả phòng về sảnh chờ, giữ nguyên người và cài đặt. Bạn bấm "Bắt đầu ván" để chia bài mới.',
+      restartConfirm: 'Chơi lại',
+      restartDismiss: 'Chơi tiếp ván này',
+    },
+
+    /** Covers a private turn. Must be the same for every role. */
+    cover: {
+      night: 'Lượt đêm đang che',
+      lastWords: 'Lượt của bạn đang che',
+      hint: 'Bấm "Mở lượt của tôi" ở dưới, hoặc "Mở để xem hoặc đổi" nếu đã chọn.',
+      warning: 'Đừng để người bên cạnh nhìn màn hình.',
+      open: 'Mở lượt của tôi',
+      reopen: 'Mở để xem hoặc đổi',
+      close: 'Che lại',
     },
 
     control: {
@@ -633,6 +666,11 @@ export const T = {
       continueTitle: 'Sang bước tiếp theo?',
       continueBody: 'Lựa chọn đã gửi vẫn được tính. Ai chưa gửi coi như không làm gì (phiếu trắng).',
       wait: 'Chờ thêm',
+      /** A night that waits for everybody. Must not tell whether somebody is missing. */
+      skipIn: (seconds: number) => `Bỏ qua (${seconds})`,
+      skipNightTitle: 'Bỏ qua bước này?',
+      skipNightBody: 'Ai chưa gửi lựa chọn coi như không làm gì.',
+      skipStandIn: 'Bỏ qua thay chủ phòng',
     },
 
     night: {
@@ -640,6 +678,8 @@ export const T = {
       /** Must not tell who has finished. */
       sent: 'Đã ghi nhận. Chờ hết giờ hoặc chủ phòng bấm "Tiếp tục".',
       allSent: 'Mọi người đã xác nhận.',
+      sentWaiting: 'Đã ghi nhận. Chờ mọi người chọn xong.',
+      noClock: 'Đêm này đợi mọi người chọn xong, không đếm ngược.',
       steps: {
         thief: 'Bước Ăn trộm',
         cupid: 'Bước Cupid',
@@ -647,7 +687,7 @@ export const T = {
         witch: 'Bước Phù thủy',
       } satisfies Record<NightRound, string>,
       idle: ['Đêm yên tĩnh.', 'Bạn không có việc ở bước này.', 'Cứ chạm một ô bất kỳ (không có tác dụng) rồi bấm Xác nhận.'],
-      cupidTimeout: 'Có thể chọn chính mình. Hết giờ app ghép ngẫu nhiên.',
+      cupidTimeout: 'Có thể chọn chính mình. Không chọn thì app ghép ngẫu nhiên.',
       mateVote: (name: string, targets: string) => (targets === '' ? `${name} không chọn ai.` : `${name} chọn ${targets}.`),
       noVotes: 'Bầy chưa ai bỏ phiếu.',
       leading: (leaders: { name: string; votes: number }[]) =>
@@ -655,7 +695,7 @@ export const T = {
       /** `free`: bites that are left for the tied players. */
       tied: (names: string, free: number, tie: WolfTie) =>
         `Đang hòa: ${names}. ${
-          tie === 'random' ? `Hết giờ sẽ cắn ngẫu nhiên ${free} người trong nhóm hòa.` : 'Hết giờ sẽ không cắn ai trong nhóm hòa.'
+          tie === 'random' ? `Vẫn hòa thì cắn ngẫu nhiên ${free} người trong nhóm hòa.` : 'Vẫn hòa thì không cắn ai trong nhóm hòa.'
         }`,
       votes: (count: number) => `${count} phiếu`,
       deadTitle: 'Bạn đã bị loại',

@@ -7,9 +7,10 @@ import { Heading, Notice, PlayerGrid } from '../components';
 import { T, resultText } from '../text';
 import { Choices, Frame, useRequest } from './Frame';
 import { HostControls } from './HostControls';
-import { GameFrame, NextControl, SecretCard, StepBar, StepClock, Waiting, gameOf, isPaused } from './OnlineGame';
+import { GameFrame, NextControl, SecretCard, StepBar, StepClock, gameOf, isPaused } from './OnlineGame';
 import type { GameProps } from './OnlineGame';
 import { HomeButton } from './StatusScreen';
+import { CoveredTurn, TurnFooter, useTurnCover } from './TurnCover';
 
 const text = T.online;
 
@@ -67,6 +68,7 @@ function OwnLastWords({ game: props, label, mine, demoted }: OwnLastWordsProps) 
   const [picked, setPicked] = useState<PlayerId | null>(stored?.shot ?? null);
   const [heir, setHeir] = useState<PlayerId | null>(stored?.heir ?? null);
   const [confirmed, setConfirmed] = useState(stored !== null);
+  const cover = useTurnCover();
   const { busy, notice, send } = useRequest(client);
 
   const shot = mine.canShoot ? picked : null;
@@ -80,64 +82,65 @@ function OwnLastWords({ game: props, label, mine, demoted }: OwnLastWordsProps) 
   }
   const confirm = async () => {
     const action = { type: 'lastWords', shot, heir } as const;
-    if (await send({ op: 'act', code: room.code, step: room.step, action })) setConfirmed(true);
+    if (!(await send({ op: 'act', code: room.code, step: room.step, action }))) return;
+    setConfirmed(true);
+    cover.hide();
   };
 
   return (
     <GameFrame
       game={props}
       label={label}
-      footer={
-        <>
-          <Choices paused={paused}>
-            {confirmed ? (
-              <>
-                <p className="center" role="status">
-                  {text.game.sent}
-                </p>
-                <button type="button" className="ghost" onClick={() => setConfirmed(false)}>
-                  {text.game.change}
-                </button>
-              </>
-            ) : (
-              <>
-                {stored && !busy && <Waiting>{text.game.stillCounts}</Waiting>}
-                <button type="button" className="primary" disabled={heirMissing || busy} onClick={confirm}>
-                  {T.done}
-                </button>
-              </>
-            )}
-          </Choices>
-          <HostControls {...props} split />
-        </>
+      ownFooter={
+        <TurnFooter
+          cover={cover}
+          paused={paused}
+          busy={busy}
+          confirmed={confirmed}
+          stored={stored !== null}
+          incomplete={heirMissing}
+          status={
+            <p className="center" role="status">
+              {text.game.sent}
+            </p>
+          }
+          notice={notice}
+          confirmLabel={T.done}
+          onConfirm={() => void confirm()}
+          onChange={() => setConfirmed(false)}
+        />
       }
+      footer={<HostControls {...props} split />}
     >
       <StepBar room={room} now={now} seconds={game.timers.night} />
       <Heading>{demoted ? T.lastWords.demotedTitle : text.lastWords.own}</Heading>
-      <Choices paused={paused}>
-        {mine.namesHeir && (
-          <>
-            <Notice kind="warn">{T.lastWords.mayor}</Notice>
-            <PlayerGrid
-              players={targets}
-              picked={heir === null ? [] : [heir]}
-              onPick={setHeir}
-              isDisabled={(id) => confirmed || id === shot || !mine.heirs.includes(id)}
-            />
-          </>
-        )}
-        <div className="card info">
-          <b>{heading}</b>
-          <p>{hint}</p>
-        </div>
-        <PlayerGrid
-          players={targets}
-          picked={picked === null ? [] : [picked]}
-          onPick={pick}
-          isDisabled={() => confirmed}
-        />
-      </Choices>
-      {notice}
+      {cover.open ? (
+        <Choices paused={paused}>
+          {mine.namesHeir && (
+            <>
+              <Notice kind="warn">{T.lastWords.mayor}</Notice>
+              <PlayerGrid
+                players={targets}
+                picked={heir === null ? [] : [heir]}
+                onPick={setHeir}
+                isDisabled={(id) => confirmed || id === shot || !mine.heirs.includes(id)}
+              />
+            </>
+          )}
+          <div className="card info">
+            <b>{heading}</b>
+            <p>{hint}</p>
+          </div>
+          <PlayerGrid
+            players={targets}
+            picked={picked === null ? [] : [picked]}
+            onPick={pick}
+            isDisabled={() => confirmed}
+          />
+        </Choices>
+      ) : (
+        <CoveredTurn kind="lastWords" players={targets} />
+      )}
     </GameFrame>
   );
 }

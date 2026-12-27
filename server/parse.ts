@@ -108,14 +108,15 @@ const RULES: { [K in keyof HouseRules]: readonly HouseRules[K][] } = {
   wolfWin: ['parity', 'wipe'],
 };
 
-/** An app that was opened before the Mayor became an option does not send it. */
-function withMayor(rules: unknown): unknown {
-  return typeof rules === 'object' && rules !== null && !Object.hasOwn(rules, 'mayor') ? { ...rules, mayor: false } : rules;
+/** An app that was opened before `key` became an option does not send it: the option is off then. */
+function withOption(options: unknown, key: string): unknown {
+  return typeof options === 'object' && options !== null && !Object.hasOwn(options, key) ? { ...options, [key]: false } : options;
 }
 
 function parseSettings(value: unknown): RoomSettings {
-  const all = fields(value, ['counts', 'rules', 'timers', 'wolfTie', 'continueWithoutHost', 'keepAwake']);
-  const rules = fields(withMayor(all.rules), Object.keys(defaultRules()));
+  const keys = ['counts', 'rules', 'timers', 'wolfTie', 'continueWithoutHost', 'keepAwake', 'nightWaitsForAll'];
+  const all = fields(withOption(value, 'nightWaitsForAll'), keys);
+  const rules = fields(withOption(all.rules, 'mayor'), Object.keys(defaultRules()));
   for (const [key, allowed] of Object.entries(RULES)) oneOf<unknown>(rules[key], allowed);
   const timers = fields(all.timers, Object.keys(defaultTimers()));
   // The exact limits are checked by `validateSetup`, which can explain them.
@@ -130,6 +131,7 @@ function parseSettings(value: unknown): RoomSettings {
     wolfTie: oneOf(all.wolfTie, ['random', 'none'] as const),
     continueWithoutHost: boolean(all.continueWithoutHost),
     keepAwake: boolean(all.keepAwake),
+    nightWaitsForAll: boolean(all.nightWaitsForAll),
   };
 }
 
@@ -158,6 +160,10 @@ function parse(value: unknown): RoomRequest {
       const all = read('settings');
       return { op, code: all.code, settings: parseSettings(all.settings) };
     }
+    case 'bots': {
+      const all = read('count');
+      return { op, code: all.code, count: integer(all.count, 0, MAX_PLAYERS) };
+    }
     case 'act': {
       const all = read('step', 'action');
       return { op, code: all.code, step: step(all), action: parseAction(all.action) };
@@ -169,7 +175,8 @@ function parse(value: unknown): RoomRequest {
     case 'next':
     case 'extend':
     case 'skip':
-    case 'tick': {
+    case 'tick':
+    case 'restart': {
       const all = read('step');
       return { op, code: all.code, step: step(all) };
     }

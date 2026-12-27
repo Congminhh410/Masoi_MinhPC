@@ -106,9 +106,10 @@ export interface LogProps {
   /** The game has ended: secret entries are included and there is nothing left to quit. */
   over: boolean;
   onQuit(): void;
+  onRestart?(): void;
 }
 
-export function LogList({ log, names, over }: Omit<LogProps, 'onQuit'>) {
+export function LogList({ log, names, over }: Omit<LogProps, 'onQuit' | 'onRestart'>) {
   return (
     <>
       {!over && <p className="muted">{text.publicOnly}</p>}
@@ -124,9 +125,20 @@ export function LogList({ log, names, over }: Omit<LogProps, 'onQuit'>) {
   );
 }
 
-export function LogSheet({ log, names, over, onQuit, onClose }: LogProps & { onClose(): void }) {
-  const [quitting, setQuitting] = useState(false);
-  if (quitting) {
+export function LogSheet({ log, names, over, onQuit, onRestart, onClose }: LogProps & { onClose(): void }) {
+  const [asking, setAsking] = useState<'quit' | 'restart' | null>(null);
+  if (asking === 'restart') {
+    return (
+      <Sheet key="restart" label={text.restartTitle} dismiss={text.restartDismiss} onClose={onClose}>
+        <h2>{text.restartTitle}</h2>
+        <p>{text.restartBody}</p>
+        <button type="button" className="primary" onClick={onRestart}>
+          {text.restartConfirm}
+        </button>
+      </Sheet>
+    );
+  }
+  if (asking === 'quit') {
     return (
       <Sheet key="quit" label={text.quitTitle} onClose={onClose}>
         <h2>{text.quitTitle}</h2>
@@ -141,8 +153,13 @@ export function LogSheet({ log, names, over, onQuit, onClose }: LogProps & { onC
     <Sheet key="log" label={text.log} onClose={onClose}>
       <h2>{text.log}</h2>
       <LogList log={log} names={names} over={over} />
+      {!over && onRestart && (
+        <button type="button" className="ghost" onClick={() => setAsking('restart')}>
+          {text.restart}
+        </button>
+      )}
       {!over && (
-        <button type="button" className="ghost" onClick={() => setQuitting(true)}>
+        <button type="button" className="ghost" onClick={() => setAsking('quit')}>
           {text.quit}
         </button>
       )}

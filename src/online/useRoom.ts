@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Presence, RoomClient } from './client';
-import { GRACE_MS } from './protocol';
+import { GRACE_MS, NIGHT_MIN_MAX_MS } from './protocol';
 import type { RoomView, SeatState } from './protocol';
 
 const GIVE_UP_MS = 12_000;
 const TICK_CHECK_MS = 250;
 const TICK_RETRY_MS = 2000;
+/** While a night waits for everybody, most phones cannot know whether somebody is missing: they ask less and less often. */
+const WAIT_RETRY_MAX_MS = 30_000;
 /** The host reports the end of a step first, the others only when nothing happened. */
 const TICK_SPREAD_MS = 2000;
 
@@ -85,7 +87,15 @@ export function useRoom(client: RoomClient, code: string): RoomState {
   return { status, snapshot, presence, connected, now, retry };
 }
 
-/** Tells the server that the time is up. The server checks its own clock and the step. */
+/** This night step has no clock: it ends when every living player has confirmed. */
+export function isWaitingNight({ game, settings }: RoomView): boolean {
+  return game?.phase === 'night' && settings.nightWaitsForAll;
+}
+
+/**
+ * Tells the server that the time is up, or that a night without a clock may be over. The server checks its own
+ * clock, the confirmations and the step.
+ */
 function useTick(client: RoomClient, snapshot: RoomSnapshot | null, now: () => number): void {
   const room = snapshot?.room;
   const code = room?.code;
@@ -93,17 +103,26 @@ function useTick(client: RoomClient, snapshot: RoomSnapshot | null, now: () => n
   const deadline = room?.deadline ?? null;
   const isHost = room !== undefined && room.hostPid === snapshot?.seat.pid;
 
+  const waits = room !== undefined && isWaitingNight(room) && room.pausedAt === null;
+  const minimumOver = (room?.stepStartedAt ?? 0) + NIGHT_MIN_MAX_MS;
+  // Only the host learns when everybody has confirmed; before that there is nothing to report.
+  const from = snapshot?.seat.control?.from ?? null;
+
   useEffect(() => {
-    if (code === undefined || deadline === null) return;
-    let due = deadline + GRACE_MS + 50 + (isHost ? 0 : 300 + Math.random() * TICK_SPREAD_MS);
+    let begin = deadline === null ? null : deadline + GRACE_MS;
+    if (waits) begin = isHost ? from : minimumOver;
+    if (code === undefined || begin === null) return;
+    let due = begin + 50 + (isHost ? 0 : 300 + Math.random() * TICK_SPREAD_MS);
+    let retry = TICK_RETRY_MS;
     // Polls the clock, because a long timer is late after the phone slept.
     const timer = setInterval(() => {
       if (now() < due) return;
-      due = now() + TICK_RETRY_MS;
+      due = now() + retry;
+      if (waits) retry = Math.min(2 * retry, WAIT_RETRY_MAX_MS);
       void client.send({ op: 'tick', code, step });
     }, TICK_CHECK_MS);
     return () => clearInterval(timer);
-  }, [client, code, step, deadline, isHost, now]);
+  }, [client, code, step, deadline, isHost, waits, minimumOver, from, now]);
 }
 
 /** Server time that refreshes the component several times per second. */
