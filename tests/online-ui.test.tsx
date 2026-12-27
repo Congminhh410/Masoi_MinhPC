@@ -131,9 +131,11 @@ async function patchRoom(code: string, change: (room: Room) => void) {
 
 const DEAL: RoleId[] = ['villager', 'werewolf', 'seer', 'guard', 'witch', 'villager'];
 
-/** Started from the lobby screen, then dealt as in `deal`. */
+/** Started from the lobby screen with a timed night unless `change` turns the waiting one on, then dealt as in `deal`. */
 async function startGame(change?: () => Promise<void>, deal = DEAL, mayor = true): Promise<string> {
   const code = await createRoom(deal.length - 1);
+  await press('Luật & giờ');
+  fireEvent.click(screen.getByLabelText('Đêm đợi mọi người chọn xong'));
   await change?.();
   if (mayor) {
     await press('Luật & giờ');
@@ -1298,10 +1300,11 @@ describe('a night that waits for everybody', () => {
   it('is an option of the lobby that explains itself to everybody', async () => {
     const code = await createRoom(3);
     await press('Luật & giờ');
-    expect(screen.getByLabelText<HTMLInputElement>('Đêm đợi mọi người chọn xong').checked).toBe(false);
+    expect(screen.getByLabelText<HTMLInputElement>('Đêm đợi mọi người chọn xong').checked).toBe(true);
+    expect(pageText()).toContain('Đêm không đếm ngược. Đủ người chọn xong');
+    fireEvent.click(screen.getByLabelText('Đêm đợi mọi người chọn xong'));
     expect(pageText()).toContain('Đêm không tự chuyển bước.');
     fireEvent.click(screen.getByLabelText('Đêm đợi mọi người chọn xong'));
-    expect(pageText()).toContain('Đêm không đếm ngược. Đủ người chọn xong');
     await wait(400);
     await reopen(1, code);
     expect(pageText()).toContain('Đêm không đếm ngược, đợi mọi người chọn xong.');
@@ -1482,7 +1485,7 @@ describe('one person and bots', () => {
     const code = await createRoom(0);
     for (let i = 0; i < 5; i++) await press('Thêm máy');
     await press('Luật & giờ');
-    if (seed > 1) fireEvent.click(screen.getByLabelText('Đêm đợi mọi người chọn xong'));
+    if (seed === 1) fireEvent.click(screen.getByLabelText('Đêm đợi mọi người chọn xong'));
     await press('Bắt đầu ván');
     await press('Người chơi');
     expect(screen.getByRole('dialog').textContent).toContain('Máy 5MáySống');

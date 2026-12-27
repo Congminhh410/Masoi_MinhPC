@@ -75,7 +75,7 @@ function defaultSettings(): RoomSettings {
     wolfTie: 'random',
     continueWithoutHost: false,
     keepAwake: true,
-    nightWaitsForAll: false,
+    nightWaitsForAll: true,
   };
 }
 

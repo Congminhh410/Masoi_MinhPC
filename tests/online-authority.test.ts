@@ -129,7 +129,7 @@ describe('lobby', () => {
       { pid: 'p3', name: 'P2', bot: false },
     ]);
     expect(store.node(code)!.members).toEqual({ [uid(0)]: 'p1', [uid(1)]: 'p2', [uid(2)]: 'p3' });
-    expect(view.settings).toEqual(settings());
+    expect(view.settings).toEqual(settings({ nightWaitsForAll: true }));
   });
 
   it('explains why a player cannot join', async () => {

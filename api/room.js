@@ -39945,7 +39945,7 @@ function defaultSettings() {
 		wolfTie: "random",
 		continueWithoutHost: false,
 		keepAwake: true,
-		nightWaitsForAll: false
+		nightWaitsForAll: true
 	};
 }
 /** null when the name cannot be used. */

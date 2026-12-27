@@ -100,7 +100,7 @@ Trong sảnh chờ, chủ phòng mở **Luật & giờ**:
 
 Thẻ **Phòng**:
 
-- **Đêm đợi mọi người chọn xong** (mặc định tắt). Bật thì đêm không đếm ngược: khi mọi người còn sống đã Xác nhận và bước đã chạy được 10–15 giây (ngẫu nhiên) thì tự sang bước sau. Lời cuối, thảo luận và bỏ phiếu vẫn tính giờ.
+- **Đêm đợi mọi người chọn xong** (mặc định bật). Bật thì đêm không đếm ngược: khi mọi người còn sống đã Xác nhận và bước đã chạy được 10–15 giây (ngẫu nhiên) thì tự sang bước sau. Lời cuối, thảo luận và bỏ phiếu vẫn tính giờ.
   Có người không chọn: chủ phòng bấm **Bỏ qua**. Chủ phòng mất mạng quá 60 giây thì người khác bấm **Bỏ qua thay chủ phòng** được.
 - **Chủ phòng mất mạng quá 60 giây: ai cũng bấm tiếp được** (mặc định tắt). Chỉ áp dụng ở màn buổi sáng và màn kết quả phiếu.
 - **Giữ màn hình luôn sáng** (mặc định bật). Máy không hỗ trợ thì tự bỏ qua.
@@ -118,7 +118,7 @@ Trong ván, chỉ chủ phòng có các nút sau:
 
 ## 6. Cần biết khi chơi
 
-- Đêm không tự chuyển bước sớm: chờ hết đồng hồ hoặc chủ phòng bấm **Tiếp tục**. Muốn tự chuyển thì bật "Đêm đợi mọi người chọn xong".
+- Mặc định đêm không đếm ngược: đủ người còn sống Xác nhận thì tự sang bước sau. Tắt "Đêm đợi mọi người chọn xong" thì đêm chờ hết đồng hồ hoặc chủ phòng bấm **Tiếp tục**.
 - Ban đêm: **nhấn giữ lá bài** để xem vai và thông tin đêm, thả ra là úp lại. Chạm tên ngay bên dưới rồi bấm **Xác nhận**. Khi không giữ lá bài, vai nào cũng thấy màn hình giống nhau; người bên cạnh có thể thấy tên đang sáng. Tên không hợp lệ thì không tính, lá bài có ghi rõ.
 - Bước Phù thủy: ai cũng có nút **① Trăng** và **② Sao**. Phù thủy bấm **① Trăng** để cứu trước, rồi **② Sao** và 1 tên để đầu độc; tên chỉ tính khi **Sao** bật. Một lần **Xác nhận** gửi cả hai.
 - Tiên tri chạm 1 tên, bấm **Xác nhận** rồi giữ lá bài để xem kết quả. Ban ngày giữ lá bài vẫn đọc lại được kết quả đêm qua; tải lại trang thì mất dòng này.
