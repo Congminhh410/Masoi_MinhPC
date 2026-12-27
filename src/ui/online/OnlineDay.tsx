@@ -2,7 +2,7 @@ import { useState } from 'react';
 import type { ReactNode } from 'react';
 import type { PlayerId, PrivateView } from '../../engine';
 import { LogButton } from '../InfoSheets';
-import { DawnDetails, EndDetails, VoteTable, playerLabel } from '../PublicScreens';
+import { DawnDetails, EndDetails, LastNight, Roster, VoteTable } from '../PublicScreens';
 import { Heading, Notice, PlayerGrid, Sheet } from '../components';
 import { T, resultText } from '../text';
 import { Frame, Live, useRequest } from './Frame';
@@ -173,7 +173,6 @@ export function Discussion(props: GameProps) {
   const { busy, notice, send } = useRequest(client);
   const { code, step } = room;
   const paused = room.pausedLeft !== null;
-  const alive = game.players.filter((player) => player.alive);
   return (
     <Frame
       title={<StepTitle room={room} now={now} label={T.day.discussionTitle(game.night)} />}
@@ -182,9 +181,14 @@ export function Discussion(props: GameProps) {
         room.hostPid === seat.pid ? (
           <>
             {notice}
-            <button type="button" disabled={busy} onClick={() => void send({ op: 'pause', code, step, paused: !paused })}>
-              {paused ? T.day.resume : T.day.pause}
-            </button>
+            <div className="footrow">
+              <button type="button" disabled={busy} onClick={() => void send({ op: 'pause', code, step, paused: !paused })}>
+                {paused ? T.day.resume : T.day.pause}
+              </button>
+              <button type="button" disabled={busy} onClick={() => void send({ op: 'extend', code, step })}>
+                {T.day.addTime}
+              </button>
+            </div>
             <button type="button" className="primary" disabled={busy} onClick={() => void send({ op: 'next', code, step })}>
               {T.day.toVote}
             </button>
@@ -194,21 +198,17 @@ export function Discussion(props: GameProps) {
         )
       }
     >
-      <div className="center">
+      <div className="clockwrap center">
         <Heading>{T.day.discussion}</Heading>
         <div className="big">
           <StepClock room={room} now={now} />
         </div>
-        {paused && <span className="badge warn">{text.day.paused}</span>}
+        {paused && <span className="badge warn">{T.day.paused}</span>}
       </div>
       <StepBar room={room} now={now} seconds={game.timers.discussion} />
       <SecretCard room={room} seat={seat} />
-      <h2>{T.day.alive(alive.length)}</h2>
-      <ul>
-        {alive.map((player) => (
-          <li key={player.id}>{playerLabel(player)}</li>
-        ))}
-      </ul>
+      <LastNight view={game} />
+      <Roster view={game} />
     </Frame>
   );
 }
@@ -221,7 +221,7 @@ export function Poll(props: GameProps) {
   const { busy, notice, send } = useRequest(client);
 
   const { view } = seat;
-  const title = <StepTitle room={room} now={now} label={text.day.pollTitle(game.night, T.poll[kind])} />;
+  const title = <StepTitle room={room} now={now} label={T.poll.title(game.night, T.poll[kind])} />;
   const count = (
     <p className="center" role="status">
       {text.day.voted(room.votedCount, voterCount)}

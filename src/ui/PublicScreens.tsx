@@ -1,7 +1,8 @@
+import { useState } from 'react';
 import type { ReactNode } from 'react';
-import { ROLES } from '../engine';
+import { EXTRA_SECONDS, ROLES, nightDeaths } from '../engine';
 import type { PollResult as Result, PublicPlayer, PublicView } from '../engine';
-import { useCountdown } from '../passplay/useCountdown';
+import type { Countdown } from '../passplay/useCountdown';
 import { LogButton, WikiButton } from './InfoSheets';
 import { Heading, Notice, Shell, TimerBar, clockText } from './components';
 import { T, WINNER_TEXT, resultText } from './text';
@@ -24,7 +25,7 @@ interface PublicShellProps {
   children: ReactNode;
 }
 
-function PublicShell({ view, onQuit, title, footer, children }: PublicShellProps) {
+export function PublicShell({ view, onQuit, title, footer, children }: PublicShellProps) {
   return (
     <Shell
       title={title}
@@ -109,14 +110,52 @@ export function Dawn({ view, onNext, onQuit }: PublicProps) {
   );
 }
 
-export function playerLabel({ name, isMayor, shownRole, canVote }: PublicPlayer): string {
-  const tags = [isMayor && T.day.mayorTag, shownRole && T.day.foolTag, !canVote && T.day.noVoteTag].filter(Boolean);
-  return tags.length > 0 ? `${name} (${tags.join(', ')})` : name;
+export function playerTags({ isMayor, shownRole, canVote }: PublicPlayer): string[] {
+  return [isMayor && T.day.mayorTag, shownRole && T.day.foolTag, !canVote && T.day.noVoteTag].filter((tag) => typeof tag === 'string');
 }
 
-export function Discussion({ view, onNext, onQuit }: PublicProps) {
-  const { left, paused, togglePause } = useCountdown(view.timers.discussion, onNext);
+/** Names only: neither the cause nor the role is public. */
+export function LastNight({ view }: { view: PublicView }) {
+  const deaths = nightDeaths(view.log);
+  if (deaths.length === 0) {
+    return (
+      <div className="card gone none">
+        <p>{T.day.nobodyLastNight}</p>
+      </div>
+    );
+  }
+  return (
+    <div className="card gone">
+      <p className="muted">{T.day.lastNight}</p>
+      <p className="names">{deaths.map((id) => view.players[id]!.name).join(', ')}</p>
+    </div>
+  );
+}
+
+export function Roster({ view }: { view: PublicView }) {
   const alive = view.players.filter((p) => p.alive);
+  return (
+    <>
+      <h2>{T.day.alive(alive.length)}</h2>
+      <ul className="roster">
+        {alive.map((player) => (
+          <li key={player.id}>
+            <span>{player.name}</span>
+            {playerTags(player).map((tag) => (
+              <span key={tag} className={tag === T.day.noVoteTag ? 'badge' : 'badge warn'}>
+                {tag}
+              </span>
+            ))}
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
+export function Discussion({ view, clock, onNext, onQuit }: PublicProps & { clock: Countdown }) {
+  const { left, paused, togglePause, add } = clock;
+  const [added, setAdded] = useState(0);
   return (
     <PublicShell
       view={view}
@@ -124,47 +163,38 @@ export function Discussion({ view, onNext, onQuit }: PublicProps) {
       title={T.day.discussionTitle(view.night)}
       footer={
         <>
-          <button type="button" onClick={togglePause}>
-            {paused ? T.day.resume : T.day.pause}
-          </button>
+          <div className="footrow">
+            <button type="button" onClick={togglePause}>
+              {paused ? T.day.resume : T.day.pause}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                add(EXTRA_SECONDS);
+                setAdded(added + EXTRA_SECONDS);
+              }}
+            >
+              {T.day.addTime}
+            </button>
+          </div>
           <NextButton label={T.day.toVote} onNext={onNext} />
         </>
       }
     >
-      <div className="grow">
-        <div className="center">
-          <Heading>{T.day.discussion}</Heading>
-          <div className="big" role="timer">
-            {clockText(left)}
-          </div>
+      <div className="clockwrap center">
+        <Heading>{T.day.discussion}</Heading>
+        <div className="big" role="timer">
+          {clockText(left)}
         </div>
-        <TimerBar left={left} seconds={view.timers.discussion} />
-        <h2>{T.day.alive(alive.length)}</h2>
-        <ul>
-          {alive.map((player) => (
-            <li key={player.id}>{playerLabel(player)}</li>
-          ))}
-        </ul>
+        {paused && <span className="badge warn">{T.day.paused}</span>}
       </div>
-    </PublicShell>
-  );
-}
-
-export function PollIntro({ view, onNext, onQuit }: PublicProps) {
-  const { kind, round, voterCount } = view.poll!;
-  return (
-    <PublicShell
-      view={view}
-      onQuit={onQuit}
-      title={T.day.title(view.night)}
-      footer={<NextButton label={T.poll.start} onNext={onNext} />}
-    >
-      <div className="grow center">
-        <Heading>{T.poll[kind]}</Heading>
-        <p>{kind === 'election' ? T.poll.electionHint : T.poll.lynchHint}</p>
-        {round === 2 && <p>{T.poll.second}</p>}
-        <p className="muted">{T.poll.voters(voterCount)}</p>
-      </div>
+      <TimerBar left={left} seconds={view.timers.discussion} />
+      {/* The total, because an unchanged text would not be read out again. */}
+      <p className="sr" role="status">
+        {added > 0 && T.day.added(added)}
+      </p>
+      <LastNight view={view} />
+      <Roster view={view} />
     </PublicShell>
   );
 }
@@ -194,21 +224,17 @@ export function VoteTable({ totals, names, blank = 0 }: { totals: Result['totals
   );
 }
 
+/** After a table vote: there are no counts to show. */
 export function PollResult({ view, onNext, onQuit }: PublicProps) {
-  const result = view.result!;
   const names = view.players.map((p) => p.name);
   return (
-    <PublicShell
-      view={view}
-      onQuit={onQuit}
-      title={T.poll.resultTitle}
-      footer={<NextButton label={result.outcome.type === 'revote' ? T.poll.again : T.continue} onNext={onNext} />}
-    >
-      <Heading>{T.poll.count}</Heading>
-      <VoteTable totals={result.totals} names={names} />
-      <Notice kind="warn">
-        <b>{resultText(result, names)}</b>
-      </Notice>
+    <PublicShell view={view} onQuit={onQuit} title={T.poll.resultTitle} footer={<NextButton onNext={onNext} />}>
+      <div className="grow center">
+        <Heading>{T.poll.resultTitle}</Heading>
+        <Notice kind="warn">
+          <b>{resultText(view.result!, names)}</b>
+        </Notice>
+      </div>
     </PublicShell>
   );
 }

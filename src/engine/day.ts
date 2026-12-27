@@ -1,6 +1,6 @@
 import { killPlayers, publishDeaths } from './deaths';
 import { addLog, playerOf } from './state';
-import type { ActionError, GameState, PlayerId, PollOutcome, Rng } from './types';
+import type { ActionError, GameState, PlayerId, PollOutcome, PollResult, Rng } from './types';
 
 export function startPoll(state: GameState, kind: 'election' | 'lynch', candidates?: PlayerId[]): void {
   const alive = state.players.filter((p) => p.alive);
@@ -38,19 +38,37 @@ export function submitBallot(
   return null;
 }
 
-export function closePoll(state: GameState, rng: Rng): void {
+/** The table voted by hand: one choice instead of ballots, so there are no totals. */
+export function decidePoll(state: GameState, target: PlayerId | null, rng: Rng): ActionError | null {
   const poll = state.poll!;
-  const kind = state.phase === 'election' ? 'election' : 'lynch';
+  if (poll.ballots.length > 0) return 'alreadySubmitted';
+  if (target === null ? state.phase === 'election' : !poll.candidates.includes(target)) return 'badTarget';
+  endPoll(state, [], target === null ? [] : [target], 'agreed', rng);
+  return null;
+}
+
+function closePoll(state: GameState, rng: Rng): void {
   const votes = new Map<PlayerId, number>();
-  for (const { by, to } of poll.ballots) {
+  for (const { by, to } of state.poll!.ballots) {
     if (to === null) continue;
-    const weight = kind === 'lynch' && by === state.mayorId ? 2 : 1;
+    const weight = state.phase === 'vote' && by === state.mayorId ? 2 : 1;
     votes.set(to, (votes.get(to) ?? 0) + weight);
   }
   const totals = [...votes].map(([id, count]) => ({ id, votes: count })).sort((a, b) => b.votes - a.votes || a.id - b.id);
   const leaders = totals.filter((entry) => entry.votes === totals[0]!.votes).map((entry) => entry.id);
+  endPoll(state, totals, leaders, 'blank', rng);
+}
 
-  const outcome = kind === 'election' ? electMayor(state, leaders, rng) : lynch(state, leaders);
+/** `none` is the reason when a lynch has no leader. */
+function endPoll(
+  state: GameState,
+  totals: PollResult['totals'],
+  leaders: PlayerId[],
+  none: 'blank' | 'agreed',
+  rng: Rng,
+): void {
+  const kind = state.phase === 'election' ? 'election' : 'lynch';
+  const outcome = kind === 'election' ? electMayor(state, leaders, rng) : lynch(state, leaders, none);
   state.phase = 'result';
   state.result = { kind, totals, outcome };
 }
@@ -70,12 +88,12 @@ function electMayor(state: GameState, leaders: PlayerId[], rng: Rng): PollOutcom
   return { type: 'mayor', id, random };
 }
 
-function lynch(state: GameState, leaders: PlayerId[]): PollOutcome {
+function lynch(state: GameState, leaders: PlayerId[], none: 'blank' | 'agreed'): PollOutcome {
   const { rules } = state.config;
   const day = state.night;
   state.afterQueue = 'night';
   if (leaders.length !== 1) {
-    const reason = leaders.length > 1 ? 'tie' : 'blank';
+    const reason = leaders.length > 1 ? 'tie' : none;
     addLog(state, 'nobodyLynched', { day, reason });
     return { type: 'nobody', reason };
   }

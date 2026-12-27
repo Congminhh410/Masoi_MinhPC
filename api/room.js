@@ -140,21 +140,31 @@ function submitBallot(state, actorId, target, rng) {
 	if (poll.ballots.length === poll.voters.length) closePoll(state, rng);
 	return null;
 }
-function closePoll(state, rng) {
+/** The table voted by hand: one choice instead of ballots, so there are no totals. */
+function decidePoll(state, target, rng) {
 	const poll = state.poll;
-	const kind = state.phase === "election" ? "election" : "lynch";
+	if (poll.ballots.length > 0) return "alreadySubmitted";
+	if (target === null ? state.phase === "election" : !poll.candidates.includes(target)) return "badTarget";
+	endPoll(state, [], target === null ? [] : [target], "agreed", rng);
+	return null;
+}
+function closePoll(state, rng) {
 	const votes = /* @__PURE__ */ new Map();
-	for (const { by, to } of poll.ballots) {
+	for (const { by, to } of state.poll.ballots) {
 		if (to === null) continue;
-		const weight = kind === "lynch" && by === state.mayorId ? 2 : 1;
+		const weight = state.phase === "vote" && by === state.mayorId ? 2 : 1;
 		votes.set(to, (votes.get(to) ?? 0) + weight);
 	}
 	const totals = [...votes].map(([id, count]) => ({
 		id,
 		votes: count
 	})).sort((a, b) => b.votes - a.votes || a.id - b.id);
-	const leaders = totals.filter((entry) => entry.votes === totals[0].votes).map((entry) => entry.id);
-	const outcome = kind === "election" ? electMayor(state, leaders, rng) : lynch(state, leaders);
+	endPoll(state, totals, totals.filter((entry) => entry.votes === totals[0].votes).map((entry) => entry.id), "blank", rng);
+}
+/** `none` is the reason when a lynch has no leader. */
+function endPoll(state, totals, leaders, none, rng) {
+	const kind = state.phase === "election" ? "election" : "lynch";
+	const outcome = kind === "election" ? electMayor(state, leaders, rng) : lynch(state, leaders, none);
 	state.phase = "result";
 	state.result = {
 		kind,
@@ -183,12 +193,12 @@ function electMayor(state, leaders, rng) {
 		random
 	};
 }
-function lynch(state, leaders) {
+function lynch(state, leaders, none) {
 	const { rules } = state.config;
 	const day = state.night;
 	state.afterQueue = "night";
 	if (leaders.length !== 1) {
-		const reason = leaders.length > 1 ? "tie" : "blank";
+		const reason = leaders.length > 1 ? "tie" : none;
 		addLog(state, "nobodyLynched", {
 			day,
 			reason
@@ -955,6 +965,14 @@ function reduce(state, action, rng) {
 		case "ballot":
 			if (state.phase !== "election" && state.phase !== "vote") return "wrongPhase";
 			return submitBallot(state, action.actorId, action.target, rng);
+		case "decide":
+			if (state.phase !== "election" && state.phase !== "vote") return "wrongPhase";
+			return decidePoll(state, action.target, rng);
+		case "reopen":
+			if (state.phase !== "vote") return "wrongPhase";
+			if (state.poll.ballots.length > 0) return "alreadySubmitted";
+			startDiscussion(state);
+			return null;
 		case "continue":
 			if (state.phase !== action.from) return "wrongPhase";
 			leavePublicScreen(state);
@@ -1108,7 +1126,8 @@ function publicView(state) {
 		poll: polling ? {
 			kind: state.phase === "election" ? "election" : "lynch",
 			round: state.poll.round,
-			voterCount: state.poll.voters.length
+			voterCount: state.poll.voters.length,
+			candidates: [...state.poll.candidates]
 		} : null,
 		result: state.phase === "result" ? state.result : null,
 		log: state.log.filter((entry) => over || entry.visibility === "public"),
@@ -1346,6 +1365,7 @@ function parse(value) {
 			};
 		}
 		case "next":
+		case "extend":
 		case "skip":
 		case "tick": {
 			const all = read("step");
@@ -1631,6 +1651,18 @@ function pause(room, game, paused, now) {
 		pausedLeft: null
 	});
 }
+/** The step stays the same, so the screens stay open. */
+function extend(room, game, now) {
+	if (game.phase !== "discussion") return fail("wrongPhase");
+	const extra = 3e4;
+	return done(room.pausedLeft !== null ? {
+		...room,
+		pausedLeft: room.pausedLeft + extra
+	} : {
+		...room,
+		deadline: Math.max(room.deadline, now) + extra
+	});
+}
 function skip(room, game, { now, rng, offlineSince }) {
 	if (game.phase !== "lastWords") return fail("wrongPhase");
 	if (offlineSince(room.players[game.queue[0].id].pid) === null) return fail("speakerOnline");
@@ -1678,6 +1710,7 @@ function applyRequest(room, uid, request, ctx) {
 		case "tick": return tick(room, game, ctx);
 		case "next": return next(room, game, isHost, ctx);
 		case "pause": return isHost ? pause(room, game, request.paused, ctx.now) : fail("notHost");
+		case "extend": return isHost ? extend(room, game, ctx.now) : fail("notHost");
 		case "skip": return isHost ? skip(room, game, ctx) : fail("notHost");
 	}
 }

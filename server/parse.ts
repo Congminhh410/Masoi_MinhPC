@@ -161,6 +161,7 @@ function parse(value: unknown): RoomRequest {
       return { op, code: all.code, step: step(all), paused: boolean(all.paused) };
     }
     case 'next':
+    case 'extend':
     case 'skip':
     case 'tick': {
       const all = read('step');

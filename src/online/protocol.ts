@@ -47,6 +47,7 @@ export type RoomRequest =
   | { op: 'act'; code: string; step: number; action: SeatAction }
   | { op: 'next'; code: string; step: number }
   | { op: 'pause'; code: string; step: number; paused: boolean }
+  | { op: 'extend'; code: string; step: number }
   | { op: 'skip'; code: string; step: number }
   | { op: 'tick'; code: string; step: number };
 

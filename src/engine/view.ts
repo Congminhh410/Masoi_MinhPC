@@ -81,7 +81,7 @@ export interface PublicView {
   waitingFor: PlayerId[];
   nightRound: { kind: NightRound; index: number; total: number; loversInDeck: boolean } | null;
   announcement: Announcement | null;
-  poll: { kind: 'election' | 'lynch'; round: 1 | 2; voterCount: number } | null;
+  poll: { kind: 'election' | 'lynch'; round: 1 | 2; voterCount: number; candidates: PlayerId[] } | null;
   result: PollResult | null;
   log: LogEntry[];
   /** Filled only when the game is over. */
@@ -192,6 +192,16 @@ function waitingFor(state: GameState): PlayerId[] {
   }
 }
 
+/** Announced deaths since the last night started, by seat. During the discussion: who died last night. */
+export function nightDeaths(log: LogEntry[]): PlayerId[] {
+  const start = log.map((entry) => entry.key).lastIndexOf('nightStarted');
+  return log
+    .slice(start + 1)
+    .filter((entry) => entry.key === 'dawnDeaths' || entry.key === 'extraDeaths')
+    .flatMap((entry) => entry.params.ids as PlayerId[])
+    .sort((a, b) => a - b);
+}
+
 /** What everybody may see. Roles and the secret log appear only at the end. */
 export function publicView(state: GameState): PublicView {
   const over = state.phase === 'end';
@@ -224,6 +234,7 @@ export function publicView(state: GameState): PublicView {
           kind: state.phase === 'election' ? 'election' : 'lynch',
           round: state.poll!.round,
           voterCount: state.poll!.voters.length,
+          candidates: [...state.poll!.candidates],
         }
       : null,
     result: state.phase === 'result' ? state.result : null,

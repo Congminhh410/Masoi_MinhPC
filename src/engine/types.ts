@@ -145,7 +145,7 @@ export interface Poll {
 export type PollOutcome =
   | { type: 'revote' }
   | { type: 'mayor'; id: PlayerId; random: boolean }
-  | { type: 'nobody'; reason: 'tie' | 'blank' }
+  | { type: 'nobody'; reason: 'tie' | 'blank' | 'agreed' }
   | { type: 'lynched'; id: PlayerId; deaths: PlayerId[] }
   | { type: 'foolRevealed'; id: PlayerId; losesVote: boolean };
 
@@ -249,6 +249,10 @@ export type Action =
   | { type: 'night'; actorId: PlayerId; choice: NightChoice }
   | { type: 'lastWords'; actorId: PlayerId; shot: PlayerId | null; heir: PlayerId | null }
   | { type: 'ballot'; actorId: PlayerId; target: PlayerId | null }
+  /** Closes the open poll with the choice of the whole table. null: nobody is lynched. */
+  | { type: 'decide'; actorId: PlayerId; target: PlayerId | null }
+  /** Goes back from an untouched lynch vote to the discussion. */
+  | { type: 'reopen'; actorId: PlayerId }
   /** Leaves a public screen. `from` makes a double tap or a late timer harmless. */
   | { type: 'continue'; actorId: PlayerId; from: 'dawn' | 'discussion' | 'result' };
 

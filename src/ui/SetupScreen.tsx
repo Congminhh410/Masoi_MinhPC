@@ -96,7 +96,7 @@ export function SetupScreen({ draft, onChange, onStart, onBack }: SetupScreenPro
       </div>
       {step === 0 && <PlayersStep draft={draft} onChange={onChange} />}
       {step === 1 && <RolesStep draft={draft} playerCount={draft.names.length} counts={config.counts} onChange={onChange} />}
-      {step === 2 && <RulesStep draft={draft} onChange={onChange} />}
+      {step === 2 && <RulesStep draft={draft} hiddenTimer="vote" onChange={onChange} />}
     </Shell>
   );
 }
@@ -209,11 +209,11 @@ type ChoiceRule = Exclude<keyof HouseRules, BooleanRule>;
 interface RulesStepProps extends StepProps {
   /** Cards shown before the common ones. */
   extra?: ReactNode;
-  /** Online players wait for the clock anyway. */
-  hideFakeWait?: boolean;
+  /** Has no effect in this mode: a shared device has no ballots, online players wait for the clock anyway. */
+  hiddenTimer: 'vote' | 'fakeWait';
 }
 
-export function RulesStep({ draft, onChange, extra, hideFakeWait = false }: RulesStepProps) {
+export function RulesStep({ draft, onChange, extra, hiddenTimer }: RulesStepProps) {
   const { rules, timers } = draft;
   const setRule = (patch: Partial<HouseRules>) => onChange({ ...draft, rules: { ...rules, ...patch } });
 
@@ -281,8 +281,7 @@ export function RulesStep({ draft, onChange, extra, hideFakeWait = false }: Rule
         <h2>{text.timers}</h2>
         {slider('night', 5)}
         {slider('discussion', 60, 60)}
-        {slider('vote', 10)}
-        {!hideFakeWait && slider('fakeWait', 1)}
+        {hiddenTimer === 'vote' ? slider('fakeWait', 1) : slider('vote', 10)}
       </div>
     </>
   );

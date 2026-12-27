@@ -207,6 +207,7 @@ describe('request format', () => {
       { op: 'start', code: 'ABCD', settings: settings({ counts: counts({ werewolf: 1 }) }) },
       { op: 'next', code: 'ABCD', step: 1 },
       { op: 'pause', code: 'ABCD', step: 1, paused: true },
+      { op: 'extend', code: 'ABCD', step: 1 },
       { op: 'skip', code: 'ABCD', step: 1 },
       { op: 'tick', code: 'ABCD', step: 1 },
       act_({ type: 'inspect', target: 0 }),
@@ -245,7 +246,11 @@ describe('request format', () => {
       { op: 'next', code: 'ABCD', step: 1.5 },
       { op: 'next', code: 'ABCD', step: '1' },
       { op: 'pause', code: 'ABCD', step: 1, paused: 1 },
+      { op: 'extend', code: 'ABCD' },
+      { op: 'extend', code: 'ABCD', step: 1, seconds: 600 },
       act_({ type: 'continue', from: 'dawn' }),
+      act_({ type: 'decide', target: 1 }),
+      act_({ type: 'reopen' }),
       act_({ type: 'ballot', target: 1, actorId: 2 }),
       act_({ type: 'ballot' }),
       act_({ type: 'ballot', target: -1 }),
@@ -300,7 +305,7 @@ describe('who may do what, and when', () => {
     expect(await next(code, 1)).toBe('notHost');
     expect(await act(code, 0, { type: 'night', choice: { kind: 'wolf', targets: [1] } }, step - 1)).toBe('staleStep');
     expect(await act(code, 0, { type: 'night', choice: { kind: 'wolf', targets: [1] } }, step + 1)).toBe('staleStep');
-    for (const op of ['pause', 'skip'] as const) {
+    for (const op of ['pause', 'extend', 'skip'] as const) {
       const body = { op, code, step, ...(op === 'pause' && { paused: true }) };
       expect(await errorOf(uid(1), body)).toBe('notHost');
       expect(await errorOf(uid(0), body)).toBe('wrongPhase');
@@ -573,6 +578,50 @@ describe('day', () => {
     expect(viewOf(code)).toMatchObject({ deadline: clock + 120_000, pausedLeft: null });
     await expire(code);
     expect(viewOf(code).game!.phase).toBe('vote');
+  });
+
+  it('lets the host add exactly 30 s, running or paused', async () => {
+    const code = await election();
+    await act(code, 0, { type: 'ballot', target: 3 });
+    await expire(code);
+    expect(await next(code)).toBeNull();
+    const { step, deadline } = viewOf(code);
+    const extend = (seat = 0, at = step) => errorOf(uid(seat), { op: 'extend', code, step: at });
+    expect(await extend(1)).toBe('notHost');
+    expect(await extend(0, step - 1)).toBe('staleStep');
+    expect(viewOf(code).deadline).toBe(deadline);
+
+    clock += 60_000;
+    expect(await extend()).toBeNull();
+    expect(viewOf(code)).toMatchObject({ step, deadline: deadline! + 30_000, pausedLeft: null });
+    expect(await errorOf(uid(0), { op: 'pause', code, step, paused: true })).toBeNull();
+    clock += 600_000;
+    expect(await extend()).toBeNull();
+    expect(viewOf(code)).toMatchObject({ step, deadline: null, pausedLeft: 180_000 });
+    expect(await errorOf(uid(0), { op: 'pause', code, step, paused: false })).toBeNull();
+
+    // A phone that has not heard of the new time yet.
+    const old = viewOf(code).deadline!;
+    expect(old).toBe(clock + 180_000);
+    expect(await extend()).toBeNull();
+    clock = old + GRACE_MS + 1;
+    expect(await errorOf(uid(1), { op: 'tick', code, step })).toBe('tooEarly');
+    // Nobody reported the end yet: the 30 s start now.
+    clock = old + 40_000;
+    expect(await extend()).toBeNull();
+    expect(viewOf(code).deadline).toBe(clock + 30_000);
+    await expire(code);
+    expect(viewOf(code).game!.phase).toBe('vote');
+    expect(await extend(0, viewOf(code).step)).toBe('wrongPhase');
+  });
+
+  it('refuses a table vote: online everybody votes alone', async () => {
+    const code = await election();
+    const { step } = viewOf(code);
+    for (const action of [{ type: 'decide', target: 3 }, { type: 'reopen' }]) {
+      expect(await errorOf(uid(0), { op: 'act', code, step, action })).toBe('badRequest');
+    }
+    expect(viewOf(code)).toMatchObject({ step, votedCount: 0, game: { phase: 'election' } });
   });
 
   it('leaves the dawn once for a double request', async () => {

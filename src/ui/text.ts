@@ -1,10 +1,11 @@
-import { ROLES } from '../engine';
+import { EXTRA_SECONDS, ROLES } from '../engine';
 import type {
   ActionError,
   DeathCause,
   LogEntry,
   NightRound,
   PlayerId,
+  PollOutcome,
   PollResult,
   RoleId,
   SetupError,
@@ -187,6 +188,12 @@ export function formatLog({ key, params }: LogEntry, names: string[]): string {
   }
 }
 
+const NOBODY_LYNCHED: Record<Extract<PollOutcome, { type: 'nobody' }>['reason'], string> = {
+  tie: 'Hòa phiếu: không ai bị treo.',
+  blank: 'Toàn phiếu trắng: không ai bị treo.',
+  agreed: 'Không ai bị treo.',
+};
+
 export function resultText({ outcome }: PollResult, names: string[]): string {
   switch (outcome.type) {
     case 'revote':
@@ -194,7 +201,7 @@ export function resultText({ outcome }: PollResult, names: string[]): string {
     case 'mayor':
       return `${outcome.random ? 'Vẫn hòa, app chọn ngẫu nhiên. ' : ''}${names[outcome.id]} là Thị trưởng. Phiếu treo cổ tính 2.`;
     case 'nobody':
-      return outcome.reason === 'tie' ? 'Hòa phiếu: không ai bị treo.' : 'Toàn phiếu trắng: không ai bị treo.';
+      return NOBODY_LYNCHED[outcome.reason];
     case 'lynched': {
       const others = outcome.deaths.filter((id) => id !== outcome.id).map((id) => names[id]);
       return `${names[outcome.id]} bị treo cổ.${others.length > 0 ? ` ${others.join(', ')} cũng đã chết.` : ''}`;
@@ -283,7 +290,6 @@ export const T = {
   lock: {
     pass: 'Chuyền máy cho',
     hint: 'Người khác không nhìn màn hình.',
-    ballotHint: 'Phiếu của bạn là bí mật.',
     unlock: (name: string) => `Tôi là ${name} – mở khóa`,
   },
 
@@ -370,28 +376,29 @@ export const T = {
   },
 
   day: {
-    title: (day: number) => `Ngày ${day}`,
     discussionTitle: (day: number) => `Ngày ${day} · Thảo luận`,
     discussion: 'Cả làng thảo luận',
     alive: (count: number) => `Còn sống (${count})`,
     mayorTag: 'Thị trưởng',
     foolTag: 'Thằng ngốc',
-    noVoteTag: 'không được bỏ phiếu',
+    noVoteTag: 'mất quyền bầu',
+    lastNight: 'Bị loại đêm qua',
+    nobodyLastNight: 'Đêm qua không ai bị loại',
     pause: 'Tạm dừng',
-    resume: 'Tiếp tục đếm',
-    toVote: 'Sang bỏ phiếu',
+    paused: 'Đang tạm dừng',
+    resume: 'Tiếp tục',
+    addTime: `+${EXTRA_SECONDS} giây`,
+    added: (seconds: number) => `Đã cộng ${seconds} giây`,
+    toVote: 'Bỏ phiếu ngay',
   },
 
   poll: {
     election: 'Bầu Thị trưởng',
     lynch: 'Bỏ phiếu treo cổ',
-    turn: (label: string, index: number, total: number) => `${label} · ${index}/${total}`,
+    title: (day: number, poll: string) => `Ngày ${day} · ${poll}`,
     electionHint: 'Thị trưởng có phiếu treo cổ tính 2.',
     lynchHint: 'Hòa phiếu thì không ai bị treo.',
     second: 'Đây là lượt bầu lại.',
-    voters: (count: number) => `Bỏ phiếu kín, ${count} người lần lượt cầm máy. Được bỏ phiếu trắng.`,
-    start: 'Bắt đầu bỏ phiếu',
-    votes: (name: string) => `${name} bỏ phiếu`,
     double: 'Bạn là Thị trưởng: phiếu tính 2.',
     lover: 'Cặp đôi',
     timeout: 'Hết giờ tính là phiếu trắng.',
@@ -404,6 +411,28 @@ export const T = {
     noVotes: 'Không có phiếu nào.',
     blankRow: 'Phiếu trắng',
     again: 'Bầu lại',
+  },
+
+  /** The table votes by hand on a shared device. The reminders are the same in every game, so they tell nothing. */
+  tableVote: {
+    election: {
+      heading: 'Ai làm Thị trưởng?',
+      hint: 'Cả làng giơ tay. Một người bấm người được chọn, rồi xác nhận.',
+      reminder: 'Thị trưởng có phiếu treo cổ tính 2. Được tự bầu mình. Hoà thì cả bàn bầu lại, rồi mới bấm.',
+      confirm: (name: string) => `Xác nhận: ${name} làm Thị trưởng`,
+    },
+    lynch: {
+      heading: 'Cả làng giơ tay',
+      hint: 'Một người bấm người bị treo cổ, rồi xác nhận.',
+      reminder:
+        'Phiếu Thị trưởng tính 2. Được tự bầu mình. Người mất quyền bầu không giơ tay. Hai người yêu nhau không bầu treo cổ nhau.',
+      confirm: (name: string) => `Xác nhận: treo cổ ${name}`,
+    },
+    nobody: 'Không treo ai',
+    nobodyHint: '(hoà hoặc cả bàn bỏ qua)',
+    confirmNobody: 'Xác nhận: không treo ai',
+    confirm: 'Xác nhận',
+    back: (clock: string) => `Quay lại thảo luận (${clock})`,
   },
 
   end: {
@@ -599,9 +628,7 @@ export const T = {
     },
 
     day: {
-      paused: 'Đang tạm dừng',
       waitVote: 'Chủ phòng sẽ mở bỏ phiếu.',
-      pollTitle: (day: number, poll: string) => `Ngày ${day} · ${poll}`,
       elect: 'Chọn Thị trưởng',
       lynch: 'Bạn muốn treo cổ ai?',
       voting: 'Cả làng đang bỏ phiếu',

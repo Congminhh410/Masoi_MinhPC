@@ -219,7 +219,7 @@ export function HostLobby({ client, room, pid, presence, onLeave }: LobbyProps) 
       )}
       {tab === 'roles' && <RolesStep draft={draft} playerCount={players.length} counts={counts} onChange={onDraft} />}
       {tab === 'rules' && (
-        <RulesStep draft={draft} hideFakeWait onChange={onDraft} extra={<RoomRules settings={settings} onChange={change} />} />
+        <RulesStep draft={draft} hiddenTimer="fakeWait" onChange={onDraft} extra={<RoomRules settings={settings} onChange={change} />} />
       )}
       {kicking && (
         <Sheet label={text.kickTitle(kicking.name)} onClose={() => setKicking(null)}>

@@ -1,4 +1,4 @@
-import { startPoll, submitBallot } from './day';
+import { decidePoll, startPoll, submitBallot } from './day';
 import { announceDeaths, submitLastWords } from './deaths';
 import { emptyNightData, inspect, noPending, startNight, submitNight } from './night';
 import { dealRoles, validateSetup } from './setup';
@@ -127,6 +127,14 @@ function reduce(state: GameState, action: Action, rng: Rng): ActionError | null 
     case 'ballot':
       if (state.phase !== 'election' && state.phase !== 'vote') return 'wrongPhase';
       return submitBallot(state, action.actorId, action.target, rng);
+    case 'decide':
+      if (state.phase !== 'election' && state.phase !== 'vote') return 'wrongPhase';
+      return decidePoll(state, action.target, rng);
+    case 'reopen':
+      if (state.phase !== 'vote') return 'wrongPhase';
+      if (state.poll!.ballots.length > 0) return 'alreadySubmitted';
+      startDiscussion(state);
+      return null;
     case 'continue':
       if (state.phase !== action.from) return 'wrongPhase';
       leavePublicScreen(state);

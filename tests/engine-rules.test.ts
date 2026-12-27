@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyAction, createGame, defaultRules, defaultTimers, privateView, publicView, rankWolfVotes, resolveWolfVotes, ROLE_IDS } from '../src/engine';
+import { applyAction, createGame, defaultRules, defaultTimers, nightDeaths, privateView, publicView, rankWolfVotes, resolveWolfVotes, ROLE_IDS } from '../src/engine';
 import type {
   Action,
   ActionError,
@@ -807,6 +807,129 @@ describe('GĐ-9 day votes', () => {
     const vote = toVote(playNight(started(BASE), { wolf: V3 }), V1);
     expect(errorOf(vote, { type: 'ballot', actorId: V3, target: W1 })).toBe('wrongActor');
     expect(errorOf(vote, { type: 'ballot', actorId: V1, target: V3 })).toBe('badTarget');
+  });
+});
+
+describe('table vote', () => {
+  const FOOL_DECK: RoleId[] = ['werewolf', 'fool', 'villager', 'villager', 'villager', 'villager'];
+  const election = (roles = BASE, moves: Moves = {}) => settle(playNight(started(roles), moves));
+
+  /** Also proves that a table vote never draws. */
+  function decide(state: GameState, target: PlayerId | null): GameState {
+    const result = applyAction(state, { type: 'decide', actorId: 0, target }, noRng);
+    if (!result.ok) throw new Error(`decide rejected: ${result.error}`);
+    return result.state;
+  }
+  const refused = (state: GameState, target: PlayerId | null) => errorOf(state, { type: 'decide', actorId: 0, target });
+  const reopen: Action = { type: 'reopen', actorId: 0 };
+  /** The lynch vote of day 1, with every vote of the day decided by the table. */
+  const lynchVote = (start: GameState, mayor: PlayerId) => next(next(decide(settle(start), mayor)));
+
+  it('elects the Mayor at once, without totals, a revote or a draw', () => {
+    const state = decide(election(), V1);
+    expect(state).toMatchObject({ phase: 'result', mayorId: V1 });
+    expect(publicView(state).result).toEqual({ kind: 'election', totals: [], outcome: { type: 'mayor', id: V1, random: false } });
+    expect(next(state).phase).toBe('discussion');
+  });
+
+  it('lynches with the same consequences as counted ballots', () => {
+    const vote = lynchVote(playNight(started(BASE)), V1);
+    expect(publicView(vote).poll!.candidates).toEqual([W1, W2, SEER, GUARD, WITCH, HUNTER, V1, V2, V3]);
+    let state = decide(vote, HUNTER);
+    expect(publicView(state).result).toEqual({ kind: 'lynch', totals: [], outcome: { type: 'lynched', id: HUNTER, deaths: [HUNTER] } });
+    state = lastWords(next(state), HUNTER, W1);
+    expect(state.announcement).toEqual({ kind: 'extra', deaths: [W1] });
+    expect(settle(state)).toMatchObject({ phase: 'night', night: 2 });
+
+    state = next(decide(vote, V1));
+    expect(privateView(state, V1)).toMatchObject({ kind: 'lastWords', namesHeir: true });
+    expect(lastWords(state, V1, null, V2)).toMatchObject({ phase: 'night', mayorId: V2 });
+  });
+
+  it('takes the lover along and gives the wolves two bites after the Wolf Cub', () => {
+    const roles: RoleId[] = ['werewolf', 'wolfCub', 'cupid', ...Array<RoleId>(6).fill('villager')];
+    const vote = lynchVote(playNight(started(roles), { cupid: [1, 5] }), 3);
+    const state = decide(vote, 1);
+    expect(state.result!.outcome).toEqual({ type: 'lynched', id: 1, deaths: [1, 5] });
+    expect(settle(state)).toMatchObject({ phase: 'night', biteLimit: 2 });
+  });
+
+  it('ends the game with the Tanner, or makes him a side winner', () => {
+    const roles: RoleId[] = ['werewolf', 'tanner', 'villager', 'villager', 'villager', 'villager'];
+    const lynched = (tanner: 'end' | 'side') => settle(decide(lynchVote(playNight(started(roles, { tanner })), 2), 1));
+    expect(lynched('end')).toMatchObject({ phase: 'end', winner: 'tanner' });
+    expect(lynched('side')).toMatchObject({ phase: 'night', sideWinners: [1], winner: null });
+  });
+
+  it.each(['noVote', 'noMayor'] as const)('reveals the Fool (%s) and lynches him the second time', (fool) => {
+    let state = decide(lynchVote(playNight(started(FOOL_DECK, { fool })), 1), 1);
+    expect(state.result!.outcome).toEqual({ type: 'foolRevealed', id: 1, losesVote: fool === 'noVote' });
+    expect(state.players[1]).toMatchObject({ alive: true, revealed: true, canVote: fool === 'noMayor' });
+    state = settle(state);
+    expect(state.mayorId).toBe(fool === 'noVote' ? 0 : 1);
+    state = next(settle(playNight(state)));
+    expect(publicView(state).poll!.candidates).toContain(1);
+    expect(deadIds(decide(state, 1))).toEqual([1]);
+  });
+
+  it('lets the lynched Fool win with the "win" rule', () => {
+    const state = next(decide(lynchVote(playNight(started(FOOL_DECK, { fool: 'win' })), 0), 1));
+    expect(state).toMatchObject({ phase: 'end', winner: 'fool' });
+  });
+
+  it('lynches nobody when the table agrees on it, then the night starts', () => {
+    const state = decide(lynchVote(playNight(started(BASE)), V1), null);
+    expect(state.result).toEqual({ kind: 'lynch', totals: [], outcome: { type: 'nobody', reason: 'agreed' } });
+    expect(state.log.at(-1)).toEqual({ key: 'nobodyLynched', params: { day: 1, reason: 'agreed' }, visibility: 'public' });
+    expect(deadIds(state)).toEqual([]);
+    expect(next(state)).toMatchObject({ phase: 'night', night: 2 });
+  });
+
+  it('refuses an impossible choice, a wrong phase and a poll that has ballots', () => {
+    const night = started(BASE);
+    expect(refused(night, V1)).toBe('wrongPhase');
+    const elect = election(BASE, { wolf: V3 });
+    expect(refused(elect, null)).toBe('badTarget');
+    expect(refused(elect, V3)).toBe('badTarget');
+    expect(refused(elect, 99)).toBe('badTarget');
+    const elected = decide(elect, V1);
+    expect(refused(elected, V1)).toBe('wrongPhase');
+    const discussion = next(elected);
+    expect(refused(discussion, V1)).toBe('wrongPhase');
+    const vote = next(discussion);
+    expect(refused(vote, V3)).toBe('badTarget');
+    const ballot: Action = { type: 'ballot', actorId: V1, target: null };
+    expect(refused(must(elect, ballot), V1)).toBe('alreadySubmitted');
+    expect(refused(must(vote, ballot), V1)).toBe('alreadySubmitted');
+    expect(errorOf(must(vote, ballot), reopen)).toBe('alreadySubmitted');
+  });
+
+  it('goes back from the lynch vote to the discussion only', () => {
+    const elect = election();
+    expect(errorOf(elect, reopen)).toBe('wrongPhase');
+    const discussion = next(decide(elect, V1));
+    expect(errorOf(discussion, reopen)).toBe('wrongPhase');
+    const vote = next(discussion);
+    expect(must(vote, reopen)).toEqual(discussion);
+    expect(next(must(vote, reopen))).toEqual(vote);
+    expect(errorOf(decide(vote, null), reopen)).toBe('wrongPhase');
+  });
+
+  it('tells who died last night, a chain included, but not who died by day', () => {
+    const deaths = (state: GameState) => nightDeaths(publicView(state).log);
+    expect(deaths(election())).toEqual([]);
+    expect(deaths(election(BASE, { wolf: V3 }))).toEqual([V3]);
+    const shot = lastWords(next(playNight(started(BASE), { wolf: HUNTER })), HUNTER, SEER);
+    expect(deaths(settle(shot))).toEqual([SEER, HUNTER]);
+
+    // The lynched Hunter takes somebody along: both belong to the day before.
+    const lynched = next(decide(lynchVote(playNight(started(BASE), { wolf: V3 }), V1), HUNTER));
+    const night2 = settle(lastWords(lynched, HUNTER, V2));
+    expect(deaths(night2)).toEqual([]);
+    const day2 = settle(playNight(night2));
+    expect(day2).toMatchObject({ phase: 'discussion', night: 2 });
+    expect(deaths(day2)).toEqual([]);
+    expect(deaths(settle(playNight(night2, { wolf: SEER })))).toEqual([SEER]);
   });
 });
 

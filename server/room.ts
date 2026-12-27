@@ -1,4 +1,5 @@
 import {
+  EXTRA_SECONDS,
   MAX_PLAYERS,
   applyAction,
   createGame,
@@ -272,6 +273,17 @@ function pause(room: Room, game: GameState, paused: boolean, now: number): RoomR
   );
 }
 
+/** The step stays the same, so the screens stay open. */
+function extend(room: Room, game: GameState, now: number): RoomResult {
+  if (game.phase !== 'discussion') return fail('wrongPhase');
+  const extra = EXTRA_SECONDS * 1000;
+  return done(
+    room.pausedLeft !== null
+      ? { ...room, pausedLeft: room.pausedLeft + extra }
+      : { ...room, deadline: Math.max(room.deadline!, now) + extra },
+  );
+}
+
 function skip(room: Room, game: GameState, { now, rng, offlineSince }: RoomContext): RoomResult {
   if (game.phase !== 'lastWords') return fail('wrongPhase');
   if (offlineSince(room.players[game.queue[0]!.id]!.pid) === null) return fail('speakerOnline');
@@ -330,6 +342,8 @@ export function applyRequest(
       return next(room, game, isHost, ctx);
     case 'pause':
       return isHost ? pause(room, game, request.paused, ctx.now) : fail('notHost');
+    case 'extend':
+      return isHost ? extend(room, game, ctx.now) : fail('notHost');
     case 'skip':
       return isHost ? skip(room, game, ctx) : fail('notHost');
   }

@@ -233,6 +233,7 @@ describe('lobby screens', () => {
     const code = await createRoom(3);
     await press('Luật & giờ');
     expect(pageText()).not.toContain('Chờ giả');
+    expect(pageText()).toContain('Bỏ phiếu mỗi người');
     const standIn = screen.getByLabelText<HTMLInputElement>(/^Chủ phòng mất mạng quá 60 giây/);
     const awake = screen.getByLabelText<HTMLInputElement>('Giữ màn hình luôn sáng');
     expect([standIn.checked, awake.checked]).toEqual([false, true]);
@@ -412,11 +413,27 @@ describe('game screens', () => {
     expect(screen.getByRole('table').textContent).toBe('NgườiSố phiếuP21Phiếu trắng4');
     await press('Tiếp tục');
     expect(heading()).toBe('Cả làng thảo luận');
+    const before = viewOf(code).deadline!;
+    await press('+30 giây');
+    expect(viewOf(code).deadline).toBe(before + 30_000);
     await press('Tạm dừng');
     expect(pageText()).toContain('Đang tạm dừng');
-    await press('Tiếp tục đếm');
-    await press('Sang bỏ phiếu');
+    const { pausedLeft } = viewOf(code);
+    await press('+30 giây');
+    expect(viewOf(code).pausedLeft).toBe(pausedLeft! + 30_000);
+
+    await reopen(1, code);
+    expect(heading()).toBe('Cả làng thảo luận');
+    expect(document.querySelector('.gone')!.textContent).toBe('Bị loại đêm quaP5');
+    expect([...document.querySelectorAll('.roster li')].map((item) => item.textContent)).toEqual(['P0', 'P1', 'P2Thị trưởng', 'P3', 'P4']);
+    for (const name of ['Tạm dừng', 'Tiếp tục', '+30 giây', 'Bỏ phiếu ngay']) expect(find(name)).toBeNull();
+    expect(pageText()).toContain('Chủ phòng sẽ mở bỏ phiếu.');
+
+    await reopen(0, code);
+    await press('Tiếp tục');
+    await press('Bỏ phiếu ngay');
     expect(heading()).toBe('Bạn muốn treo cổ ai?');
+    expect(find(/^Quay lại/)).toBeNull();
   });
 
   it('disables the buttons without a connection, but not the card', async () => {

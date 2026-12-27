@@ -6,7 +6,11 @@ export interface Countdown {
   /** Milliseconds left, never negative. */
   left: number;
   paused: boolean;
+  /** Has no effect when already paused. */
+  pause(): void;
   togglePause(): void;
+  /** More time, running or paused. */
+  add(seconds: number): void;
 }
 
 /** Counts down from mount against a clock deadline, so it is correct after the phone slept. */
@@ -37,17 +41,33 @@ export function useCountdown(seconds: number, onEnd?: () => void): Countdown {
     };
   }, [deadline, pausedLeft]);
 
+  function pause() {
+    if (pausedLeft === null) setPausedLeft(Math.max(0, deadline - Date.now()));
+  }
+
   return {
     left: pausedLeft ?? Math.max(0, deadline - now),
     paused: pausedLeft !== null,
+    pause,
     togglePause() {
-      const time = Date.now();
       if (pausedLeft === null) {
-        setPausedLeft(Math.max(0, deadline - time));
-      } else {
-        setDeadline(time + pausedLeft);
+        pause();
+        return;
+      }
+      const time = Date.now();
+      fired.current = false;
+      setDeadline(time + pausedLeft);
+      setNow(time);
+      setPausedLeft(null);
+    },
+    add(seconds) {
+      const time = Date.now();
+      fired.current = false;
+      if (pausedLeft === null) {
+        setDeadline(Math.max(deadline, time) + seconds * 1000);
         setNow(time);
-        setPausedLeft(null);
+      } else {
+        setPausedLeft(pausedLeft + seconds * 1000);
       }
     },
   };

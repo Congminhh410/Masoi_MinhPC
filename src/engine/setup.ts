@@ -11,6 +11,9 @@ export const TIMER_LIMITS: Record<keyof Timers, { min: number; max: number }> = 
   fakeWait: { min: 3, max: 5 },
 };
 
+/** What the "more time" button adds to the discussion. */
+export const EXTRA_SECONDS = 30;
+
 export function defaultRules(): HouseRules {
   return {
     guardSelf: true,

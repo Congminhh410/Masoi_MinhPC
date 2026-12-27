@@ -7,11 +7,11 @@ import { savedRoom } from './online/savedRoom';
 import { useGame } from './passplay/useGame';
 import type { GameApi } from './passplay/useGame';
 import { useOfflineStatus } from './pwa';
-import { BallotScreen } from './ui/BallotScreen';
+import { DayScreen, TableVote } from './ui/DayScreen';
 import { HomeScreen } from './ui/HomeScreen';
 import { LastWordsScreen } from './ui/LastWordsScreen';
 import { NightScreen } from './ui/NightScreen';
-import { Dawn, Discussion, EndScreen, PollIntro, PollResult, RoundIntro } from './ui/PublicScreens';
+import { Dawn, EndScreen, PollResult, RoundIntro } from './ui/PublicScreens';
 import { SetupScreen, initialSetup, toConfig } from './ui/SetupScreen';
 import { Landing } from './ui/online/Landing';
 import type { OnlineAppProps, OnlineStart } from './ui/online/OnlineApp';
@@ -80,7 +80,7 @@ export function App({ rng = Math.random }: { rng?: Rng }) {
   );
 }
 
-/** Shows a public introduction once, then the private turns. Needs a new key per round. */
+/** Shows a public introduction once, then the private turns. Needs a new key per night round. */
 function AfterIntro({ intro, children }: { intro(onNext: () => void): ReactNode; children: ReactNode }) {
   const [started, setStarted] = useState(false);
   return started ? children : intro(() => setStarted(true));
@@ -92,7 +92,7 @@ function GameScreen({ game, onReplay, onQuit }: { game: GameApi; onReplay(): voi
   // Private screens are keyed by seat: every turn starts locked and with empty state.
   const seat = game.seat ?? 0;
   const mine = game.privateFor(seat);
-  const leave = (from: 'dawn' | 'discussion' | 'result') => () => void dispatch({ type: 'continue', actorId: 0, from });
+  const leave = (from: 'dawn' | 'result') => () => void dispatch({ type: 'continue', actorId: 0, from });
 
   switch (view.phase) {
     case 'night':
@@ -111,17 +111,11 @@ function GameScreen({ game, onReplay, onQuit }: { game: GameApi; onReplay(): voi
         <LastWordsScreen key={seat} view={view} seat={seat} mine={mine} dispatch={dispatch} />
       ) : null;
     case 'election':
-    case 'vote':
-      return (
-        <AfterIntro
-          key={`${view.phase}-${view.poll!.round}`}
-          intro={(onNext) => <PollIntro view={view} onNext={onNext} onQuit={onQuit} />}
-        >
-          {mine.kind === 'ballot' && <BallotScreen key={seat} view={view} seat={seat} mine={mine} dispatch={dispatch} />}
-        </AfterIntro>
-      );
+      return <TableVote view={view} dispatch={dispatch} onQuit={onQuit} />;
     case 'discussion':
-      return <Discussion view={view} onNext={leave('discussion')} onQuit={onQuit} />;
+    case 'vote':
+      // One element for both phases, so that the clock survives the way to the vote and back.
+      return <DayScreen key={view.night} view={view} dispatch={dispatch} onQuit={onQuit} />;
     case 'result':
       return <PollResult view={view} onNext={leave('result')} onQuit={onQuit} />;
     case 'end':

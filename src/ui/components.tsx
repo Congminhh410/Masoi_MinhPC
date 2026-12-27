@@ -60,11 +60,10 @@ export function Notice({ kind = '', children }: { kind?: '' | 'ok' | 'warn' | 'e
 interface LockScreenProps {
   title: string;
   name: string;
-  hint?: string;
   onUnlock(): void;
 }
 
-export function LockScreen({ title, name, hint = T.lock.hint, onUnlock }: LockScreenProps) {
+export function LockScreen({ title, name, onUnlock }: LockScreenProps) {
   return (
     <Shell
       title={title}
@@ -79,7 +78,7 @@ export function LockScreen({ title, name, hint = T.lock.hint, onUnlock }: LockSc
         <Heading>
           <span className="big">{name}</span>
         </Heading>
-        <p className="muted">{hint}</p>
+        <p className="muted">{T.lock.hint}</p>
       </div>
     </Shell>
   );
@@ -112,10 +111,11 @@ export function PlayerGrid({ players, picked, onPick, isDisabled, tag }: PlayerG
   );
 }
 
+/** Added time may exceed `seconds`: the bar stays full until then. */
 export function TimerBar({ left, seconds }: { left: number; seconds: number }) {
   return (
     <div className="bar" aria-hidden="true">
-      <i style={{ width: `${(left / (seconds * 1000)) * 100}%` }} />
+      <i style={{ width: `${Math.min(1, left / (seconds * 1000)) * 100}%` }} />
     </div>
   );
 }
