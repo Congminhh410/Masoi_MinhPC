@@ -1,0 +1,115 @@
+import type {
+  ActionError,
+  HouseRules,
+  NightChoice,
+  PlayerId,
+  PrivateView,
+  PublicView,
+  RoleCounts,
+  RoleId,
+  SetupError,
+  Timers,
+  WolfTie,
+} from '../engine';
+
+/** Input is still accepted this long after a deadline, and `tick` only after it. */
+export const GRACE_MS = 1000;
+/** How long the host must be offline before others may continue (room option). */
+export const HOST_AWAY_MS = 60_000;
+export const NAME_LENGTH = 16;
+export const CODE_LENGTH = 4;
+
+export interface RoomSettings {
+  /** null: follow the suggestion for the current number of players. */
+  counts: RoleCounts | null;
+  rules: HouseRules;
+  timers: Timers;
+  wolfTie: WolfTie;
+  continueWithoutHost: boolean;
+  keepAwake: boolean;
+}
+
+/** An engine action without `actorId`: the server takes the seat from the login. */
+export type SeatAction =
+  | { type: 'inspect'; target: PlayerId }
+  | { type: 'night'; choice: NightChoice }
+  | { type: 'lastWords'; shot: PlayerId | null; heir: PlayerId | null }
+  | { type: 'ballot'; target: PlayerId | null };
+
+/** Body of `POST /api/room`. `step` makes late and double requests harmless. */
+export type RoomRequest =
+  | { op: 'create'; name: string }
+  | { op: 'join'; code: string; name: string }
+  | { op: 'leave'; code: string }
+  | { op: 'kick'; code: string; pid: string }
+  | { op: 'settings'; code: string; settings: RoomSettings }
+  | { op: 'start'; code: string; settings: RoomSettings }
+  | { op: 'act'; code: string; step: number; action: SeatAction }
+  | { op: 'next'; code: string; step: number }
+  | { op: 'pause'; code: string; step: number; paused: boolean }
+  | { op: 'skip'; code: string; step: number }
+  | { op: 'tick'; code: string; step: number };
+
+export type RoomError =
+  | 'badRequest'
+  | 'unauthorized'
+  | 'notConfigured'
+  | 'busy'
+  | 'server'
+  | 'notFound'
+  | 'badName'
+  | 'nameTaken'
+  | 'full'
+  | 'started'
+  | 'notHost'
+  | 'staleStep'
+  | 'tooEarly'
+  | 'speakerOnline'
+  | 'badSetup';
+
+export type ApiError = RoomError | ActionError;
+
+export type ApiReply = { ok: true; code?: string } | { ok: false; error: ApiError; setupErrors?: SetupError[] };
+
+/** Everything a member may read. Never contains a uid. */
+export interface RoomView {
+  code: string;
+  stage: 'lobby' | 'game';
+  hostPid: string;
+  /** In seat order once the game runs. */
+  players: { pid: string; name: string }[];
+  settings: RoomSettings;
+  step: number;
+  /** Server clock, like `deadline`. */
+  stepStartedAt: number;
+  deadline: number | null;
+  pausedLeft: number | null;
+  /** `waitingFor` is filled for last words only. */
+  game: PublicView | null;
+  /** Ballots cast in the open poll. */
+  votedCount: number;
+  /** Blank ballots of the shown result. */
+  blankCount: number;
+  /** Announced players who still have a last-words turn, the speaker included. */
+  speakersLeft: number;
+}
+
+/** What one player may read besides the room. */
+export interface SeatState {
+  kicked?: false;
+  /** Same as in the matching RoomView: the two are delivered separately. */
+  step: number;
+  pid: string;
+  seat: PlayerId | null;
+  role: RoleId | null;
+  loverId: PlayerId | null;
+  /** Potions left, for the Witch only. */
+  potions: { heal: boolean; poison: boolean } | null;
+  view: PrivateView;
+  /** The choice of this step the server has stored. */
+  sent: SeatAction | null;
+  /** Confirmed votes of the pack, for living wolves in their round only. */
+  packVotes: { by: PlayerId; target: PlayerId | null }[] | null;
+}
+
+export type SeatView = SeatState | { kicked: true };

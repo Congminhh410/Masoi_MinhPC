@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { ROLES } from '../engine';
-import type { PublicPlayer, PublicView } from '../engine';
+import type { PollResult as Result, PublicPlayer, PublicView } from '../engine';
 import { useCountdown } from '../passplay/useCountdown';
 import { LogButton, WikiButton } from './InfoSheets';
 import { Heading, Notice, Shell, TimerBar, clockText } from './components';
@@ -68,6 +68,32 @@ export function RoundIntro({ view, onNext, onQuit }: PublicProps) {
   );
 }
 
+export function DawnDetails({ view }: { view: PublicView }) {
+  const { kind, deaths } = view.announcement!;
+  const extra = kind === 'extra';
+  return (
+    <div className="grow center">
+      <Heading>{extra ? T.dawn.extra : T.dawn.heading}</Heading>
+      {deaths.length > 0 ? (
+        <>
+          {!extra && <p>{T.dawn.died}</p>}
+          {deaths.map((id) => (
+            <div key={id} className="big">
+              {view.players[id]!.name}
+            </div>
+          ))}
+          <p className="muted">{T.dawn.secret}</p>
+        </>
+      ) : (
+        <>
+          <div className="big">{T.dawn.peace}</div>
+          <p>{T.dawn.nobody}</p>
+        </>
+      )}
+    </div>
+  );
+}
+
 export function Dawn({ view, onNext, onQuit }: PublicProps) {
   const { kind, deaths } = view.announcement!;
   const extra = kind === 'extra';
@@ -78,30 +104,12 @@ export function Dawn({ view, onNext, onQuit }: PublicProps) {
       title={extra ? T.dawn.extraTitle : T.dawn.title(view.night)}
       footer={<NextButton label={deaths.length > 0 ? T.dawn.toLastWords : T.continue} onNext={onNext} />}
     >
-      <div className="grow center">
-        <Heading>{extra ? T.dawn.extra : T.dawn.heading}</Heading>
-        {deaths.length > 0 ? (
-          <>
-            {!extra && <p>{T.dawn.died}</p>}
-            {deaths.map((id) => (
-              <div key={id} className="big">
-                {view.players[id]!.name}
-              </div>
-            ))}
-            <p className="muted">{T.dawn.secret}</p>
-          </>
-        ) : (
-          <>
-            <div className="big">{T.dawn.peace}</div>
-            <p>{T.dawn.nobody}</p>
-          </>
-        )}
-      </div>
+      <DawnDetails view={view} />
     </PublicShell>
   );
 }
 
-function playerLabel({ name, isMayor, shownRole, canVote }: PublicPlayer): string {
+export function playerLabel({ name, isMayor, shownRole, canVote }: PublicPlayer): string {
   const tags = [isMayor && T.day.mayorTag, shownRole && T.day.foolTag, !canVote && T.day.noVoteTag].filter(Boolean);
   return tags.length > 0 ? `${name} (${tags.join(', ')})` : name;
 }
@@ -161,6 +169,31 @@ export function PollIntro({ view, onNext, onQuit }: PublicProps) {
   );
 }
 
+/** `blank` adds a row for blank ballots. */
+export function VoteTable({ totals, names, blank = 0 }: { totals: Result['totals']; names: string[]; blank?: number }) {
+  const rows = totals.map(({ id, votes }) => ({ label: names[id]!, votes }));
+  if (blank > 0) rows.push({ label: T.poll.blankRow, votes: blank });
+  if (rows.length === 0) return <Notice>{T.poll.noVotes}</Notice>;
+  return (
+    <table>
+      <thead>
+        <tr>
+          <th>{T.poll.player}</th>
+          <th>{T.poll.votesColumn}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map(({ label, votes }, i) => (
+          <tr key={i}>
+            <td>{label}</td>
+            <td>{votes}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
 export function PollResult({ view, onNext, onQuit }: PublicProps) {
   const result = view.result!;
   const names = view.players.map((p) => p.name);
@@ -172,26 +205,7 @@ export function PollResult({ view, onNext, onQuit }: PublicProps) {
       footer={<NextButton label={result.outcome.type === 'revote' ? T.poll.again : T.continue} onNext={onNext} />}
     >
       <Heading>{T.poll.count}</Heading>
-      {result.totals.length > 0 ? (
-        <table>
-          <thead>
-            <tr>
-              <th>{T.poll.player}</th>
-              <th>{T.poll.votesColumn}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {result.totals.map(({ id, votes }) => (
-              <tr key={id}>
-                <td>{names[id]}</td>
-                <td>{votes}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      ) : (
-        <Notice>{T.poll.noVotes}</Notice>
-      )}
+      <VoteTable totals={result.totals} names={names} />
       <Notice kind="warn">
         <b>{resultText(result, names)}</b>
       </Notice>
@@ -199,24 +213,11 @@ export function PollResult({ view, onNext, onQuit }: PublicProps) {
   );
 }
 
-export function EndScreen({ view, onReplay, onQuit }: { view: PublicView; onReplay(): void; onQuit(): void }) {
+export function EndDetails({ view }: { view: PublicView }) {
   const { winner, sideWinners, players } = view.ending!;
   const names = view.players.map((p) => p.name);
   return (
-    <PublicShell
-      view={view}
-      onQuit={onQuit}
-      title={T.end.title}
-      footer={
-        <>
-          <LogButton label={T.end.fullLog} {...logProps(view, onQuit)} />
-          <button type="button" className="ghost" onClick={onQuit}>
-            {T.end.home}
-          </button>
-          <NextButton label={T.end.replay} onNext={onReplay} />
-        </>
-      }
-    >
+    <>
       <Heading>{WINNER_TEXT[winner]}</Heading>
       {sideWinners.length > 0 && (
         <Notice kind="warn">{T.end.sideWin(sideWinners.map((id) => names[id]).join(', '))}</Notice>
@@ -243,6 +244,27 @@ export function EndScreen({ view, onReplay, onQuit }: { view: PublicView; onRepl
           ))}
         </tbody>
       </table>
+    </>
+  );
+}
+
+export function EndScreen({ view, onReplay, onQuit }: { view: PublicView; onReplay(): void; onQuit(): void }) {
+  return (
+    <PublicShell
+      view={view}
+      onQuit={onQuit}
+      title={T.end.title}
+      footer={
+        <>
+          <LogButton label={T.end.fullLog} {...logProps(view, onQuit)} />
+          <button type="button" className="ghost" onClick={onQuit}>
+            {T.end.home}
+          </button>
+          <NextButton label={T.end.replay} onNext={onReplay} />
+        </>
+      }
+    >
+      <EndDetails view={view} />
     </PublicShell>
   );
 }

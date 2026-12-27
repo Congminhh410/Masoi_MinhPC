@@ -6,13 +6,22 @@ import { T } from './text';
 interface HomeScreenProps {
   offline: { status: OfflineStatus; retry(): void };
   onNewGame(): void;
+  /** Given when Online is available. Otherwise the screen says why it is not. */
+  onBack?(): void;
 }
 
-export function HomeScreen({ offline, onNewGame }: HomeScreenProps) {
+export function HomeScreen({ offline, onNewGame, onBack }: HomeScreenProps) {
   const text = T.home.offline;
   return (
     <Shell
       title={T.home.title}
+      menu={
+        onBack && (
+          <button type="button" className="small ghost" onClick={onBack}>
+            {T.online.home}
+          </button>
+        )
+      }
       footer={
         <>
           <button type="button" className="primary" onClick={onNewGame}>
@@ -25,6 +34,7 @@ export function HomeScreen({ offline, onNewGame }: HomeScreenProps) {
       <div className="grow center">
         <Heading>{T.appName}</Heading>
         <p className="muted">{T.home.intro}</p>
+        {!onBack && <Notice kind="warn">{T.online.notConfigured}</Notice>}
         <div role="status">
           {offline.status === 'error' ? (
             <Notice kind="err">

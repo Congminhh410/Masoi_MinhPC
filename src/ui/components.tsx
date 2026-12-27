@@ -8,14 +8,16 @@ import { T } from './text';
 const TAP_GUARD_MS = 400;
 
 interface ShellProps {
-  title: string;
+  title: ReactNode;
   /** Log and Rules buttons. Left out on private screens. */
   menu?: ReactNode;
+  /** Shown right below the header. */
+  banner?: ReactNode;
   footer?: ReactNode;
   children: ReactNode;
 }
 
-export function Shell({ title, menu, footer, children }: ShellProps) {
+export function Shell({ title, menu, banner, footer, children }: ShellProps) {
   const [shownAt] = useState(() => Date.now());
   function guard(event: MouseEvent) {
     if (Date.now() - shownAt < TAP_GUARD_MS) event.stopPropagation();
@@ -29,6 +31,7 @@ export function Shell({ title, menu, footer, children }: ShellProps) {
         <span className="title">{title}</span>
         {menu}
       </header>
+      {banner}
       <main>{children}</main>
       {footer && (
         <div className="foot" onClickCapture={guard}>

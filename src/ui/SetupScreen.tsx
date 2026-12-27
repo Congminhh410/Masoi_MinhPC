@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import type { ReactNode } from 'react';
 import {
   MAX_PLAYERS,
   ROLES,
@@ -94,7 +95,7 @@ export function SetupScreen({ draft, onChange, onStart, onBack }: SetupScreenPro
         ))}
       </div>
       {step === 0 && <PlayersStep draft={draft} onChange={onChange} />}
-      {step === 1 && <RolesStep draft={draft} counts={config.counts} onChange={onChange} />}
+      {step === 1 && <RolesStep draft={draft} playerCount={draft.names.length} counts={config.counts} onChange={onChange} />}
       {step === 2 && <RulesStep draft={draft} onChange={onChange} />}
     </Shell>
   );
@@ -147,7 +148,12 @@ function PlayersStep({ draft, onChange }: StepProps) {
   );
 }
 
-function RolesStep({ draft, counts, onChange }: StepProps & { counts: RoleCounts }) {
+interface RolesStepProps extends StepProps {
+  playerCount: number;
+  counts: RoleCounts;
+}
+
+export function RolesStep({ draft, playerCount, counts, onChange }: RolesStepProps) {
   const change = (role: RoleId, by: number) =>
     onChange({ ...draft, manualCounts: { ...counts, [role]: counts[role] + by } });
 
@@ -155,7 +161,7 @@ function RolesStep({ draft, counts, onChange }: StepProps & { counts: RoleCounts
     <>
       <Heading>{text.roles}</Heading>
       <p className="muted">
-        {draft.manualCounts ? text.manual : text.suggested(draft.names.length)} {text.mayorHint}
+        {draft.manualCounts ? text.manual : text.suggested(playerCount)} {text.mayorHint}
       </p>
       {ROLE_IDS.map((role) => {
         const { name, description } = ROLES[role];
@@ -200,7 +206,14 @@ function RolesStep({ draft, counts, onChange }: StepProps & { counts: RoleCounts
 type BooleanRule = { [K in keyof HouseRules]: HouseRules[K] extends boolean ? K : never }[keyof HouseRules];
 type ChoiceRule = Exclude<keyof HouseRules, BooleanRule>;
 
-function RulesStep({ draft, onChange }: StepProps) {
+interface RulesStepProps extends StepProps {
+  /** Cards shown before the common ones. */
+  extra?: ReactNode;
+  /** Online players wait for the clock anyway. */
+  hideFakeWait?: boolean;
+}
+
+export function RulesStep({ draft, onChange, extra, hideFakeWait = false }: RulesStepProps) {
   const { rules, timers } = draft;
   const setRule = (patch: Partial<HouseRules>) => onChange({ ...draft, rules: { ...rules, ...patch } });
 
@@ -243,6 +256,7 @@ function RulesStep({ draft, onChange }: StepProps) {
   return (
     <>
       <Heading>{text.houseRules}</Heading>
+      {extra}
       <div className="card">
         <h2>{text.guard}</h2>
         {toggle('guardSelf')}
@@ -268,7 +282,7 @@ function RulesStep({ draft, onChange }: StepProps) {
         {slider('night', 5)}
         {slider('discussion', 60, 60)}
         {slider('vote', 10)}
-        {slider('fakeWait', 1)}
+        {!hideFakeWait && slider('fakeWait', 1)}
       </div>
     </>
   );

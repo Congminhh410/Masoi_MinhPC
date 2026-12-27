@@ -1,5 +1,19 @@
 import { ROLES } from '../engine';
-import type { ActionError, DeathCause, LogEntry, PlayerId, PollResult, RoleId, SetupError, Team, Timers, Winner } from '../engine';
+import type {
+  ActionError,
+  DeathCause,
+  LogEntry,
+  NightRound,
+  PlayerId,
+  PollResult,
+  RoleId,
+  SetupError,
+  Team,
+  Timers,
+  Winner,
+  WolfTie,
+} from '../engine';
+import type { RoomError } from '../online/protocol';
 
 export const TEAM_NAMES: Record<Team, string> = {
   wolf: 'Phe Ma sói',
@@ -55,6 +69,29 @@ const ERRORS: Record<ActionError, string> = {
 
 export function errorText(error: ActionError): string {
   return ERRORS[error];
+}
+
+const ROOM_ERRORS: Record<RoomError | 'network', string> = {
+  badRequest: 'Yêu cầu không hợp lệ. Hãy tải lại trang rồi thử lại.',
+  unauthorized: 'Máy chủ không xác nhận được máy này. Hãy tải lại trang.',
+  notConfigured: 'Máy chủ chưa được cấu hình chơi Online.',
+  busy: 'Phòng đang bận. Hãy thử lại.',
+  server: 'Máy chủ gặp lỗi. Hãy thử lại sau ít phút.',
+  network: 'Không kết nối được máy chủ. Kiểm tra Wi-Fi hoặc 4G rồi thử lại.',
+  notFound: 'Không tìm thấy phòng. Hãy kiểm tra lại mã.',
+  badName: 'Hãy nhập tên của bạn, tối đa 16 ký tự.',
+  nameTaken: 'Tên này đã có người dùng. Hãy chọn tên khác.',
+  full: 'Phòng đã đầy (30/30 người).',
+  started: 'Ván đã bắt đầu, không vào thêm được.',
+  notHost: 'Chỉ chủ phòng làm được việc này.',
+  staleStep: 'Bước này đã qua. Lựa chọn của bạn không được ghi.',
+  tooEarly: 'Chưa hết giờ.',
+  speakerOnline: 'Người này đang có mặt, không bỏ qua được.',
+  badSetup: 'Thiết lập ván chưa hợp lệ.',
+};
+
+export function requestErrorText(error: RoomError | ActionError | 'network'): string {
+  return error in ROOM_ERRORS ? ROOM_ERRORS[error as RoomError] : ERRORS[error as ActionError];
 }
 
 export function setupErrorText(error: SetupError): string {
@@ -351,6 +388,7 @@ export const T = {
     player: 'Người',
     votesColumn: 'Số phiếu',
     noVotes: 'Không có phiếu nào.',
+    blankRow: 'Phiếu trắng',
     again: 'Bầu lại',
   },
 
@@ -398,5 +436,162 @@ export const T = {
     wolves: 'Sói',
     specials: 'Vai chức năng',
     villagers: 'Dân',
+  },
+
+  online: {
+    notConfigured: 'Chưa cấu hình chơi Online. Bạn vẫn chơi 1 máy bình thường.',
+    intro: 'Không cần Quản trò. Mỗi người một máy, hoặc cả nhóm chơi chung một máy.',
+    create: 'Tạo phòng',
+    join: 'Vào phòng',
+    local: 'Chơi 1 máy',
+    home: 'Trang chủ',
+    toHome: 'Về trang chủ',
+    retry: 'Thử lại',
+    you: 'Bạn',
+    host: 'Chủ phòng',
+    offline: 'Mất kết nối',
+
+    form: {
+      createTitle: 'Tạo phòng mới',
+      createHint: 'Bạn là chủ phòng và cũng là một người chơi.',
+      joinHint: 'Nhập mã 4 ký tự trên máy chủ phòng. Nếu quét mã QR bằng camera điện thoại, mã được điền sẵn.',
+      code: 'Mã phòng',
+      name: 'Tên của bạn',
+      namePlaceholder: 'Ví dụ: Minh',
+      creating: 'Đang tạo phòng…',
+      joining: 'Đang vào phòng…',
+      codeLength: 'Mã phòng gồm 4 ký tự.',
+      nameMissing: 'Hãy nhập tên của bạn.',
+    },
+
+    status: {
+      connecting: 'Đang kết nối…',
+      entering: 'Đang vào phòng…',
+      seatKept: 'Ghế của bạn được giữ nguyên.',
+      leaving: 'Đang rời phòng…',
+      failed: 'Chưa vào lại được',
+      failedHint: 'Không kết nối được máy chủ. Kiểm tra Wi-Fi hoặc 4G rồi thử lại. Ghế của bạn vẫn được giữ.',
+      notLoaded: 'Chưa mở được chơi Online',
+      notLoadedHint: 'Kiểm tra Wi-Fi hoặc 4G, rồi tải lại trang.',
+      kicked: 'Bạn đã bị mời ra',
+      kickedHint: 'Chủ phòng đã đưa bạn ra khỏi phòng.',
+      gone: 'Phòng không còn nữa',
+      goneHint: 'Phòng đã đóng hoặc đã hết hạn.',
+      lost: 'Mất kết nối. Đang kết nối lại… Ghế của bạn được giữ.',
+      back: 'Đã kết nối lại.',
+    },
+
+    lobby: {
+      title: (code: string) => `Sảnh chờ · Phòng ${code}`,
+      leave: 'Thoát',
+      tabs: 'Mục của sảnh chờ',
+      players: (count: number) => `Người chơi (${count})`,
+      roles: 'Vai',
+      rules: 'Luật & giờ',
+      scan: 'Quét để vào phòng',
+      qr: (code: string) => `Mã QR để vào phòng ${code}`,
+      copy: 'Copy link mời',
+      copied: 'Đã copy link',
+      copyFailed: 'Không copy được. Hãy nhấn giữ đường link ở trên để chọn.',
+      inRoom: (count: number, max: number) => `Trong phòng (${count}/${max})`,
+      alone: 'Chưa có ai vào. Hãy đưa mã QR cho bạn bè.',
+      kick: 'Mời ra',
+      kickName: (name: string) => `Mời ${name} ra khỏi phòng`,
+      kickTitle: (name: string) => `Mời ${name} ra khỏi phòng?`,
+      kickBody: 'Người này có thể vào lại bằng mã phòng.',
+      leaveTitle: 'Rời phòng?',
+      leaveHost: 'Bạn là chủ phòng. Phòng sẽ đóng cho mọi người.',
+      leavePlayer: 'Bạn sẽ mất chỗ trong sảnh chờ.',
+      leaveConfirm: 'Rời phòng',
+      start: 'Bắt đầu ván',
+      starting: 'Đang chia vai…',
+      wolves: 'Ma sói',
+      wolfTie: 'Khi phiếu cắn bị hòa',
+      wolfTieOptions: { random: 'Ngẫu nhiên trong nhóm hòa', none: 'Không cắn ai' } satisfies Record<WolfTie, string>,
+      room: 'Phòng',
+      continueWithoutHost: 'Chủ phòng mất mạng quá 60 giây: ai cũng bấm tiếp được',
+      keepAwake: 'Giữ màn hình luôn sáng',
+      fullTime: 'Lượt đêm luôn chạy hết đồng hồ để không lộ ai có việc.',
+      hello: (name: string) => `Chào ${name}!`,
+      waiting: 'Bạn đã vào phòng. Chờ chủ phòng bắt đầu ván.',
+      roomRules: 'Luật của phòng',
+      summary: (night: number, discussion: number, vote: number, tie: WolfTie) =>
+        `Đêm ${night} giây · Thảo luận ${discussion / 60} phút · Bỏ phiếu ${vote} giây · Sói hòa phiếu: ${
+          tie === 'random' ? 'cắn ngẫu nhiên trong nhóm hòa' : 'không cắn ai'
+        }.`,
+    },
+
+    game: {
+      players: 'Người chơi',
+      info: 'Luật · Nhật ký',
+      aliveCount: (count: number) => `Còn sống ${count}`,
+      out: 'Đã loại',
+      alive: 'Sống',
+      leave: 'Rời máy này khỏi ván',
+      leaveHint: (code: string) => `Ghế vẫn được giữ: vào lại bằng mã phòng ${code}.`,
+      card: (name: string) => `Lá bài của ${name}`,
+      lover: (name: string) => `Cặp đôi với ${name}.`,
+      potions: (heal: boolean, poison: boolean) =>
+        `Bình cứu: ${heal ? 'còn' : 'đã dùng'} · Bình độc: ${poison ? 'còn' : 'đã dùng'}.`,
+      confirm: 'Xác nhận',
+      change: 'Đổi lựa chọn',
+      stillCounts: 'Chưa xác nhận lại thì lựa chọn cũ vẫn được tính.',
+      sent: 'Đã ghi nhận. Chờ hết giờ để sang bước tiếp.',
+      waitHost: 'Chờ chủ phòng bấm tiếp tục…',
+      hostAway: 'Chủ phòng đang mất mạng.',
+      standIn: 'Tiếp tục thay chủ phòng',
+    },
+
+    night: {
+      title: (night: number, step: string) => `Đêm ${night} · ${step}`,
+      steps: {
+        thief: 'Bước Ăn trộm',
+        cupid: 'Bước Cupid',
+        main: 'Bước Bảo vệ, Sói, Tiên tri',
+        witch: 'Bước Phù thủy',
+      } satisfies Record<NightRound, string>,
+      idle: ['Đêm yên tĩnh.', 'Bạn không có việc ở bước này.', 'Cứ chạm một ô bất kỳ (không có tác dụng) rồi bấm Xác nhận.'],
+      cupidTimeout: 'Có thể chọn chính mình. Hết giờ app ghép ngẫu nhiên.',
+      mateVote: (name: string, target: string | null) => (target === null ? `${name} không chọn ai.` : `${name} chọn ${target}.`),
+      noVotes: 'Bầy chưa ai bỏ phiếu.',
+      leading: (name: string, votes: number) => `Đang dẫn: ${name} (${votes} phiếu).`,
+      tied: (names: string, tie: WolfTie) =>
+        `Đang hòa: ${names}. ${tie === 'random' ? 'Hết giờ sẽ cắn ngẫu nhiên 1 người.' : 'Hết giờ sẽ không cắn ai.'}`,
+      votes: (count: number) => `${count} phiếu`,
+      deadTitle: 'Bạn đã bị loại',
+      dead: 'Cả làng đang ngủ. Bạn chỉ xem, không thao tác.',
+      deadHint: 'Đừng tiết lộ điều bạn biết cho người còn sống.',
+    },
+
+    lastWords: {
+      title: (day: number) => `Ngày ${day} · Lời cuối`,
+      heading: 'Lời cuối',
+      own: 'Lời cuối của bạn',
+      speaking: 'Người này đang nói lời cuối.',
+      left: (count: number) => `Còn ${count} người nói lời cuối.`,
+      naming: 'Người này đang chọn Thị trưởng mới.',
+      same: 'Ai cũng được chờ như nhau.',
+      idleHint: 'Cứ chạm một ô bất kỳ (không có tác dụng) rồi bấm Xong.',
+      wait: 'Chờ lượt lời cuối kết thúc…',
+      away: 'Người này đang mất mạng.',
+      skip: 'Bỏ qua lượt này',
+      skipTitle: 'Bỏ qua lượt lời cuối?',
+      skipBody: 'Dùng khi người này mất kết nối. Lựa chọn đã xác nhận vẫn được tính, chưa có thì coi như không làm gì.',
+      skipConfirm: 'Bỏ qua',
+    },
+
+    day: {
+      paused: 'Đang tạm dừng',
+      waitVote: 'Chủ phòng sẽ mở bỏ phiếu.',
+      pollTitle: (day: number, poll: string) => `Ngày ${day} · ${poll}`,
+      elect: 'Chọn Thị trưởng',
+      lynch: 'Bạn muốn treo cổ ai?',
+      voting: 'Cả làng đang bỏ phiếu',
+      deadNoVote: 'Người đã chết không bỏ phiếu.',
+      lostVote: 'Bạn đã mất quyền bỏ phiếu.',
+      voted: (count: number, total: number) => `Đã bỏ phiếu: ${count}/${total} người`,
+      sent: 'Phiếu của bạn đã gửi. Chờ mọi người.',
+      waitResult: 'Chờ kết quả…',
+    },
   },
 };

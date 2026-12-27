@@ -1,4 +1,5 @@
 export { applyAction, createGame } from './game';
+export { resolveWolfVotes } from './night';
 export { ROLES, ROLE_IDS } from './roles';
 export {
   MAX_PLAYERS,

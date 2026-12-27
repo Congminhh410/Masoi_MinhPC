@@ -1,6 +1,9 @@
-import { useState } from 'react';
+import { Suspense, lazy, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { Rng } from './engine';
+import { firebaseClient } from './online/client';
+import { onlineConfig } from './online/config';
+import { savedRoom } from './online/savedRoom';
 import { useGame } from './passplay/useGame';
 import type { GameApi } from './passplay/useGame';
 import { useOfflineStatus } from './pwa';
@@ -10,11 +13,35 @@ import { LastWordsScreen } from './ui/LastWordsScreen';
 import { NightScreen } from './ui/NightScreen';
 import { Dawn, Discussion, EndScreen, PollIntro, PollResult, RoundIntro } from './ui/PublicScreens';
 import { SetupScreen, initialSetup, toConfig } from './ui/SetupScreen';
+import { Landing } from './ui/online/Landing';
+import type { OnlineAppProps, OnlineStart } from './ui/online/OnlineApp';
+import { LoadFailed, Loading } from './ui/online/StatusScreen';
+
+/** Separate files, loaded only by players who go online. */
+const OnlineApp = lazy(() =>
+  import('./ui/online/OnlineApp').then(
+    (module) => ({ default: module.OnlineApp }),
+    () => ({ default: ({ onExit }: OnlineAppProps) => <LoadFailed onExit={onExit} /> }),
+  ),
+);
+
+const config = onlineConfig();
+const connect = () => firebaseClient(config!);
+
+/** An invitation link wins over the room this device was in. */
+function onlineStart(): OnlineStart | null {
+  if (!config) return null;
+  const saved = savedRoom();
+  const invited = location.pathname === '/join' ? new URLSearchParams(location.search).get('room') : null;
+  if (invited !== null && invited.toUpperCase() !== saved) return { screen: 'join', code: invited };
+  return saved === null ? null : { screen: 'room', code: saved };
+}
 
 export function App({ rng = Math.random }: { rng?: Rng }) {
   const offline = useOfflineStatus();
   const game = useGame(rng);
-  const [screen, setScreen] = useState<'home' | 'setup'>('home');
+  const [online, setOnline] = useState(onlineStart);
+  const [screen, setScreen] = useState<'landing' | 'home' | 'setup'>(config ? 'landing' : 'home');
   const [draft, setDraft] = useState(initialSetup);
   const start = () => void game.start(toConfig(draft));
 
@@ -28,7 +55,29 @@ export function App({ rng = Math.random }: { rng?: Rng }) {
   if (screen === 'setup') {
     return <SetupScreen draft={draft} onChange={setDraft} onStart={start} onBack={() => setScreen('home')} />;
   }
-  return <HomeScreen offline={offline} onNewGame={() => setScreen('setup')} />;
+  if (online) {
+    return (
+      <Suspense fallback={<Loading />}>
+        <OnlineApp start={online} connect={connect} onExit={() => setOnline(null)} />
+      </Suspense>
+    );
+  }
+  if (screen === 'landing') {
+    return (
+      <Landing
+        onCreate={() => setOnline({ screen: 'create' })}
+        onJoin={() => setOnline({ screen: 'join', code: '' })}
+        onLocal={() => setScreen('home')}
+      />
+    );
+  }
+  return (
+    <HomeScreen
+      offline={offline}
+      onNewGame={() => setScreen('setup')}
+      onBack={config ? () => setScreen('landing') : undefined}
+    />
+  );
 }
 
 /** Shows a public introduction once, then the private turns. Needs a new key per round. */

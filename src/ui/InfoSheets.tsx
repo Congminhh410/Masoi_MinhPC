@@ -7,9 +7,9 @@ import { T, TEAM_NAMES, formatLog } from './text';
 const text = T.sheets;
 const PLAYER_COUNTS = Array.from({ length: MAX_PLAYERS - MIN_PLAYERS + 1 }, (_, i) => MIN_PLAYERS + i);
 
-export function WikiSheet({ onClose }: { onClose(): void }) {
+export function WikiContent() {
   return (
-    <Sheet label={text.wiki} onClose={onClose}>
+    <>
       <h2>{text.nightOrder}</h2>
       <ol>
         {text.nightSteps.map((step) => (
@@ -76,6 +76,14 @@ export function WikiSheet({ onClose }: { onClose(): void }) {
           })}
         </tbody>
       </table>
+    </>
+  );
+}
+
+export function WikiSheet({ onClose }: { onClose(): void }) {
+  return (
+    <Sheet label={text.wiki} onClose={onClose}>
+      <WikiContent />
     </Sheet>
   );
 }
@@ -100,6 +108,22 @@ export interface LogProps {
   onQuit(): void;
 }
 
+export function LogList({ log, names, over }: Omit<LogProps, 'onQuit'>) {
+  return (
+    <>
+      {!over && <p className="muted">{text.publicOnly}</p>}
+      <ol>
+        {log.map((entry, i) => (
+          <li key={i}>
+            {formatLog(entry, names)}
+            {entry.visibility === 'secret' && <span className="muted"> {text.secret}</span>}
+          </li>
+        ))}
+      </ol>
+    </>
+  );
+}
+
 export function LogSheet({ log, names, over, onQuit, onClose }: LogProps & { onClose(): void }) {
   const [quitting, setQuitting] = useState(false);
   if (quitting) {
@@ -116,15 +140,7 @@ export function LogSheet({ log, names, over, onQuit, onClose }: LogProps & { onC
   return (
     <Sheet key="log" label={text.log} onClose={onClose}>
       <h2>{text.log}</h2>
-      {!over && <p className="muted">{text.publicOnly}</p>}
-      <ol>
-        {log.map((entry, i) => (
-          <li key={i}>
-            {formatLog(entry, names)}
-            {entry.visibility === 'secret' && <span className="muted"> {text.secret}</span>}
-          </li>
-        ))}
-      </ol>
+      <LogList log={log} names={names} over={over} />
       {!over && (
         <button type="button" className="ghost" onClick={() => setQuitting(true)}>
           {text.quit}

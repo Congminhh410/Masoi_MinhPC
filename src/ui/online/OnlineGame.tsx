@@ -1,0 +1,210 @@
+import { useState } from 'react';
+import type { ReactNode } from 'react';
+import { ROLES } from '../../engine';
+import type { PublicView } from '../../engine';
+import type { Presence, RoomClient } from '../../online/client';
+import { HOST_AWAY_MS } from '../../online/protocol';
+import type { RoomView, SeatState } from '../../online/protocol';
+import { useNow } from '../../online/useRoom';
+import { useWakeLock } from '../../online/useWakeLock';
+import { LogList, WikiContent } from '../InfoSheets';
+import { HoldToReveal, Sheet, TimerBar, clockText } from '../components';
+import { T, TEAM_NAMES } from '../text';
+import { useRequest } from './Frame';
+import { Dawn, Discussion, End, LastWords, Poll, Result } from './OnlineDay';
+import { OnlineNight } from './OnlineNight';
+
+const text = T.online.game;
+
+export interface GameProps {
+  client: RoomClient;
+  room: RoomView;
+  seat: SeatState;
+  presence: Presence | null;
+  /** Server clock. */
+  now(): number;
+  onExit(): void;
+}
+
+export function OnlineGame(props: GameProps) {
+  const { room } = props;
+  const { phase } = room.game!;
+  useWakeLock(room.settings.keepAwake && phase !== 'end');
+  // A new key per step: every step starts with a fresh screen and a covered card.
+  const key = room.step;
+  switch (phase) {
+    case 'night':
+      return <OnlineNight key={key} {...props} />;
+    case 'dawn':
+      return <Dawn key={key} {...props} />;
+    case 'lastWords':
+      return <LastWords key={key} {...props} />;
+    case 'election':
+    case 'vote':
+      return <Poll key={key} {...props} />;
+    case 'discussion':
+      return <Discussion key={key} {...props} />;
+    case 'result':
+      return <Result key={key} {...props} />;
+    case 'end':
+      return <End key={key} {...props} />;
+  }
+}
+
+export const gameOf = (room: RoomView): PublicView => room.game!;
+
+function useTimeLeft(room: RoomView, now: () => number): number {
+  const time = useNow(now);
+  return room.pausedLeft ?? (room.deadline === null ? 0 : Math.max(0, room.deadline - time));
+}
+
+export function StepClock({ room, now }: Pick<GameProps, 'room' | 'now'>) {
+  return <span role="timer">{clockText(useTimeLeft(room, now))}</span>;
+}
+
+export function StepBar({ room, now, seconds }: Pick<GameProps, 'room' | 'now'> & { seconds: number }) {
+  return <TimerBar left={Math.min(useTimeLeft(room, now), seconds * 1000)} seconds={seconds} />;
+}
+
+/** Step name and clock, the same for everybody. */
+export function StepTitle({ room, now, label }: Pick<GameProps, 'room' | 'now'> & { label: string }) {
+  const timed = room.deadline !== null || room.pausedLeft !== null;
+  return (
+    <>
+      <b>{label}</b>
+      <br />
+      {timed && (
+        <>
+          <StepClock room={room} now={now} /> ·{' '}
+        </>
+      )}
+      {text.aliveCount(gameOf(room).players.filter((player) => player.alive).length)}
+    </>
+  );
+}
+
+export function GameMenu({ room, seat, presence, onExit }: GameProps) {
+  const [sheet, setSheet] = useState<'players' | 'info' | null>(null);
+  const game = gameOf(room);
+  const close = () => setSheet(null);
+  return (
+    <>
+      <button type="button" className="small ghost" onClick={() => setSheet('players')}>
+        {text.players}
+      </button>
+      <button type="button" className="small ghost" onClick={() => setSheet('info')}>
+        {text.info}
+      </button>
+      {sheet === 'players' && (
+        <Sheet label={text.players} onClose={close}>
+          <h2>{text.players}</h2>
+          <ul className="plist">
+            {game.players.map(({ id, name, alive, canVote, isMayor, shownRole }) => {
+              const { pid } = room.players[id]!;
+              return (
+                <li key={id}>
+                  <span className="fill">{name}</span>
+                  {pid === seat.pid && <span className="badge ok">{T.online.you}</span>}
+                  {pid === room.hostPid && <span className="badge">{T.online.host}</span>}
+                  {isMayor && <span className="badge warn">{T.day.mayorTag}</span>}
+                  {shownRole && <span className="badge warn">{T.day.foolTag}</span>}
+                  {!canVote && <span className="badge">{T.day.noVoteTag}</span>}
+                  {presence && pid !== seat.pid && presence[pid] !== true && (
+                    <span className="badge">{T.online.offline}</span>
+                  )}
+                  <span className={alive ? 'badge ok' : 'badge dead'}>{alive ? text.alive : text.out}</span>
+                </li>
+              );
+            })}
+          </ul>
+        </Sheet>
+      )}
+      {sheet === 'info' && (
+        <Sheet label={text.info} onClose={close}>
+          <h2>{T.sheets.log}</h2>
+          <LogList log={game.log} names={game.players.map((player) => player.name)} over={game.ending !== null} />
+          <WikiContent />
+          <p className="muted">{text.leaveHint(room.code)}</p>
+          <button type="button" className="ghost" onClick={onExit}>
+            {text.leave}
+          </button>
+        </Sheet>
+      )}
+    </>
+  );
+}
+
+/** Own role, only while pressed. Fixed height, so that nothing below it moves. */
+export function SecretCard({ room, seat }: Pick<GameProps, 'room' | 'seat'>) {
+  const { name, team, description } = ROLES[seat.role!];
+  const { players } = gameOf(room);
+  const extras = [
+    seat.potions && text.potions(seat.potions.heal, seat.potions.poison),
+    seat.loverId !== null && text.lover(players[seat.loverId]!.name),
+  ].filter(Boolean);
+  return (
+    <HoldToReveal
+      onSeen={() => undefined}
+      cover={
+        <span className="minicard">
+          <span className="glyph" aria-hidden="true">
+            ?
+          </span>
+          <span className="lines">
+            <b>{text.card(players[seat.seat!]!.name)}</b>
+            <span className="muted">{T.reveal.hold}</span>
+          </span>
+        </span>
+      }
+    >
+      <span className={`minicard ${team}`}>
+        <span className="lines">
+          <span>
+            <b className="name">{name}</b> · {TEAM_NAMES[team]}
+          </span>
+          <span className="muted">{[...extras, description].join(' ')}</span>
+        </span>
+      </span>
+    </HoldToReveal>
+  );
+}
+
+/** Leaves dawn or result: the host, or anybody when the room allows it and the host is gone long enough. */
+export function NextControl({ client, room, seat, presence, now, label }: GameProps & { label: string }) {
+  const { busy, notice, send } = useRequest(client);
+  const time = useNow(now);
+  const next = () => void send({ op: 'next', code: room.code, step: room.step });
+  const button = (caption: string) => (
+    <button type="button" className="primary" disabled={busy} onClick={next}>
+      {caption}
+    </button>
+  );
+
+  let content: ReactNode = <Waiting>{text.waitHost}</Waiting>;
+  if (room.hostPid === seat.pid) {
+    content = button(label);
+  } else if (room.settings.continueWithoutHost && presence && presence[room.hostPid] !== true) {
+    const since = Number(presence[room.hostPid] ?? 0);
+    const allowed = time - Math.max(room.stepStartedAt, since) >= HOST_AWAY_MS;
+    content = (
+      <>
+        <Waiting>{text.hostAway}</Waiting>
+        {allowed && button(text.standIn)}
+      </>
+    );
+  }
+  return (
+    <>
+      {notice}
+      {content}
+    </>
+  );
+}
+
+export function Waiting({ children }: { children: ReactNode }) {
+  return (
+    <p className="muted center" role="status">
+      {children}
+    </p>
+  );
+}

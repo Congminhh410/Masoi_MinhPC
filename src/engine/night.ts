@@ -1,6 +1,17 @@
 import { announceDeaths, killPlayers } from './deaths';
 import { addLog, isAlive, playerOf } from './state';
-import type { ActionError, GameState, NightChoice, NightData, NightJob, NightRound, PlayerId, RoleCounts } from './types';
+import type {
+  ActionError,
+  GameState,
+  NightChoice,
+  NightData,
+  NightJob,
+  NightRound,
+  PlayerId,
+  Rng,
+  RoleCounts,
+  WolfTie,
+} from './types';
 
 const MAIN_JOBS: Partial<Record<string, NightJob>> = { werewolf: 'wolf', seer: 'seer', guard: 'guard' };
 
@@ -168,6 +179,18 @@ export function submitNight(state: GameState, actorId: PlayerId, choice: NightCh
   state.roundIndex += 1;
   if (state.roundIndex >= state.rounds.length) resolveNight(state);
   return null;
+}
+
+/** One victim out of the votes of a pack where every wolf has a device. Wolves without a target do not count. */
+export function resolveWolfVotes(votes: (PlayerId | null)[], tie: WolfTie, rng: Rng): PlayerId | null {
+  const counts = new Map<PlayerId, number>();
+  for (const target of votes) {
+    if (target !== null) counts.set(target, (counts.get(target) ?? 0) + 1);
+  }
+  const top = Math.max(0, ...counts.values());
+  const leaders = [...counts.keys()].filter((id) => counts.get(id) === top);
+  if (leaders.length > 1 && tie === 'none') return null;
+  return leaders[leaders.length > 1 ? Math.floor(rng() * leaders.length) : 0] ?? null;
 }
 
 export function resolveNight(state: GameState): void {

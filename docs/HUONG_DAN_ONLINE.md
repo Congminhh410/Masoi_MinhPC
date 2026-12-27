@@ -1,0 +1,110 @@
+# Hướng dẫn bật chơi Online
+
+Chơi Online cần một project Firebase (miễn phí) và, khi muốn chơi qua Internet, một project Vercel.
+Chưa làm các bước này thì app vẫn mở được và chơi 1 máy bình thường.
+
+## 1. Tạo project Firebase
+
+1. Mở https://console.firebase.google.com, bấm tạo project mới. Không cần Google Analytics.
+2. Vào **Realtime Database** > **Create Database**, chọn vùng **Singapore (asia-southeast1)**, chọn **locked mode**.
+   Vùng không đổi được về sau.
+3. Trong Realtime Database, mở tab **Rules**, xóa hết nội dung cũ, dán toàn bộ nội dung file `database.rules.json` của repo rồi bấm **Publish**.
+   Bước này bắt buộc: luật sai thì người chơi có thể đọc được vai của nhau, hoặc không vào được phòng.
+4. Vào **Authentication** > **Get started** > **Sign-in method**, bật **Anonymous**.
+5. Vào **Project settings** (biểu tượng bánh răng) > **General** > **Your apps**, thêm một app **Web** (`</>`). Không cần Firebase Hosting.
+   Giữ lại các giá trị trong `firebaseConfig`.
+6. Vào **Project settings** > **Service accounts** > **Generate new private key** để tải file JSON.
+   **Đây là khóa bí mật.** Ai có nó đọc và sửa được toàn bộ dữ liệu. Không gửi qua chat, không đưa lên GitHub.
+
+## 2. Điền biến môi trường trên máy
+
+Sao chép `.env.example` thành `.env.local` (cùng thư mục) rồi điền:
+
+| Biến | Lấy ở đâu |
+|---|---|
+| `VITE_FIREBASE_API_KEY` | `apiKey` trong `firebaseConfig` |
+| `VITE_FIREBASE_AUTH_DOMAIN` | `authDomain` |
+| `VITE_FIREBASE_PROJECT_ID` | `projectId` |
+| `VITE_FIREBASE_APP_ID` | `appId` |
+| `VITE_FIREBASE_DATABASE_URL` | `databaseURL`, có dạng `https://<tên>-default-rtdb.asia-southeast1.firebasedatabase.app`. Nếu không thấy, chép ở đầu trang Realtime Database |
+| `FIREBASE_SERVICE_ACCOUNT` | Toàn bộ nội dung file JSON ở bước 1.6, viết trên **một dòng**, đặt trong **dấu nháy đơn** `'{...}'` |
+
+- Năm biến `VITE_` nằm trong trang web nên ai cũng thấy được, điều đó là bình thường.
+- **Không bao giờ** thêm `VITE_` vào trước `FIREBASE_SERVICE_ACCOUNT`: làm vậy là công khai khóa bí mật.
+- `.env.local` và file JSON của khóa (tên có `firebase-adminsdk` hoặc `service-account`) đã được `.gitignore` bỏ qua. Tốt nhất vẫn để file JSON ngoài thư mục repo.
+
+## 3. Chạy thử trên máy
+
+```
+npm ci
+npm run dev -- --host
+```
+
+- Trên máy tính: mở địa chỉ **Local** hiện trong cửa sổ lệnh.
+- Trên điện thoại cùng Wi-Fi: mở địa chỉ **Network**. Muốn quét QR thì chủ phòng cũng phải mở app bằng địa chỉ Network, vì QR dùng đúng địa chỉ đang mở.
+- Không vào được từ điện thoại: cho phép Node.js qua tường lửa Windows (mạng riêng).
+- Địa chỉ Wi-Fi là `http://`, nên trên điện thoại hai việc sau không chạy: giữ màn hình luôn sáng và nút copy link. Khi lên Vercel (`https://`) thì chạy.
+
+### Thử một ván với 4 người
+
+Mỗi người chơi phải là một **hồ sơ trình duyệt (profile) riêng**, hoặc trình duyệt khác, hoặc điện thoại khác. Nhiều tab trong cùng một hồ sơ bị tính là **cùng một người**.
+
+1. Người 1 bấm **Tạo phòng**. Ba người còn lại quét QR hoặc nhập mã.
+2. Bấm **Bắt đầu ván** và chơi đến màn **Kết thúc**.
+3. Giữa ván, tải lại trang ở một máy: phải về đúng ghế, đúng vai.
+4. Tắt mạng một máy vài giây rồi bật lại: hiện "Mất kết nối" rồi tự nối lại.
+
+### Thử đọc trộm vai (nên làm trước khi chơi thật)
+
+1. Khi ván đang chạy, ở trình duyệt người 2 bấm F12, mở tab **Network**, bấm **Xác nhận** trong game rồi chọn yêu cầu `room`.
+   Trong **Request Headers**, chép phần sau chữ `Bearer` của `Authorization`.
+2. Trong Firebase Console > Realtime Database > **Data**, mở `rooms` > mã phòng > `members` để lấy uid của một người khác.
+3. Trong tab **Console** của người 2, điền 4 giá trị rồi chạy:
+
+```js
+const db = 'https://<databaseURL>', code = '<MÃ PHÒNG>', other = '<uid người khác>', token = '<chuỗi vừa chép>';
+for (const path of [`rooms/${code}/public`, `rooms/${code}/secrets/${other}`, `rooms/${code}/secrets`, `rooms/${code}/server`, `rooms/${code}`, 'rooms']) {
+  const answer = await fetch(`${db}/${path}.json?auth=${token}`);
+  console.log(path, answer.status);
+}
+```
+
+Kết quả đúng: dòng `public` là **200**, tất cả dòng còn lại là **401**. Nếu dòng khác cũng là 200, hãy publish lại `database.rules.json` và chưa chơi thật.
+
+## 4. Đưa lên Vercel
+
+1. Chạy `npm run build` rồi commit cả file `api/room.js`. File này được sinh tự động từ thư mục `server/`, không sửa tay.
+2. Trong project Vercel > **Settings** > **Environment Variables**, thêm **đủ 6 biến** như trong `.env.local`.
+   Với `FIREBASE_SERVICE_ACCOUNT`, dán nguyên JSON và **không** đặt trong dấu nháy. Không thêm `VITE_`.
+3. **Redeploy** sau khi thêm hoặc sửa biến: bản đã deploy trước đó không tự nhận giá trị mới.
+4. Chơi bằng **tên miền chính (Production)**. Link preview có thể bắt đăng nhập Vercel nên bạn bè không vào được.
+5. Chơi thử lại một ván như mục 3 trên tên miền thật.
+
+## 5. Hai tùy chọn của phòng
+
+Trong sảnh chờ, chủ phòng mở **Luật & giờ**, thẻ **Phòng**:
+
+- **Chủ phòng mất mạng quá 60 giây: ai cũng bấm tiếp được** (mặc định tắt). Chỉ áp dụng ở màn buổi sáng và màn kết quả phiếu.
+- **Giữ màn hình luôn sáng** (mặc định bật). Máy không hỗ trợ thì tự bỏ qua.
+
+## 6. Cần biết khi chơi
+
+- Mỗi lượt đêm luôn chạy hết đồng hồ để không lộ ai có việc.
+- Phiếu bầu đã gửi thì không đổi được. Lựa chọn ban đêm đổi được đến khi hết giờ.
+- Hết giờ mà mọi máy đều tắt màn hình thì ván chờ đến khi có một máy mở lại.
+- Phòng quá 24 giờ bị xóa khi có người tạo phòng mới.
+
+## 7. Khi có trục trặc
+
+| Hiện tượng | Kiểm tra |
+|---|---|
+| Không thấy nút **Tạo phòng**, có dòng "Chưa cấu hình chơi Online" | Thiếu một trong 5 biến `VITE_`. Chạy lại `npm run dev`, hoặc redeploy trên Vercel |
+| "Máy chủ chưa được cấu hình chơi Online" | `FIREBASE_SERVICE_ACCOUNT` thiếu hoặc không phải JSON hợp lệ (thiếu nháy đơn, bị xuống dòng) |
+| "Máy chủ không xác nhận được máy này" | Khóa bí mật thuộc project Firebase khác với các biến `VITE_` |
+| "Chưa vào lại được" | Chưa bật Anonymous, chưa publish rules, hoặc sai `VITE_FIREBASE_DATABASE_URL` |
+
+## 8. Nếu lộ khóa bí mật
+
+1. Mở https://console.cloud.google.com/iam-admin/serviceaccounts, chọn đúng project, mở tài khoản `firebase-adminsdk…`, tab **Keys**, **xóa** khóa bị lộ. Khóa mất tác dụng ngay.
+2. Tạo khóa mới (bước 1.6), thay trong `.env.local` và trên Vercel, rồi redeploy.
+3. Xóa file hoặc commit chứa khóa thôi là chưa đủ: phải xóa khóa trên Google Cloud.

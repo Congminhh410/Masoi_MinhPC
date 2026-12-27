@@ -1,0 +1,153 @@
+import { useState } from 'react';
+import type { NightTask, PlayerId } from '../../engine';
+import type { SeatAction, SeatState } from '../../online/protocol';
+import { Heading, Notice, PlayerGrid } from '../components';
+import { taskText, useNightPick } from '../nightPick';
+import { T } from '../text';
+import { Frame, Live, useRequest } from './Frame';
+import { GameMenu, SecretCard, StepBar, StepTitle, Waiting, gameOf } from './OnlineGame';
+import type { GameProps } from './OnlineGame';
+
+const text = T.online.night;
+
+export function OnlineNight(props: GameProps) {
+  const { room, seat } = props;
+  const { view } = seat;
+  const game = gameOf(room);
+  if (game.players[seat.seat!]!.alive && view.kind === 'night') return <Turn {...props} task={view.task} />;
+  return (
+    <Frame title={<NightTitle {...props} />} menu={<GameMenu {...props} />}>
+      <div className="grow center">
+        <Heading>{text.deadTitle}</Heading>
+        <p>{text.dead}</p>
+        <p className="muted">{text.deadHint}</p>
+      </div>
+    </Frame>
+  );
+}
+
+function NightTitle({ room, now }: GameProps) {
+  const { night, nightRound } = gameOf(room);
+  return <StepTitle room={room} now={now} label={text.title(night, text.steps[nightRound!.kind])} />;
+}
+
+function countVotes(votes: NonNullable<SeatState['packVotes']>): Map<PlayerId, number> {
+  const counts = new Map<PlayerId, number>();
+  for (const { target } of votes) {
+    if (target !== null) counts.set(target, (counts.get(target) ?? 0) + 1);
+  }
+  return counts;
+}
+
+function Turn(props: GameProps & { task: NightTask }) {
+  const { client, room, seat, now, task } = props;
+  const game = gameOf(room);
+  const round = game.nightRound!;
+  const me = seat.seat!;
+  const { busy, notice, send } = useRequest(client);
+  const act = (action: SeatAction) => send({ op: 'act', code: room.code, step: room.step, action });
+  const stored = seat.sent?.type === 'night' ? seat.sent.choice : undefined;
+  const [confirmed, setConfirmed] = useState(stored !== undefined);
+  const night = useNightPick({
+    task,
+    round: round.kind,
+    seat: me,
+    players: game.players,
+    initial: stored,
+    onInspect: (target) => void act({ type: 'inspect', target }),
+  });
+
+  const name = (id: PlayerId) => game.players[id]!.name;
+  const votes = seat.packVotes ?? [];
+  const counts = countVotes(votes);
+
+  function lines(): string[] {
+    const common = taskText(task, name, night.picked.length);
+    if (task.kind === 'idle') return text.idle;
+    if (task.kind === 'cupid') return [common[0]!, common[1]!, text.cupidTimeout];
+    if (task.kind !== 'wolf') return common;
+    const mates = votes
+      .filter(({ by }) => by !== me)
+      .map(({ by, target }) => text.mateVote(name(by), target === null ? null : name(target)));
+    const top = Math.max(0, ...counts.values());
+    const leaders = [...counts.keys()].filter((id) => counts.get(id) === top).map(name);
+    const state =
+      leaders.length === 0
+        ? text.noVotes
+        : leaders.length === 1
+          ? text.leading(leaders[0]!, top)
+          : text.tied(leaders.join(', '), room.settings.wolfTie);
+    return [common[0]!, [common[1]!, ...mates].join(' '), state];
+  }
+
+  const tag = (id: PlayerId) => (counts.has(id) ? text.votes(counts.get(id)!) : night.tag(id));
+  const confirm = async () => {
+    if (await act({ type: 'night', choice: night.choice() })) setConfirmed(true);
+  };
+
+  const [heading, first, second] = lines();
+  const { loverId } = seat;
+  return (
+    <Frame
+      title={<NightTitle {...props} />}
+      menu={<GameMenu {...props} />}
+      footer={
+        confirmed ? (
+          <>
+            <p className="center" role="status">
+              {T.online.game.sent}
+            </p>
+            <button type="button" className="ghost" onClick={() => setConfirmed(false)}>
+              {T.online.game.change}
+            </button>
+          </>
+        ) : (
+          <>
+            {stored && !busy && <Waiting>{T.online.game.stillCounts}</Waiting>}
+            <button type="button" className="primary" disabled={night.incomplete || busy} onClick={confirm}>
+              {T.online.game.confirm}
+            </button>
+          </>
+        )
+      }
+    >
+      <StepBar room={room} now={now} seconds={game.timers.night} />
+      <SecretCard room={room} seat={seat} />
+      {game.night === 1 && round.kind === 'main' && round.loversInDeck && (
+        <Notice kind="warn">{loverId === null ? T.night.noLover : T.night.lover(name(loverId))}</Notice>
+      )}
+      <div className="card night" role="status">
+        <b>{heading}</b>
+        <p>{first}</p>
+        <p>{second}</p>
+      </div>
+      <Live>
+        {(round.kind === 'thief' || round.kind === 'witch') && (
+          <div className="grid">
+            {([0, 1] as const).map((index) => (
+              <button
+                key={index}
+                type="button"
+                aria-pressed={night.options[index]}
+                disabled={confirmed || night.isOptionDisabled(index)}
+                onClick={() => night.pickOption(index)}
+              >
+                {night.optionLabel(index)}
+              </button>
+            ))}
+          </div>
+        )}
+        {round.kind !== 'thief' && (
+          <PlayerGrid
+            players={game.players}
+            picked={night.picked}
+            onPick={night.pick}
+            isDisabled={(id) => confirmed || night.isDisabled(id)}
+            tag={tag}
+          />
+        )}
+      </Live>
+      {notice}
+    </Frame>
+  );
+}

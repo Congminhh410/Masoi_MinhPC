@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyAction, createGame, defaultRules, defaultTimers, privateView, publicView, ROLE_IDS } from '../src/engine';
+import { applyAction, createGame, defaultRules, defaultTimers, privateView, publicView, resolveWolfVotes, ROLE_IDS } from '../src/engine';
 import type {
   Action,
   ActionError,
@@ -920,5 +920,28 @@ describe('engine contract', () => {
     }
     expect(winners).toContain('village');
     expect(winners).toContain('wolf');
+  });
+});
+
+describe('wolf votes when every wolf has a device', () => {
+  const never = () => {
+    throw new Error('no draw expected');
+  };
+
+  it('takes the most voted target and ignores wolves without a target', () => {
+    expect(resolveWolfVotes([4, 2, 4, null], 'random', never)).toBe(4);
+    expect(resolveWolfVotes([null, 3, null], 'none', never)).toBe(3);
+  });
+
+  it('bites nobody without a vote', () => {
+    expect(resolveWolfVotes([], 'random', never)).toBeNull();
+    expect(resolveWolfVotes([null, null], 'random', never)).toBeNull();
+  });
+
+  it('settles a tie among the leaders only, or bites nobody', () => {
+    const votes = [5, 1, 5, 1, 7];
+    expect(resolveWolfVotes(votes, 'random', () => 0)).toBe(5);
+    expect(resolveWolfVotes(votes, 'random', () => 0.999)).toBe(1);
+    expect(resolveWolfVotes(votes, 'none', never)).toBeNull();
   });
 });

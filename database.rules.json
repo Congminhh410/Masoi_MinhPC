@@ -1,0 +1,28 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "rooms": {
+      ".indexOn": "createdAt",
+      "$room": {
+        "public": {
+          ".read": "auth != null && root.child('rooms/' + $room + '/members/' + auth.uid).exists()"
+        },
+        "secrets": {
+          "$uid": {
+            ".read": "auth != null && auth.uid === $uid"
+          }
+        }
+      }
+    },
+    "presence": {
+      "$room": {
+        ".read": "auth != null && root.child('rooms/' + $room + '/members/' + auth.uid).exists()",
+        "$pid": {
+          ".write": "auth != null && newData.exists() && root.child('rooms/' + $room + '/members/' + auth.uid).val() === $pid",
+          ".validate": "newData.val() === true || newData.val() === now"
+        }
+      }
+    }
+  }
+}
