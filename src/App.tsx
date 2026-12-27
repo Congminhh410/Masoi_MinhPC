@@ -9,7 +9,6 @@ import { HomeScreen } from './ui/HomeScreen';
 import { LastWordsScreen } from './ui/LastWordsScreen';
 import { NightScreen } from './ui/NightScreen';
 import { Dawn, Discussion, EndScreen, PollIntro, PollResult, RoundIntro } from './ui/PublicScreens';
-import { RevealScreen } from './ui/RevealScreen';
 import { SetupScreen, initialSetup, toConfig } from './ui/SetupScreen';
 
 export function App({ rng = Math.random }: { rng?: Rng }) {
@@ -47,17 +46,6 @@ function GameScreen({ game, onReplay, onQuit }: { game: GameApi; onReplay(): voi
   const leave = (from: 'dawn' | 'discussion' | 'result') => () => void dispatch({ type: 'continue', actorId: 0, from });
 
   switch (view.phase) {
-    case 'reveal':
-      return mine.kind === 'reveal' ? (
-        <RevealScreen
-          key={seat}
-          name={view.players[seat]!.name}
-          role={mine.role}
-          index={seat}
-          total={view.players.length}
-          onDone={() => dispatch({ type: 'ready', actorId: seat })}
-        />
-      ) : null;
     case 'night':
       return (
         <AfterIntro

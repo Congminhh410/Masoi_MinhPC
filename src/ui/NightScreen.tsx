@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { ROLES } from '../engine';
 import type { Action, ActionError, NightChoice, NightTask, PlayerId, PrivateView, PublicView } from '../engine';
 import { useCountdown } from '../passplay/useCountdown';
+import { RevealScreen } from './RevealScreen';
 import { DoneButton, Heading, LockScreen, Notice, PlayerGrid, Shell, TimerBar } from './components';
 import { T, errorText } from './text';
 
@@ -15,11 +16,57 @@ interface NightScreenProps {
 }
 
 export function NightScreen(props: NightScreenProps) {
-  const [locked, setLocked] = useState(true);
-  const { view, seat } = props;
+  const { view, seat, mine, dispatch } = props;
+  const [step, setStep] = useState<'locked' | 'card' | 'turn' | 'cardAgain'>('locked');
+  const [chosen, setChosen] = useState<NightChoice>({ kind: 'idle' });
+  const [rejected, setRejected] = useState<ActionError | null>(null);
+  const { name } = view.players[seat]!;
   const title = text.turn(view.night, seat + 1, view.players.length);
-  if (locked) return <LockScreen title={title} name={view.players[seat]!.name} onUnlock={() => setLocked(false)} />;
-  return <NightTurn {...props} title={title} />;
+  const send = (choice: NightChoice) => dispatch({ type: 'night', actorId: seat, choice });
+
+  if (step === 'locked') {
+    return <LockScreen title={title} name={name} onUnlock={() => setStep(mine.card === null ? 'turn' : 'card')} />;
+  }
+  if (step === 'card') {
+    return (
+      <RevealScreen
+        title={title}
+        name={name}
+        role={mine.card!}
+        hint={T.reveal.first}
+        label={T.reveal.toTurn}
+        onDone={() => setStep('turn')}
+      />
+    );
+  }
+  if (step === 'cardAgain') {
+    const { task } = mine;
+    const tookCard = task.kind === 'thief' && chosen.kind === 'thief' && chosen.card !== null;
+    return (
+      <RevealScreen
+        title={title}
+        name={name}
+        role={tookCard ? task.cards[chosen.card!]! : mine.card!}
+        hint={T.reveal.again}
+        label={T.reveal.next}
+        onDone={() => {
+          const error = send(chosen);
+          if (!error) return;
+          setRejected(error);
+          setStep('turn');
+        }}
+      />
+    );
+  }
+
+  /** Everybody looks again in the thief round, so that the Thief's new card does not stand out. */
+  function submit(choice: NightChoice): ActionError | null {
+    if (view.nightRound!.kind !== 'thief') return send(choice);
+    setChosen(choice);
+    setStep('cardAgain');
+    return null;
+  }
+  return <NightTurn {...props} title={title} initialError={rejected} onSubmit={submit} />;
 }
 
 /** A heading and exactly two lines for every task, so that the card looks alike for everybody. */
@@ -55,12 +102,18 @@ function taskText(task: NightTask, name: (id: PlayerId) => string, pickedCount: 
   }
 }
 
-function NightTurn({ view, seat, mine, dispatch, title }: NightScreenProps & { title: string }) {
+interface NightTurnProps extends NightScreenProps {
+  title: string;
+  initialError: ActionError | null;
+  onSubmit(choice: NightChoice): ActionError | null;
+}
+
+function NightTurn({ view, seat, mine, dispatch, title, initialError, onSubmit }: NightTurnProps) {
   const { task, loverId } = mine;
   const [picked, setPicked] = useState<PlayerId[]>(task.kind === 'wolf' && task.current !== null ? [task.current] : []);
   /** The two cards of the thief round, or the two extra buttons of the witch round. */
   const [options, setOptions] = useState<[boolean, boolean]>([false, false]);
-  const [error, setError] = useState<ActionError | null>(null);
+  const [error, setError] = useState(initialError);
   const { left } = useCountdown(view.timers.night);
 
   const round = view.nightRound!;
@@ -139,7 +192,7 @@ function NightTurn({ view, seat, mine, dispatch, title }: NightScreenProps & { t
         <DoneButton
           minWait={view.timers.fakeWait}
           disabled={incomplete}
-          onDone={() => setError(dispatch({ type: 'night', actorId: seat, choice: choice() }))}
+          onDone={() => setError(onSubmit(choice()))}
         />
       }
     >

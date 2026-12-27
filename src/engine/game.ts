@@ -21,7 +21,7 @@ export function createGame(
   const names = config.names.map((name) => name.trim());
   const state: GameState = {
     config: { ...clone(config), names },
-    phase: 'reveal',
+    phase: 'night',
     night: 0,
     players: names.map((name, id) => ({
       id,
@@ -56,18 +56,20 @@ export function createGame(
   };
   addLog(state, 'gameStarted', { count: names.length });
   if (spares.length > 0) addLog(state, 'spareCards', { roles: spares }, 'secret');
+  startNight(state);
   return { ok: true, state };
 }
 
 /** Next step after an announcement, a result or a last-words turn. */
 function settle(state: GameState): void {
-  // Announce first: the next speaker's target grid already leaves out the newly dead.
-  if (state.unannounced.length > 0) {
-    announceDeaths(state, 'extra');
+  // Everybody already announced speaks first: an announcement in between would expose the Hunter.
+  const speaker = state.queue[0];
+  if (speaker && !state.unannounced.includes(speaker.id)) {
+    state.phase = 'lastWords';
     return;
   }
-  if (state.queue.length > 0) {
-    state.phase = 'lastWords';
+  if (state.unannounced.length > 0) {
+    announceDeaths(state, 'extra');
     return;
   }
 
@@ -106,12 +108,6 @@ function leavePublicScreen(state: GameState): void {
 function reduce(state: GameState, action: Action, rng: Rng): ActionError | null {
   if (!state.players[action.actorId]) return 'wrongActor';
   switch (action.type) {
-    case 'ready':
-      if (state.phase !== 'reveal') return 'wrongPhase';
-      if (state.submitted.includes(action.actorId)) return 'alreadySubmitted';
-      state.submitted.push(action.actorId);
-      if (state.submitted.length === state.players.length) startNight(state);
-      return null;
     case 'inspect':
       if (state.phase !== 'night') return 'wrongPhase';
       return inspect(state, action.actorId, action.target);
@@ -120,7 +116,7 @@ function reduce(state: GameState, action: Action, rng: Rng): ActionError | null 
       return submitNight(state, action.actorId, action.choice);
     case 'lastWords': {
       if (state.phase !== 'lastWords') return 'wrongPhase';
-      const error = submitLastWords(state, action.actorId, action.shot, action.heir);
+      const error = submitLastWords(state, action.actorId, action.shot, action.heir, rng);
       if (!error) settle(state);
       return error;
     }

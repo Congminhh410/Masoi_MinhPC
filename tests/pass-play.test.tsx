@@ -34,7 +34,8 @@ function press(name: string | RegExp) {
   tap(name);
 }
 
-function startGame(seed = 5) {
+/** `extra` roles replace villagers in the suggested deck. */
+function startGame(seed = 5, extra: string[] = []) {
   render(
     <StrictMode>
       <App rng={seededRng(seed)} />
@@ -42,25 +43,20 @@ function startGame(seed = 5) {
   );
   press('Ván mới');
   press('Tiếp: chia vai');
+  for (const role of extra) {
+    tap(`Thêm ${role}`);
+    tap('Bớt Dân thường');
+  }
   press('Bắt đầu ván');
 }
 
+/** Presses the card and returns the role name on it. */
 function holdCard(): string {
   const card = button(/Lá bài đang úp/);
   fireEvent.pointerDown(card, { button: 0 });
-  const shown = card.textContent!;
+  const shown = card.querySelector('.name')!.textContent!;
   fireEvent.pointerUp(card);
   return shown;
-}
-
-function revealAll(): string[] {
-  return NAMES.map((name) => {
-    expect(heading()).toBe(name);
-    press(`Tôi là ${name} – mở khóa`);
-    const role = holdCard();
-    press('Đã nhớ vai, chuyền tiếp');
-    return role;
-  });
 }
 
 function expectNoSecret() {
@@ -78,26 +74,55 @@ function expectCleanPublicScreen() {
   expect(screen.queryByRole('dialog')).toBeNull();
 }
 
-interface Turn {
+interface ScreenShape {
   buttons: number;
   paragraphs: number;
   headings: number;
+}
+
+/** What people around the table could notice. Must be equal for all seats of a round. */
+interface Turn {
+  screens: ScreenShape[];
+  /** Full text of the face-down card screens, without name and seat number. */
+  cardTexts: string[];
   waited: number;
 }
 
-/** One private turn with a wait: unlock, act, count until "Xong" can be pressed. */
-function waitTurn(name: string, act_: () => void): Turn {
+interface Played {
+  turn: Turn;
+  /** Role names seen on the card screens, in order. */
+  cards: string[];
+  /** Text of the turn screen before acting. */
+  task: string;
+}
+
+function shape(): ScreenShape {
+  return {
+    buttons: screen.getAllByRole('button').length,
+    paragraphs: document.querySelectorAll('main p').length,
+    headings: document.querySelectorAll('main h1, main b, main .notice').length,
+  };
+}
+
+/** One private turn: unlock, look at the card if there is one, act, count until "Xong" can be pressed. */
+function waitTurn(name: string, act_: () => void): Played {
   expect(heading()).toBe(name);
   expect(find('Nhật ký')).toBeNull();
   press(`Tôi là ${name} – mở khóa`);
   expect(find('Nhật ký')).toBeNull();
   expect(find('Luật')).toBeNull();
-  const turn = {
-    buttons: screen.getAllByRole('button').length,
-    paragraphs: document.querySelectorAll('main p').length,
-    headings: document.querySelectorAll('main h1, main b, main .notice').length,
-    waited: 0,
+  const turn: Turn = { screens: [], cardTexts: [], waited: 0 };
+  const cards: string[] = [];
+  const look = (next: string) => {
+    turn.screens.push(shape());
+    turn.cardTexts.push(pageText().replaceAll(name, '').replace(/Lượt \d+/, ''));
+    cards.push(holdCard());
+    press(next);
   };
+
+  if (find(/Lá bài đang úp/)) look('Đã nhớ vai, làm lượt đêm');
+  turn.screens.push(shape());
+  const task = pageText();
   act_();
   while (button(/^Xong/).disabled) {
     wait(200);
@@ -105,7 +130,8 @@ function waitTurn(name: string, act_: () => void): Turn {
     if (turn.waited > 10_000) throw new Error('turn never ends');
   }
   tap(/^Xong/);
-  return turn;
+  if (find(/Lá bài đang úp/)) look('Đã nhớ vai, chuyền tiếp');
+  return { turn, cards, task };
 }
 
 /** Wolves bite the first possible player; everybody else taps something harmless. */
@@ -114,18 +140,22 @@ function nightAction() {
   const tiles = [...document.querySelectorAll<HTMLButtonElement>('main .grid button')].filter((b) => !b.disabled);
   if (text.includes('Ma sói: chọn nạn nhân.')) {
     if (text.includes('Bầy chưa chọn ai.')) fireEvent.click(tiles[0]!);
+  } else if (text.includes('Cupid: chọn đúng 2 người.')) {
+    fireEvent.click(tiles[0]!);
+    fireEvent.click(tiles[1]!);
   } else if (text.includes('Đêm yên tĩnh.') || text.includes('Tiên tri: soi')) {
     fireEvent.click(tiles[0]!);
   }
 }
 
-function playRound(): Turn[] {
+function playRound(act_ = nightAction): Played[] {
   expectCleanPublicScreen();
   press('Bắt đầu vòng');
-  return NAMES.map((name) => waitTurn(name, nightAction));
+  return NAMES.map((name) => waitTurn(name, act_));
 }
 
-function expectSameTurns(turns: Turn[]) {
+function expectSameTurns(played: Played[]) {
+  const turns = played.map(({ turn }) => turn);
   expect(turns).toHaveLength(PLAYERS);
   for (const turn of turns) expect(turn).toEqual(turns[0]);
   expect(turns[0]!.waited).toBe(3000);
@@ -134,9 +164,6 @@ function expectSameTurns(turns: Turn[]) {
 describe('full Pass & Play game', () => {
   it('gives every seat the same turns, leaks nothing in public and reaches the end', { timeout: 30_000 }, () => {
     startGame();
-    const roles = revealAll();
-    expect(roles.filter((text) => text.includes('Ma sói'))).toHaveLength(2);
-
     let nights = 0;
     let nightsWithDeadPlayers = 0;
     let deaths = 0;
@@ -146,7 +173,11 @@ describe('full Pass & Play game', () => {
         nights += 1;
         if (deaths > 0) nightsWithDeadPlayers += 1;
         expect(pageText()).toContain('Vòng 1/2');
-        expectSameTurns(playRound());
+        const first = playRound();
+        expectSameTurns(first);
+        // Cards are shown in night 1 only.
+        expect(first.flatMap(({ cards }) => cards)).toHaveLength(nights === 1 ? PLAYERS : 0);
+        if (nights === 1) expect(first.filter(({ cards }) => cards[0] === 'Ma sói')).toHaveLength(2);
         expect(pageText()).toContain('Vòng 2/2');
         expectSameTurns(playRound());
         expect(heading()).toBe('Trời sáng');
@@ -155,7 +186,7 @@ describe('full Pass & Play game', () => {
       } else if (find('Người chết nói lời cuối')) {
         press('Người chết nói lời cuối');
       } else if (pageText().includes('Lời cuối')) {
-        const turn = waitTurn(heading(), () => {
+        const { turn } = waitTurn(heading(), () => {
           const heir = document.querySelector<HTMLButtonElement>('main .grid button:not(:disabled)');
           if (pageText().includes('chỉ định người kế nhiệm')) fireEvent.click(heir!);
         });
@@ -184,18 +215,88 @@ describe('full Pass & Play game', () => {
     tap('Đóng');
 
     press('Chơi lại với nhóm này');
-    expect(pageText()).toContain('Xem vai · 1/8');
-    expect(heading()).toBe('Người 1');
+    expect(pageText()).toContain('Đêm 1');
+    expect(find('Bắt đầu vòng')).not.toBeNull();
+  });
+});
+
+describe('role cards in the first round of night 1', () => {
+  const CARD_HINT = 'Vòng này mỗi người xem lá bài của mình rồi làm lượt đêm luôn';
+  /** Text that starts the task of a role in the round where it acts. */
+  const TASKS: Record<string, Record<string, string>> = {
+    main: { 'Ma sói': 'Ma sói: chọn', 'Bảo vệ': 'Bảo vệ: chọn', 'Tiên tri': 'Tiên tri: soi' },
+    cupid: { Cupid: 'Cupid: chọn' },
+    thief: { 'Ăn trộm': 'Ăn trộm: đổi' },
+  };
+
+  function startFirstRound(extra: string[]) {
+    startGame(5, extra);
+    // No separate pass-around for the cards: the game opens with night 1.
+    expect(heading()).toBe('Trời tối, cả làng đi ngủ');
+    expect(pageText()).toContain('Đêm 1');
+    expect(pageText()).toContain(CARD_HINT);
+  }
+
+  it.each([
+    ['main', [], 2, 1],
+    ['cupid', ['Cupid'], 3, 1],
+    ['thief', ['Ăn trộm'], 3, 2],
+  ] as const)('first round %s: every seat sees the card and acts in one hold', (kind, extra, rounds, looks) => {
+    startFirstRound([...extra]);
+    expect(pageText()).toContain(`Vòng 1/${rounds}`);
+    const first = playRound();
+    expectSameTurns(first);
+    for (const { turn, cards, task } of first) {
+      expect(turn.screens).toHaveLength(looks + 1);
+      expect(cards).toHaveLength(looks);
+      expect(task).toContain(TASKS[kind]![cards[0]!] ?? 'Đêm yên tĩnh.');
+    }
+    const actors = first.filter(({ task }) => !task.includes('Đêm yên tĩnh.'));
+    expect(actors.length).toBeGreaterThan(0);
+
+    expect(pageText()).toContain(`Vòng 2/${rounds}`);
+    expect(pageText()).not.toContain(CARD_HINT);
+    const second = playRound();
+    expectSameTurns(second);
+    expect(second.flatMap(({ cards }) => cards)).toEqual([]);
+  });
+
+  it.each([0, 1, null])('shows every seat the current card after the thief round (spare %s)', (spare) => {
+    startFirstRound(['Ăn trộm']);
+    let taken = 'Ăn trộm';
+    const played = playRound(() => {
+      if (!pageText().includes('Ăn trộm: đổi lá bài.') || spare === null) return;
+      const tile = document.querySelectorAll<HTMLButtonElement>('main .grid button')[spare]!;
+      taken = tile.textContent!;
+      fireEvent.click(tile);
+    });
+    expectSameTurns(played);
+    expect(played.filter(({ cards }) => cards[0] === 'Ăn trộm')).toHaveLength(1);
+    if (spare !== null) expect(taken).not.toBe('Ăn trộm');
+    for (const { cards } of played) expect(cards[1]).toBe(cards[0] === 'Ăn trộm' ? taken : cards[0]);
+  });
+
+  it('starts the night timer and the wait only after the card', () => {
+    startFirstRound([]);
+    press('Bắt đầu vòng');
+    press(/mở khóa$/);
+    wait(60_000);
+    holdCard();
+    press('Đã nhớ vai, làm lượt đêm');
+    expect(document.querySelector<HTMLElement>('.bar i')!.style.width).toBe('100%');
+    expect(pageText()).not.toContain('Hết giờ gợi ý');
+    expect(button('Xong (3)').disabled).toBe(true);
   });
 });
 
 describe('private screens', () => {
   it('shows the card only while it is pressed and needs one look before passing on', () => {
     startGame();
+    press('Bắt đầu vòng');
     press(/mở khóa$/);
     const card = button(/Lá bài đang úp/);
     const isHidden = () => card.textContent!.includes('Lá bài đang úp');
-    expect(button('Đã nhớ vai, chuyền tiếp').disabled).toBe(true);
+    expect(button('Đã nhớ vai, làm lượt đêm').disabled).toBe(true);
 
     fireEvent.pointerDown(card, { button: 0 });
     expect(isHidden()).toBe(false);
@@ -211,14 +312,13 @@ describe('private screens', () => {
       expect(isHidden()).toBe(true);
     }
     expect(fireEvent.contextMenu(card)).toBe(false);
-    expect(button('Đã nhớ vai, chuyền tiếp').disabled).toBe(false);
+    expect(button('Đã nhớ vai, làm lượt đêm').disabled).toBe(false);
   });
 
   it('does not unlock the next player with a double tap', () => {
     startGame();
-    press(/mở khóa$/);
-    holdCard();
-    press('Đã nhớ vai, chuyền tiếp');
+    press('Bắt đầu vòng');
+    waitTurn('Người 1', () => undefined);
     tap('Tôi là Người 2 – mở khóa');
     expect(find('Tôi là Người 2 – mở khóa')).not.toBeNull();
     press('Tôi là Người 2 – mở khóa');
@@ -229,7 +329,6 @@ describe('private screens', () => {
 describe('timers', () => {
   function toElection() {
     startGame();
-    revealAll();
     // Nobody acts: a peaceful night.
     for (let round = 0; round < 2; round++) {
       press('Bắt đầu vòng');
@@ -270,9 +369,10 @@ describe('timers', () => {
 
   it('never submits a night turn by itself', () => {
     startGame();
-    revealAll();
     press('Bắt đầu vòng');
     press(/mở khóa$/);
+    holdCard();
+    press('Đã nhớ vai, làm lượt đêm');
     expect(pageText()).not.toContain('Hết giờ gợi ý');
     wait(120_000);
     expect(heading()).toBe('Đến lượt bạn, Người 1');
@@ -305,7 +405,6 @@ describe('setup and sheets', () => {
 
   it('closes a sheet with Esc, keeps Tab inside and asks before quitting', () => {
     startGame();
-    revealAll();
     tap('Nhật ký');
     const dialog = screen.getByRole('dialog');
     expect(document.activeElement).toBe(dialog);

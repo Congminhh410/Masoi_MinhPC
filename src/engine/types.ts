@@ -82,7 +82,6 @@ export type SetupError =
   | { code: 'timerRange'; timer: keyof Timers };
 
 export type Phase =
-  | 'reveal'
   | 'night'
   /** Public death announcement: at dawn, and again for deaths caused by last words. */
   | 'dawn'
@@ -200,7 +199,7 @@ export interface GameState {
   rounds: NightRound[];
   roundIndex: number;
   nightData: NightData;
-  /** Players who finished the current reveal or night round. */
+  /** Players who finished the current night round. */
   submitted: PlayerId[];
   queue: LastWordsTurn[];
   /** Dead players whose death was not announced yet. */
@@ -226,8 +225,6 @@ export type NightChoice =
   | { kind: 'witch'; heal: boolean; poison: PlayerId | null };
 
 export type Action =
-  /** Role card seen. */
-  | { type: 'ready'; actorId: PlayerId }
   /** Seer check: the answer appears in the private view before the turn is submitted. */
   | { type: 'inspect'; actorId: PlayerId; target: PlayerId }
   | { type: 'night'; actorId: PlayerId; choice: NightChoice }

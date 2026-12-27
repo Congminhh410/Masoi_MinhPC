@@ -37,8 +37,8 @@ function errorOf(state: GameState, action: Action): ActionError | null {
   return result.ok ? null : result.error;
 }
 
-/** A game in the reveal phase with known roles by seat. */
-function stacked(roles: RoleId[], rules: Partial<HouseRules> = {}, spares: RoleId[] = []): GameState {
+/** A game at the start of night 1 with known roles by seat. */
+function started(roles: RoleId[], rules: Partial<HouseRules> = {}, spares: RoleId[] = []): GameState {
   const counts = Object.fromEntries(ROLE_IDS.map((role) => [role, 0])) as RoleCounts;
   for (const role of roles) counts[role] += 1;
   const names = roles.map((_, i) => `P${i}`);
@@ -50,12 +50,6 @@ function stacked(roles: RoleId[], rules: Partial<HouseRules> = {}, spares: RoleI
   });
   if (counts.thief > 0) game.state.spares = spares;
   return game.state;
-}
-
-function started(roles: RoleId[], rules: Partial<HouseRules> = {}, spares: RoleId[] = []): GameState {
-  let state = stacked(roles, rules, spares);
-  for (const player of state.players) state = must(state, { type: 'ready', actorId: player.id });
-  return state;
 }
 
 function taskOf(state: GameState, id: PlayerId): NightTask {
@@ -124,6 +118,11 @@ function voteAll(start: GameState, target: PlayerId | null | ((voter: PlayerId) 
   }
   return state;
 }
+
+/** For a step that must not draw a random number. */
+const noRng = (): number => {
+  throw new Error('unexpected random draw');
+};
 
 const lastWords = (state: GameState, actorId: PlayerId, shot: PlayerId | null = null, heir: PlayerId | null = null) =>
   must(state, { type: 'lastWords', actorId, shot, heir });
@@ -450,6 +449,23 @@ describe('GĐ-5 Hunter and death chains', () => {
     ...Array<RoleId>(5).fill('villager'),
   ];
 
+  /** `id` speaks now, and the table still believes that `secretlyDead` are alive. */
+  function expectSpeaker(state: GameState, id: PlayerId, secretlyDead: PlayerId[] = []) {
+    expect(state.phase).toBe('lastWords');
+    const { waitingFor, players } = publicView(state);
+    expect(waitingFor).toEqual([id]);
+    expect(players[id]!.alive).toBe(false);
+    expect(privateView(state, id)).toMatchObject({ targets: expect.arrayContaining(secretlyDead) });
+    for (const other of secretlyDead) expect(players[other]!.alive).toBe(true);
+  }
+
+  function expectExtra(state: GameState, deaths: PlayerId[]) {
+    expect(state.phase).toBe('dawn');
+    const { announcement, players } = publicView(state);
+    expect(announcement).toEqual({ kind: 'extra', deaths });
+    for (const id of deaths) expect(players[id]!.alive).toBe(false);
+  }
+
   it('may shoot or decline; others may not shoot', () => {
     const state = next(playNight(started(BASE), { wolf: HUNTER, poison: V1 }));
     expect(errorOf(state, { type: 'lastWords', actorId: V1, shot: W1, heir: null })).toBe('wrongActor');
@@ -486,23 +502,108 @@ describe('GĐ-5 Hunter and death chains', () => {
     expect(errorOf(state, { type: 'lastWords', actorId: 3, shot: 6, heir: 5 })).toBe('badTarget');
     state = lastWords(state, 3, 6, 7);
     expect(state.mayorId).toBe(7);
-    // The shot is announced before anybody else takes the phone.
-    expect(publicView(state).announcement).toEqual({ kind: 'extra', deaths: [6] });
-    expect(publicView(state).players[6]!.alive).toBe(false);
-    state = lastWords(next(state), 5);
+    // 5 was announced with 3, so he speaks first and still sees 6 among the living.
+    expectSpeaker(state, 5, [6]);
+    state = lastWords(state, 5);
+    expectExtra(state, [6]);
+    state = next(state);
+    expectSpeaker(state, 6);
     state = lastWords(state, 6);
     expect(state).toMatchObject({ phase: 'night', night: 2 });
   });
 
-  it('announces a shot before the next last-words turn, so the targets do not expose the Hunter', () => {
+  it('lets every announced player speak before a shot is announced, so nothing exposes the Hunter', () => {
     let state = next(playNight(started(BASE), { wolf: HUNTER, poison: V2 }));
+    expectSpeaker(state, HUNTER, [V1]);
     state = lastWords(state, HUNTER, V1);
-    expect(state.phase).toBe('dawn');
-    expect(publicView(state).announcement).toEqual({ kind: 'extra', deaths: [V1] });
-    expect(publicView(state).players[V1]!.alive).toBe(false);
+    expect(deadIds(state)).toEqual([HUNTER, V1, V2]);
+    expectSpeaker(state, V2, [V1]);
+    state = lastWords(state, V2);
+    expectExtra(state, [V1]);
     state = next(state);
-    expect(state.phase).toBe('lastWords');
-    expect(publicView(state).waitingFor).toEqual([V1]);
+    expectSpeaker(state, V1);
+    expect(lastWords(state, V1).phase).toBe('election');
+  });
+
+  it('announces a shot at once when the Hunter speaks last', () => {
+    let state = next(playNight(started(BASE), { wolf: HUNTER, poison: GUARD }));
+    state = lastWords(state, GUARD);
+    state = lastWords(state, HUNTER, V1);
+    expectExtra(state, [V1]);
+    state = next(state);
+    expectSpeaker(state, V1);
+    expect(lastWords(state, V1).phase).toBe('election');
+  });
+
+  it('announces the lover of a shot player together with him', () => {
+    let state = next(playNight(started(LOVE), { cupid: [6, 7], wolf: 3, poison: 5 }));
+    state = lastWords(state, 3, 6);
+    expectSpeaker(state, 5, [6, 7]);
+    state = lastWords(state, 5);
+    expectExtra(state, [6, 7]);
+    state = next(state);
+    expectSpeaker(state, 6);
+    state = lastWords(state, 6);
+    expectSpeaker(state, 7);
+    expect(lastWords(state, 7).phase).toBe('election');
+  });
+
+  it('checks the win only after the shot player has spoken', () => {
+    const roles: RoleId[] = ['werewolf', 'hunter', 'witch', 'villager', 'villager', 'villager'];
+    let state = lastWords(next(playNight(started(roles), { wolf: 1, poison: 3 })), 1, 0);
+    expect(state).toMatchObject({ phase: 'lastWords', winner: null });
+    state = lastWords(state, 3);
+    expect(state).toMatchObject({ phase: 'dawn', winner: null });
+    state = next(state);
+    expect(state).toMatchObject({ phase: 'lastWords', winner: null });
+    expect(lastWords(state, 0)).toMatchObject({ phase: 'end', winner: 'village' });
+  });
+
+  it('draws a living heir when the Mayor names somebody who was just shot', () => {
+    const start = toNight(toVote(playNight(started(LOVE), { cupid: [8, 9] }), 5));
+    const state = lastWords(next(playNight(start, { wolf: 3, poison: 5 })), 3, 6);
+    expect(privateView(state, 5)).toMatchObject({ namesHeir: true, heirs: [0, 1, 2, 4, 6, 7, 8, 9] });
+    expect(errorOf(state, { type: 'lastWords', actorId: 5, shot: null, heir: null })).toBe('heirRequired');
+
+    const name = (heir: PlayerId, random: () => number) => {
+      const result = applyAction(state, { type: 'lastWords', actorId: 5, shot: null, heir }, random);
+      if (!result.ok) throw new Error(result.error);
+      return result.state;
+    };
+    for (const [value, heir] of [[0, 0], [0.999, 9]] as const) {
+      const named = name(6, () => value);
+      expect(named.mayorId).toBe(heir);
+      // The shot is announced right after this turn, so its entry comes last.
+      expect(named.log.slice(-2)).toEqual([
+        { key: 'mayorNamed', params: { id: heir }, visibility: 'public' },
+        { key: 'extraDeaths', params: { ids: [6] }, visibility: 'public' },
+      ]);
+    }
+    expect(name(7, noRng).mayorId).toBe(7);
+  });
+
+  it('leaves the village without a Mayor when no living heir is left', () => {
+    const start = playNight(started(['hunter', 'werewolf', 'cupid', 'fool']), { cupid: [0, 2] });
+    let state = next(voteAll(toVote(start, 2), 3));
+    expect(state).toMatchObject({ phase: 'night', night: 2, mayorId: 2 });
+    state = lastWords(next(playNight(state, { wolf: 0 })), 0, 1);
+    expect(privateView(state, 2)).toMatchObject({ namesHeir: true, heirs: [1] });
+    const result = applyAction(state, { type: 'lastWords', actorId: 2, shot: null, heir: 1 }, noRng);
+    if (!result.ok) throw new Error(result.error);
+    expect(result.state.mayorId).toBeNull();
+    expect(result.state.log.at(-2)).toEqual({ key: 'mayorNone', params: {}, visibility: 'public' });
+  });
+
+  it('never draws a revealed Fool as heir', () => {
+    const roles: RoleId[] = ['werewolf', 'fool', 'hunter', 'witch', ...Array<RoleId>(4).fill('villager')];
+    let state = next(voteAll(toVote(playNight(started(roles)), 4), 1));
+    expect(state.players[1]).toMatchObject({ alive: true, revealed: true });
+    state = lastWords(next(playNight(state, { wolf: 2, poison: 4 })), 2, 5);
+    const drawn = [0, 0.25, 0.5, 0.75].map((value) => {
+      const result = applyAction(state, { type: 'lastWords', actorId: 4, shot: null, heir: 5 }, () => value);
+      return result.ok ? result.state.mayorId : result.error;
+    });
+    expect(drawn).toEqual([0, 3, 6, 7]);
   });
 
   it('lets an heir who dies in the same chain name the next Mayor', () => {
@@ -615,7 +716,7 @@ describe('GĐ-8 Thief', () => {
   });
 
   it('never starts a game that could end up without wolves (D1)', () => {
-    const { config } = stacked(['werewolf', 'seer', 'thief', 'villager', 'villager'], {}, ['villager', 'villager']);
+    const { config } = started(['werewolf', 'seer', 'thief', 'villager', 'villager'], {}, ['villager', 'villager']);
     for (let seed = 0; seed < 200; seed++) {
       const game = createGame(config, seededRng(seed));
       if (!game.ok) throw new Error('setup rejected');
@@ -704,14 +805,10 @@ describe('GĐ-9 day votes', () => {
 
 describe('engine contract', () => {
   it('rejects a wrong phase, a wrong actor and a repeated action', () => {
-    const reveal = stacked(BASE);
-    expect(errorOf(reveal, { type: 'night', actorId: 0, choice: { kind: 'idle' } })).toBe('wrongPhase');
-    expect(errorOf(reveal, { type: 'ready', actorId: 99 })).toBe('wrongActor');
-    const ready = must(reveal, { type: 'ready', actorId: 0 });
-    expect(errorOf(ready, { type: 'ready', actorId: 0 })).toBe('alreadySubmitted');
-
     const night = started(BASE);
-    expect(errorOf(night, { type: 'ready', actorId: 0 })).toBe('wrongPhase');
+    expect(errorOf(night, { type: 'ballot', actorId: 0, target: null })).toBe('wrongPhase');
+    expect(errorOf(night, { type: 'lastWords', actorId: 0, shot: null, heir: null })).toBe('wrongPhase');
+    expect(errorOf(night, { type: 'night', actorId: 99, choice: { kind: 'idle' } })).toBe('wrongActor');
     expect(errorOf(night, { type: 'night', actorId: V1, choice: { kind: 'wolf', target: V2 } })).toBe('wrongAction');
     expect(errorOf(night, { type: 'night', actorId: W1, choice: { kind: 'idle' } })).toBe('wrongAction');
     const acted = must(night, { type: 'night', actorId: V1, choice: { kind: 'idle' } });
@@ -737,8 +834,30 @@ describe('engine contract', () => {
   it('gives idle and dead players the same private view', () => {
     const state = toNight(playNight(started(BASE), { wolf: V1 }));
     expect(state.players[V1]!.alive).toBe(false);
-    expect(privateView(state, V1)).toEqual({ kind: 'night', loverId: null, task: { kind: 'idle' } });
+    expect(privateView(state, V1)).toEqual({ kind: 'night', card: null, loverId: null, task: { kind: 'idle' } });
     expect(privateView(state, V1)).toEqual(privateView(state, V2));
+  });
+
+  it('starts in night 1 and shows every player the own card in its first round only', () => {
+    const roles: RoleId[] = ['werewolf', 'thief', 'cupid', 'witch', 'villager', 'villager', 'villager'];
+    let state = started(roles, {}, ['seer', 'villager']);
+    expect(state).toMatchObject({ phase: 'night', night: 1, roundIndex: 0 });
+    expect(state.log.map((entry) => entry.key)).toEqual(['gameStarted', 'spareCards', 'nightStarted']);
+    const cards = () =>
+      state.players.map(({ id }) => {
+        const view = privateView(state, id);
+        return view.kind === 'night' ? view.card : view.kind;
+      });
+    const none = roles.map(() => null);
+    expect(cards()).toEqual(roles);
+    for (const kind of ['cupid', 'main', 'witch']) {
+      state = playRound(state, { thief: 0, cupid: [4, 5] });
+      expect(publicView(state).nightRound!.kind).toBe(kind);
+      expect(cards()).toEqual(none);
+    }
+    state = toNight(playNight(state));
+    expect(state.night).toBe(2);
+    expect(cards()).toEqual(none);
   });
 
   it('plays random games to an end and shows no role or secret in public before it', () => {
@@ -768,8 +887,7 @@ describe('engine contract', () => {
         const actorId = view.waitingFor[0] ?? 0;
         const mine = privateView(state, actorId);
         let action: Action;
-        if (mine.kind === 'reveal') action = { type: 'ready', actorId };
-        else if (mine.kind === 'night') {
+        if (mine.kind === 'night') {
           const { task } = mine;
           const target = ('targets' in task ? pick(task.targets) : null) ?? undefined;
           const isWitch = task.kind === 'witch';
@@ -782,6 +900,9 @@ describe('engine contract', () => {
           };
           action = { type: 'night', actorId, choice: choiceFor(task, moves, 0) };
         } else if (mine.kind === 'lastWords') {
+          expect(state.unannounced).not.toContain(actorId);
+          const others = view.players.filter((p) => p.alive && p.id !== actorId).map((p) => p.id);
+          expect(mine.targets).toEqual(others);
           const shot = mine.canShoot ? pick(mine.targets) : null;
           action = { type: 'lastWords', actorId, shot, heir: pick(mine.heirs.filter((id) => id !== shot)) };
         } else if (mine.kind === 'ballot') {

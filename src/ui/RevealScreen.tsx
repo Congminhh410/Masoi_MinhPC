@@ -1,34 +1,32 @@
 import { useState } from 'react';
 import { ROLES } from '../engine';
 import type { RoleId } from '../engine';
-import { Heading, HoldToReveal, LockScreen, Shell } from './components';
+import { Heading, HoldToReveal, Shell } from './components';
 import { T, TEAM_NAMES } from './text';
 
 interface RevealScreenProps {
+  title: string;
   name: string;
   role: RoleId;
-  index: number;
-  total: number;
+  hint: string;
+  label: string;
   onDone(): void;
 }
 
-export function RevealScreen({ name, role, index, total, onDone }: RevealScreenProps) {
-  const [locked, setLocked] = useState(true);
+export function RevealScreen({ title, name, role, hint, label, onDone }: RevealScreenProps) {
   const [seen, setSeen] = useState(false);
-  const title = T.reveal.title(index + 1, total);
-  if (locked) return <LockScreen title={title} name={name} onUnlock={() => setLocked(false)} />;
-
   const { name: roleName, team, description } = ROLES[role];
   return (
     <Shell
       title={title}
       footer={
         <button type="button" className="primary" disabled={!seen} onClick={onDone}>
-          {T.reveal.next}
+          {label}
         </button>
       }
     >
       <Heading>{name}</Heading>
+      <p>{hint}</p>
       <HoldToReveal
         onSeen={() => setSeen(true)}
         cover={

@@ -1,5 +1,5 @@
 import { isLoverVote } from './day';
-import { canShoot, eligibleHeirs, shotTargets } from './deaths';
+import { canShoot, eligibleHeirs, isPubliclyAlive, shotTargets } from './deaths';
 import { currentRound, healProblem, jobOf, nightTargets, thiefForced, tonightsVictim } from './night';
 import { playerOf } from './state';
 import type {
@@ -35,8 +35,13 @@ export type NightTask =
 
 export type PrivateView =
   | { kind: 'none' }
-  | { kind: 'reveal'; role: RoleId }
-  | { kind: 'night'; loverId: PlayerId | null; task: NightTask }
+  | {
+      kind: 'night';
+      /** The player's own role, shown before the first turn of the game only. */
+      card: RoleId | null;
+      loverId: PlayerId | null;
+      task: NightTask;
+    }
   | { kind: 'lastWords'; canShoot: boolean; targets: PlayerId[]; namesHeir: boolean; heirs: PlayerId[] }
   | { kind: 'ballot'; options: { id: PlayerId; isLover: boolean }[]; weight: 1 | 2 };
 
@@ -116,11 +121,14 @@ function nightTask(state: GameState, id: PlayerId): NightTask {
 export function privateView(state: GameState, playerId: PlayerId): PrivateView {
   const player = playerOf(state, playerId);
   switch (state.phase) {
-    case 'reveal':
-      return { kind: 'reveal', role: player.role };
     case 'night': {
       const meetsLover = state.night === 1 && currentRound(state) === 'main';
-      return { kind: 'night', loverId: meetsLover ? player.loverId : null, task: nightTask(state, playerId) };
+      return {
+        kind: 'night',
+        card: state.night === 1 && state.roundIndex === 0 ? player.role : null,
+        loverId: meetsLover ? player.loverId : null,
+        task: nightTask(state, playerId),
+      };
     }
     case 'lastWords': {
       if (state.queue[0]?.id !== playerId) return { kind: 'none' };
@@ -149,7 +157,6 @@ export function privateView(state: GameState, playerId: PlayerId): PrivateView {
 
 function waitingFor(state: GameState): PlayerId[] {
   switch (state.phase) {
-    case 'reveal':
     case 'night':
       return state.players.map((p) => p.id).filter((id) => !state.submitted.includes(id));
     case 'lastWords':
@@ -175,8 +182,7 @@ export function publicView(state: GameState): PublicView {
     players: state.players.map((p) => ({
       id: p.id,
       name: p.name,
-      // A death caused by last words stays private until it is announced.
-      alive: p.alive || state.unannounced.includes(p.id),
+      alive: isPubliclyAlive(state, p.id),
       canVote: p.canVote,
       isMayor: state.mayorId === p.id,
       shownRole: p.revealed ? p.role : null,

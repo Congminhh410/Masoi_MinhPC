@@ -61,6 +61,7 @@ export function RoundIntro({ view, onNext, onQuit }: PublicProps) {
       <div className="grow center">
         <Heading>{index === 0 ? T.night.first : T.night.again}</Heading>
         <p>{T.night.round(index + 1, total)}</p>
+        {view.night === 1 && index === 0 && <p>{T.night.withCards}</p>}
         <p className="muted">{T.night.sameForAll}</p>
       </div>
     </PublicShell>

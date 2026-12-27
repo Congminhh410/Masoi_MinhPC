@@ -243,9 +243,11 @@ export const T = {
   },
 
   reveal: {
-    title: (index: number, total: number) => `Xem vai · ${index}/${total}`,
+    first: 'Đây là lá bài của bạn.',
+    again: 'Xem lại lá bài hiện tại trước khi chuyền máy.',
     hidden: 'Lá bài đang úp',
     hold: 'Nhấn giữ để xem, thả ra để úp',
+    toTurn: 'Đã nhớ vai, làm lượt đêm',
     next: 'Đã nhớ vai, chuyền tiếp',
   },
 
@@ -255,6 +257,7 @@ export const T = {
     first: 'Trời tối, cả làng đi ngủ',
     again: 'Chuyền thêm một vòng',
     round: (index: number, total: number) => `Vòng ${index}/${total}. Chuyền máy cho tất cả mọi người theo chỗ ngồi, kể cả người đã chết.`,
+    withCards: 'Vòng này mỗi người xem lá bài của mình rồi làm lượt đêm luôn, không chuyền máy ở giữa.',
     sameForAll: 'Ai cũng phải bấm và chờ như nhau.',
     startRound: 'Bắt đầu vòng',
     yourTurn: (name: string) => `Đến lượt bạn, ${name}`,
