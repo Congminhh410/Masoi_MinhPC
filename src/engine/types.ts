@@ -56,6 +56,9 @@ export interface HouseRules {
   wolfWin: 'parity' | 'wipe';
 }
 
+/** Online only: what a tied pack does. */
+export type WolfTie = 'random' | 'none';
+
 /** All values are seconds. */
 export interface Timers {
   night: number;
