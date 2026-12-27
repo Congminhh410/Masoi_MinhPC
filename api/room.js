@@ -40100,8 +40100,7 @@ function advance(room, begun, { now, rng }) {
 	};
 }
 /** Back to the lobby with the same people and settings. The step goes on: phones pair their data by it. */
-function restart(room, game, now) {
-	if (game.phase === "end") return fail("wrongPhase");
+function restart(room, now) {
 	return done({
 		...room,
 		game: null,
@@ -40397,7 +40396,7 @@ function applyRequest(room, uid, request, ctx) {
 		case "pause": return pause(room, game, isHost, request.paused, ctx);
 		case "extend": return isHost ? extend(room, game, ctx.now) : fail("notHost");
 		case "skip": return skip(room, game, isHost, ctx);
-		case "restart": return isHost ? restart(room, game, ctx.now) : fail("notHost");
+		case "restart": return isHost ? restart(room, ctx.now) : fail("notHost");
 	}
 }
 // server/views.ts

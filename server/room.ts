@@ -209,8 +209,7 @@ function advance(room: Room, begun: GameState, { now, rng }: RoomContext): Room 
 }
 
 /** Back to the lobby with the same people and settings. The step goes on: phones pair their data by it. */
-function restart(room: Room, game: GameState, now: number): RoomResult {
-  if (game.phase === 'end') return fail('wrongPhase');
+function restart(room: Room, now: number): RoomResult {
   return done({
     ...room,
     game: null,
@@ -490,6 +489,6 @@ export function applyRequest(
     case 'skip':
       return skip(room, game, isHost, ctx);
     case 'restart':
-      return isHost ? restart(room, game, ctx.now) : fail('notHost');
+      return isHost ? restart(room, ctx.now) : fail('notHost');
   }
 }

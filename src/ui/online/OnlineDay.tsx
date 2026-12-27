@@ -285,8 +285,10 @@ export function Result(props: GameProps) {
   );
 }
 
-export function End({ room, onExit }: GameProps) {
+export function End({ client, room, seat, onExit }: GameProps) {
+  const { busy, notice, send } = useRequest(client);
   const game = gameOf(room);
+  const isHost = room.hostPid === seat.pid;
   const names = game.players.map((player) => player.name);
   return (
     <Frame
@@ -295,7 +297,20 @@ export function End({ room, onExit }: GameProps) {
       footer={
         <>
           <LogButton label={T.end.fullLog} log={game.log} names={names} over onQuit={onExit} />
-          <HomeButton primary onExit={onExit} />
+          <HomeButton primary={!isHost} onExit={onExit} />
+          {isHost && (
+            <>
+              {notice}
+              <button
+                type="button"
+                className="primary"
+                disabled={busy}
+                onClick={() => void send({ op: 'restart', code: room.code, step: room.step })}
+              >
+                {T.online.game.restartConfirm}
+              </button>
+            </>
+          )}
         </>
       }
     >

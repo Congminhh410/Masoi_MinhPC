@@ -575,7 +575,7 @@ export const T = {
       copyFailed: 'Không copy được. Hãy nhấn giữ đường link ở trên để chọn.',
       inRoom: (count: number, max: number) => `Trong phòng (${count}/${max})`,
       alone: 'Chưa có ai vào. Hãy đưa mã QR cho bạn bè.',
-      restarted: 'Đã hủy ván. Cả phòng đã về sảnh chờ.',
+      restarted: 'Cả phòng đã về sảnh chờ.',
       bots: 'Máy chơi cho đủ người',
       botsHint: 'Máy tự chọn ngẫu nhiên. Một người thật là chơi được.',
       lessBots: 'Bớt máy',

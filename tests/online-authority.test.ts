@@ -1185,10 +1185,13 @@ describe('restart', () => {
     expect(await restart(code, 0, before.step)).toBe('staleStep');
   });
 
-  it('is not for a game that is over', async () => {
+  it('takes a finished game back to the lobby too, for the host only', async () => {
     const code = await started(VILLAGE);
     await patchRoom(code, (_, game) => void Object.assign(game, { phase: 'end', winner: 'village' }));
-    expect(await restart(code)).toBe('wrongPhase');
+    const before = viewOf(code);
+    expect(await restart(code, 1)).toBe('notHost');
+    expect(await restart(code)).toBeNull();
+    await expectLobby(code, before);
     expect(await errorOf('outsider', { op: 'restart', code, step: viewOf(code).step })).toBe('notFound');
   });
 });

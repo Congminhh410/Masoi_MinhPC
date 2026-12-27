@@ -110,6 +110,7 @@ Thiếu người thì trong mục **Người chơi**, chủ phòng bấm **+** �
 Trong ván, chỉ chủ phòng có các nút sau:
 
 - **↺ Chơi lại** (trên cùng): hủy ván đang chơi, cả phòng về sảnh chờ, giữ nguyên người và cài đặt.
+- **Chơi lại** (màn Kết thúc, chỉ chủ phòng): cả phòng về sảnh chờ để bắt đầu ván mới, không cần tạo phòng khác.
 - **Tiếp tục** ban đêm (khi không bật "Đêm đợi mọi người chọn xong"): chỉ hiện khi mọi người còn sống đã Xác nhận và bước đã chạy được 10–15 giây (ngẫu nhiên). Thiếu người xác nhận thì chờ hết giờ.
 - **Bỏ qua** / **Tiếp tục** ở lời cuối và bỏ phiếu: bấm được bất cứ lúc nào. Nút là **Tiếp tục** khi đã có người chọn. Lựa chọn đã gửi vẫn tính, ai chưa gửi coi như không làm gì (phiếu trắng).
 - **Tạm dừng** / **Chạy tiếp** ở đêm, lời cuối, bỏ phiếu và thảo luận: đồng hồ đứng yên, không ai chọn được.

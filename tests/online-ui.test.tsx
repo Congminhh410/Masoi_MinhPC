@@ -1029,7 +1029,7 @@ describe('restart', () => {
     await press(PAUSE);
     await press(RESTART);
     await press('Chơi lại');
-    expect(pageText()).toContain('Đã hủy ván. Cả phòng đã về sảnh chờ.');
+    expect(pageText()).toContain('Cả phòng đã về sảnh chờ.');
     expect(pageText()).toContain('Trong phòng (6/30)');
     await press('Luật & giờ');
     expect(screen.getByLabelText<HTMLInputElement>('Chơi có Thị trưởng').checked).toBe(true);
@@ -1044,12 +1044,29 @@ describe('restart', () => {
     expect(find(RESTART)).toBeNull();
     await act(async () => void (await post(uid(0), { op: 'restart', code, step: viewOf(code).step })));
     expect(heading()).toBe('Chào P1!');
-    expect(pageText()).toContain('Đã hủy ván. Cả phòng đã về sảnh chờ.');
+    expect(pageText()).toContain('Cả phòng đã về sảnh chờ.');
     await reopen(1, code);
-    expect(pageText()).not.toContain('Đã hủy ván.');
+    expect(pageText()).not.toContain('Cả phòng đã về sảnh chờ.');
   });
 
-  it('is offered in every step until the game is over', async () => {
+  it('lets the host play again from the end screen, with the same room', async () => {
+    const code = await startGame();
+    await patchRoom(code, ({ game }) => Object.assign(game!, { phase: 'end', winner: 'village' }));
+    await press('Chơi lại');
+    expect(viewOf(code).stage).toBe('lobby');
+    expect(pageText()).toContain('Cả phòng đã về sảnh chờ.');
+    expect(pageText()).toContain('Trong phòng (6/30)');
+  });
+
+  it('has no play again button for the others', async () => {
+    const code = await startGame();
+    await patchRoom(code, ({ game }) => Object.assign(game!, { phase: 'end', winner: 'village' }));
+    await reopen(1, code);
+    expect(pageText()).toContain('Toàn bộ vai được lật');
+    expect(find('Chơi lại')).toBeNull();
+  });
+
+  it('is offered in the menu of every step until the game is over', async () => {
     const code = await startGame();
     await stepEnds();
     await stepEnds();
