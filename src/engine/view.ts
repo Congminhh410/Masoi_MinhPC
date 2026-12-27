@@ -2,10 +2,12 @@ import { isLoverVote } from './day';
 import { canShoot, eligibleHeirs, isPubliclyAlive, shotTargets } from './deaths';
 import { currentRound, healProblem, jobOf, nightTargets, thiefForced, tonightsVictims } from './night';
 import { isWolfRole, teamOf } from './roles';
+import { rolesInGame } from './setup';
 import { playerOf } from './state';
 import type {
   Announcement,
   GameState,
+  HouseRules,
   LogEntry,
   NightRound,
   Phase,
@@ -76,6 +78,9 @@ export interface PublicView {
   phase: Phase;
   night: number;
   timers: Timers;
+  /** From the setup only: never who holds a role, or which cards lie in the spares. */
+  roles: RoleId[];
+  rules: HouseRules;
   players: PublicPlayer[];
   /** Players who still have to take a private turn, in passing order. */
   waitingFor: PlayerId[];
@@ -210,6 +215,8 @@ export function publicView(state: GameState): PublicView {
     phase: state.phase,
     night: state.night,
     timers: { ...state.config.timers },
+    roles: rolesInGame(state.config.counts),
+    rules: { ...state.config.rules },
     players: state.players.map((p) => ({
       id: p.id,
       name: p.name,

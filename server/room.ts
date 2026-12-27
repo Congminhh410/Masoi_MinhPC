@@ -11,8 +11,16 @@ import {
   suggestRoles,
 } from '../src/engine';
 import type { Action, GameState, NightChoice, NightTask, PlayerId, Rng, SetupError } from '../src/engine';
-import { CODE_LENGTH, GRACE_MS, HOST_AWAY_MS, NAME_LENGTH } from '../src/online/protocol';
+import {
+  CODE_LENGTH,
+  GRACE_MS,
+  HOST_AWAY_MS,
+  NAME_LENGTH,
+  NIGHT_MIN_MS,
+  NIGHT_MIN_SPREAD_MS,
+} from '../src/online/protocol';
 import type { ApiError, RoomRequest, RoomSettings, SeatAction } from '../src/online/protocol';
+import { upgradeRules } from '../src/online/upgrade';
 
 /** Plain JSON. The whole room is only ever read by the server. */
 export interface Room {
@@ -28,6 +36,9 @@ export interface Room {
   stepStartedAt: number;
   deadline: number | null;
   pausedLeft: number | null;
+  pausedAt: number | null;
+  /** Night only: when the host may end the step. No client may see it before everybody has confirmed. */
+  advanceFrom: number | null;
   /** Night and last-words choices by seat. The engine gets them at the deadline. */
   drafts: Record<PlayerId, SeatAction>;
 }
@@ -86,7 +97,23 @@ export function createRoom(code: string, uid: string, name: string, now: number)
     stepStartedAt: now,
     deadline: null,
     pausedLeft: null,
+    pausedAt: null,
+    advanceFrom: null,
     drafts: {},
+  };
+}
+
+/** Rooms live for a day: fills what a room stored by an older version lacks. */
+export function upgradeRoom(room: Room): Room {
+  const { settings, game, stepStartedAt, pausedLeft } = room;
+  const running = game !== null;
+  return {
+    ...room,
+    settings: { ...settings, rules: upgradeRules(settings.rules, running) },
+    game: game && { ...game, config: { ...game.config, rules: upgradeRules(game.config.rules, running) } },
+    pausedAt: room.pausedAt ?? (pausedLeft === null ? null : stepStartedAt),
+    advanceFrom:
+      room.advanceFrom ?? (game?.phase === 'night' ? stepStartedAt + NIGHT_MIN_MS + NIGHT_MIN_SPREAD_MS : null),
   };
 }
 
@@ -122,7 +149,7 @@ function stepSeconds(game: GameState): number | null {
   }
 }
 
-function advance(room: Room, game: GameState, now: number): Room {
+function advance(room: Room, game: GameState, { now, rng }: RoomContext): Room {
   const seconds = stepSeconds(game);
   return {
     ...room,
@@ -131,16 +158,18 @@ function advance(room: Room, game: GameState, now: number): Room {
     stepStartedAt: now,
     deadline: seconds === null ? null : now + seconds * 1000,
     pausedLeft: null,
+    pausedAt: null,
+    advanceFrom: game.phase === 'night' ? now + NIGHT_MIN_MS + Math.floor(rng() * NIGHT_MIN_SPREAD_MS) : null,
     drafts: {},
   };
 }
 
-function start(room: Room, settings: RoomSettings, { now, rng }: RoomContext): RoomResult {
+function start(room: Room, settings: RoomSettings, ctx: RoomContext): RoomResult {
   const names = room.players.map((player) => player.name);
   const { rules, timers } = settings;
-  const created = createGame({ names, counts: settings.counts ?? suggestRoles(names.length), rules, timers }, rng);
+  const created = createGame({ names, counts: settings.counts ?? suggestRoles(names.length), rules, timers }, ctx.rng);
   if (!created.ok) return { ok: false, error: 'badSetup', setupErrors: created.errors };
-  return done(advance({ ...room, settings }, created.state, now));
+  return done(advance({ ...room, settings }, created.state, ctx));
 }
 
 /** For actions the server builds itself: a rejection is a bug. */
@@ -171,7 +200,7 @@ function submit(room: Room, game: GameState, seat: PlayerId, action: SeatAction,
       return done({ ...room, game: result.state });
     case 'ballot':
       return done(
-        result.state.phase === 'result' ? advance(room, result.state, ctx.now) : { ...room, game: result.state },
+        result.state.phase === 'result' ? advance(room, result.state, ctx) : { ...room, game: result.state },
       );
   }
 }
@@ -194,6 +223,11 @@ function defaultChoice(task: NightTask, rng: Rng): NightChoice {
     case 'witch':
       return { kind: 'witch', heal: null, poison: null };
   }
+}
+
+/** Every living player has confirmed a night choice. The dead only watch. */
+export function allConfirmed(room: Room, game: GameState): boolean {
+  return game.players.every(({ id, alive }) => !alive || room.drafts[id]?.type === 'night');
 }
 
 function endNightRound(room: Room, game: GameState, rng: Rng): GameState {
@@ -222,7 +256,7 @@ function endSilentTurn(game: GameState, rng: Rng): GameState {
   return must(game, { type: 'lastWords', actorId, shot: null, heir }, rng);
 }
 
-/** What happens when the time is up. */
+/** What happens when the time is up, or when the host ends the step. */
 function timeUp(room: Room, game: GameState, rng: Rng): GameState {
   switch (game.phase) {
     case 'night':
@@ -243,34 +277,48 @@ function timeUp(room: Room, game: GameState, rng: Rng): GameState {
   }
 }
 
-function tick(room: Room, game: GameState, { now, rng }: RoomContext): RoomResult {
-  if (room.deadline === null || now <= room.deadline + GRACE_MS) return fail('tooEarly');
-  return done(advance(room, timeUp(room, game, rng), now));
+function tick(room: Room, game: GameState, ctx: RoomContext): RoomResult {
+  if (room.deadline === null || ctx.now <= room.deadline + GRACE_MS) return fail('tooEarly');
+  return done(advance(room, timeUp(room, game, ctx.rng), ctx));
 }
 
-function next(room: Room, game: GameState, isHost: boolean, { now, rng, offlineSince }: RoomContext): RoomResult {
+/** The host has been offline long enough, counted from `begin` at the earliest. */
+function hostAway(room: Room, begin: number, { now, offlineSince }: RoomContext): boolean {
+  const since = offlineSince(room.players[0]!.pid);
+  return since !== null && now - Math.max(begin, since) >= HOST_AWAY_MS;
+}
+
+function next(room: Room, game: GameState, isHost: boolean, ctx: RoomContext): RoomResult {
   const from = game.phase;
   if (!isHost) {
-    const since = offlineSince(room.players[0]!.pid);
     const allowed =
       room.settings.continueWithoutHost &&
       (from === 'dawn' || from === 'result') &&
-      since !== null &&
-      now - Math.max(room.stepStartedAt, since) >= HOST_AWAY_MS;
+      hostAway(room, room.stepStartedAt, ctx);
     if (!allowed) return fail('notHost');
   }
   if (from !== 'dawn' && from !== 'discussion' && from !== 'result') return fail('wrongPhase');
-  return done(advance(room, must(game, { type: 'continue', actorId: 0, from }, rng), now));
+  return done(advance(room, must(game, { type: 'continue', actorId: 0, from }, ctx.rng), ctx));
 }
 
-function pause(room: Room, game: GameState, paused: boolean, now: number): RoomResult {
-  if (game.phase !== 'discussion') return fail('wrongPhase');
-  if (paused === (room.pausedLeft !== null)) return done(room);
-  return done(
-    paused
-      ? { ...room, deadline: null, pausedLeft: Math.max(0, room.deadline! - now) }
-      : { ...room, deadline: now + room.pausedLeft!, pausedLeft: null },
-  );
+/** Only the host pauses. Anybody may resume once the host is gone, or the game would be stuck. */
+function pause(room: Room, game: GameState, isHost: boolean, paused: boolean, ctx: RoomContext): RoomResult {
+  const { now } = ctx;
+  if (!isHost && paused) return fail('notHost');
+  if (stepSeconds(game) === null) return fail('wrongPhase');
+  if (paused === (room.pausedAt !== null)) return done(room);
+  if (paused) return done({ ...room, deadline: null, pausedLeft: Math.max(0, room.deadline! - now), pausedAt: now });
+
+  const pausedAt = room.pausedAt!;
+  if (!isHost && !hostAway(room, pausedAt, ctx)) return fail('notHost');
+  return done({
+    ...room,
+    deadline: now + room.pausedLeft!,
+    pausedLeft: null,
+    pausedAt: null,
+    // The minimum stands still as well.
+    advanceFrom: room.advanceFrom === null ? null : room.advanceFrom + now - pausedAt,
+  });
 }
 
 /** The step stays the same, so the screens stay open. */
@@ -284,11 +332,20 @@ function extend(room: Room, game: GameState, now: number): RoomResult {
   );
 }
 
-function skip(room: Room, game: GameState, { now, rng, offlineSince }: RoomContext): RoomResult {
-  if (game.phase !== 'lastWords') return fail('wrongPhase');
-  if (offlineSince(room.players[game.queue[0]!.id]!.pid) === null) return fail('speakerOnline');
-  // Like the end of the time: a choice that is already stored still counts.
-  return done(advance(room, timeUp(room, game, rng), now));
+/** The host ends the step. Like the end of the time: a choice that is already stored still counts. */
+function skip(room: Room, game: GameState, ctx: RoomContext): RoomResult {
+  switch (game.phase) {
+    case 'night':
+      if (!allConfirmed(room, game) || ctx.now < room.advanceFrom!) return fail('tooEarly');
+      break;
+    case 'lastWords':
+    case 'election':
+    case 'vote':
+      break;
+    default:
+      return fail('wrongPhase');
+  }
+  return done(advance(room, timeUp(room, game, ctx.rng), ctx));
 }
 
 /** Never changes `room`. `uid` comes from the verified login, never from the request. */
@@ -333,6 +390,7 @@ export function applyRequest(
 
   if (!game) return fail('wrongPhase');
   if (request.step !== room.step) return fail('staleStep');
+  if (room.pausedAt !== null && ['act', 'next', 'skip'].includes(request.op)) return fail('paused');
   switch (request.op) {
     case 'act':
       return submit(room, game, seat, request.action, ctx);
@@ -341,7 +399,7 @@ export function applyRequest(
     case 'next':
       return next(room, game, isHost, ctx);
     case 'pause':
-      return isHost ? pause(room, game, request.paused, ctx.now) : fail('notHost');
+      return pause(room, game, isHost, request.paused, ctx);
     case 'extend':
       return isHost ? extend(room, game, ctx.now) : fail('notHost');
     case 'skip':

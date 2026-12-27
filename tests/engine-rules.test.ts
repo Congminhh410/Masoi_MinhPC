@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyAction, createGame, defaultRules, defaultTimers, nightDeaths, privateView, publicView, rankWolfVotes, resolveWolfVotes, ROLE_IDS } from '../src/engine';
+import { applyAction, createGame, defaultRules, defaultTimers, nightDeaths, privateView, publicView, rankWolfVotes, resolveWolfVotes, ROLE_IDS, rolesInGame } from '../src/engine';
 import type {
   Action,
   ActionError,
@@ -40,12 +40,12 @@ function errorOf(state: GameState, action: Action): ActionError | null {
   return result.ok ? null : result.error;
 }
 
-/** A game at the start of night 1 with known roles by seat. */
+/** A game at the start of night 1 with known roles by seat. It has a Mayor unless `rules` says otherwise. */
 function started(roles: RoleId[], rules: Partial<HouseRules> = {}, spares: RoleId[] = []): GameState {
   const counts = Object.fromEntries(ROLE_IDS.map((role) => [role, 0])) as RoleCounts;
   for (const role of roles) counts[role] += 1;
   const names = roles.map((_, i) => `P${i}`);
-  const game = createGame({ names, counts, rules: { ...defaultRules(), ...rules }, timers: defaultTimers() }, rng);
+  const game = createGame({ names, counts, rules: { ...defaultRules(), mayor: true, ...rules }, timers: defaultTimers() }, rng);
   if (!game.ok) throw new Error(JSON.stringify(game.errors));
   game.state.players.forEach((player, i) => {
     player.role = roles[i]!;
@@ -682,7 +682,8 @@ describe('GĐ-6 Fool and Tanner', () => {
   it('with "side" the Tanner is a side winner and the game goes on', () => {
     const state = settle(voteAll(toVote(playNight(started(TANNER_DECK, { tanner: 'side' })), 0), 1));
     expect(state).toMatchObject({ phase: 'night', sideWinners: [1], winner: null });
-    expect(JSON.stringify(publicView(state))).not.toMatch(/tanner/i);
+    // Only the setup may name him.
+    expect(JSON.stringify({ ...publicView(state), roles: null, rules: null })).not.toMatch(/tanner/i);
   });
 
   it('the Tanner gets nothing from a night death', () => {
@@ -933,6 +934,65 @@ describe('table vote', () => {
   });
 });
 
+describe('a game without a Mayor', () => {
+  it('is the default', () => {
+    expect(defaultRules().mayor).toBe(false);
+  });
+
+  it('starts day 1 with the discussion, also after last words', () => {
+    const rules = { mayor: false };
+    expect(next(playNight(started(BASE, rules)))).toMatchObject({ phase: 'discussion', night: 1, mayorId: null });
+    const killed = next(playNight(started(BASE, rules), { wolf: V1 }));
+    expect(privateView(killed, V1)).toMatchObject({ kind: 'lastWords', namesHeir: false, heirs: [] });
+    expect(lastWords(killed, V1)).toMatchObject({ phase: 'discussion', mayorId: null });
+  });
+
+  it.each(['noVote', 'noMayor'] as const)('gives a revealed Fool (%s) no turn and has no Mayor up to the end', (fool) => {
+    const roles: RoleId[] = ['werewolf', 'fool', 'villager', 'villager', 'villager', 'villager'];
+    let state = voteAll(toVote(playNight(started(roles, { mayor: false, fool })), 0), 1);
+    expect(state.result?.outcome).toMatchObject({ type: 'foolRevealed', id: 1, losesVote: fool === 'noVote' });
+    expect(state.queue).toEqual([]);
+    state = next(state);
+    expect(state).toMatchObject({ phase: 'night', night: 2 });
+    while (state.phase !== 'end') {
+      expect(state.mayorId).toBeNull();
+      state = settle(playNight(state, { wolf: state.players.findLast((p) => p.alive)!.id }));
+      if (state.phase === 'end') break;
+      expect(state.phase).toBe('discussion');
+      state = settle(voteAll(next(state), null));
+    }
+    expect(state).toMatchObject({ mayorId: null, winner: 'wolf' });
+    expect(state.log.filter(({ key }) => key.startsWith('mayor'))).toEqual([]);
+  });
+});
+
+describe('public roles and rules', () => {
+  const deck = (roles: Partial<RoleCounts>): RoleCounts => ({
+    ...(Object.fromEntries(ROLE_IDS.map((role) => [role, 0])) as RoleCounts),
+    ...roles,
+  });
+
+  it('lists the chosen roles, and villagers when the Thief brings them in', () => {
+    expect(rolesInGame(deck({ witch: 1, werewolf: 2, seer: 1 }))).toEqual(['werewolf', 'seer', 'witch']);
+    expect(rolesInGame(deck({ thief: 1, werewolf: 1 }))).toEqual(['werewolf', 'thief', 'villager']);
+  });
+
+  it('is the same for every deal of one setup', () => {
+    const counts = deck({ thief: 1, werewolf: 1, seer: 1, guard: 1 });
+    const config = { names: ['A', 'B', 'C', 'D'], counts, rules: defaultRules(), timers: defaultTimers() };
+    const spares = new Set<string>();
+    for (let seed = 1; seed <= 20; seed++) {
+      const game = createGame(config, seededRng(seed));
+      if (!game.ok) throw new Error('setup rejected');
+      spares.add(game.state.spares.join());
+      const { roles, rules } = publicView(game.state);
+      expect(roles).toEqual(['werewolf', 'seer', 'guard', 'thief', 'villager']);
+      expect(rules).toEqual(defaultRules());
+    }
+    expect(spares.size).toBeGreaterThan(1);
+  });
+});
+
 describe('engine contract', () => {
   it('rejects a wrong phase, a wrong actor and a repeated action', () => {
     const night = started(BASE);
@@ -999,7 +1059,7 @@ describe('engine contract', () => {
     for (let seed = 1; seed <= 40; seed++) {
       const random = seededRng(seed);
       const pick = <T,>(items: T[]): T | null => items[Math.floor(random() * items.length)] ?? null;
-      const game = createGame({ names, counts, rules: { ...defaultRules(), tanner: 'side' }, timers: defaultTimers() }, random);
+      const game = createGame({ names, counts, rules: { ...defaultRules(), mayor: seed % 2 === 0, tanner: 'side' }, timers: defaultTimers() }, random);
       if (!game.ok) throw new Error('setup rejected');
       let state = game.state;
 
@@ -1009,7 +1069,8 @@ describe('engine contract', () => {
         expect(view.ending).toBeNull();
         expect(view.log.every((entry) => entry.visibility === 'public')).toBe(true);
         for (const p of view.players) if (p.shownRole) expect(p.shownRole).toBe('fool');
-        const rest = { ...view, nightRound: null, players: view.players.map((p) => ({ ...p, shownRole: null })) };
+        // The roles and rules of the game are public: they come from the setup only.
+        const rest = { ...view, nightRound: null, roles: null, rules: null, players: view.players.map((p) => ({ ...p, shownRole: null })) };
         expect(JSON.stringify(rest)).not.toMatch(
           new RegExp(`"(${ROLE_IDS.join('|')})"|"(dealtRole|role|loverId|cause|armour|spares|biteLimit|pending|turned|changedNight)"`),
         );

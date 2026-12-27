@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import type { ReactNode } from 'react';
 import { ROLES } from '../engine';
 import type { RoleId } from '../engine';
 import { Heading, HoldToReveal, Shell } from './components';
@@ -6,6 +7,7 @@ import { T, TEAM_NAMES } from './text';
 
 interface RevealScreenProps {
   title: string;
+  menu: ReactNode;
   name: string;
   role: RoleId;
   hint: string;
@@ -13,12 +15,13 @@ interface RevealScreenProps {
   onDone(): void;
 }
 
-export function RevealScreen({ title, name, role, hint, label, onDone }: RevealScreenProps) {
+export function RevealScreen({ title, menu, name, role, hint, label, onDone }: RevealScreenProps) {
   const [seen, setSeen] = useState(false);
   const { name: roleName, team, description } = ROLES[role];
   return (
     <Shell
       title={title}
+      menu={menu}
       footer={
         <button type="button" className="primary" disabled={!seen} onClick={onDone}>
           {label}

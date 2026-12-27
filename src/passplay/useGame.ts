@@ -1,11 +1,21 @@
 import { useRef, useState } from 'react';
 import { applyAction, createGame, privateView, publicView } from '../engine';
 import type { Action, ActionError, GameConfig, GameState, PlayerId, PrivateView, PublicView, Rng, SetupError } from '../engine';
+import { loadGame, storeGame } from './savedGame';
+
+/** A game that was reopened after a reload. */
+export interface Restored {
+  config: GameConfig;
+  /** Milliseconds left of the discussion, null for the full time. */
+  clockLeft: number | null;
+}
 
 export interface GameApi {
   view: PublicView | null;
   /** The player who must hold the device now, null on public screens. */
   seat: PlayerId | null;
+  /** Set after a reload until the next action. */
+  restored: Restored | null;
   privateFor(id: PlayerId): PrivateView;
   start(config: GameConfig): SetupError[];
   dispatch(action: Action): ActionError | null;
@@ -17,22 +27,31 @@ export interface GameApi {
  * React reducer, because StrictMode runs reducers twice and would draw random numbers twice.
  */
 export function useGame(rng: Rng): GameApi {
-  const latest = useRef<GameState | null>(null);
-  const [state, setState] = useState<GameState | null>(null);
+  const [saved] = useState(loadGame);
+  const latest = useRef<GameState | null>(saved?.state ?? null);
+  const [state, setState] = useState(latest.current);
+  const [restored, setRestored] = useState<Restored | null>(
+    saved && { config: saved.state.config, clockLeft: saved.clockLeft },
+  );
 
   function save(next: GameState | null) {
     latest.current = next;
     setState(next);
+    setRestored(null);
+    storeGame(next?.phase === 'end' ? null : next);
   }
 
   const view = state && publicView(state);
   return {
     view,
     seat: view?.waitingFor[0] ?? null,
+    restored,
     privateFor: (id) => (state ? privateView(state, id) : { kind: 'none' }),
     start(config) {
       const game = createGame(config, rng);
       if (!game.ok) return game.errors;
+      // Also forgets the clock of the game before.
+      storeGame(null);
       save(game.state);
       return [];
     },

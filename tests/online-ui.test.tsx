@@ -5,10 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { handleRequest } from '../server/handler';
 import type { Room } from '../server/room';
 import { ROLES } from '../src/engine';
-import type { PlayerId, RoleId } from '../src/engine';
+import type { NightChoice, PlayerId, RoleId } from '../src/engine';
 import type { ClientReply, RoomClient, RoomListener } from '../src/online/client';
-import { GRACE_MS, HOST_AWAY_MS } from '../src/online/protocol';
-import type { RoomRequest, RoomView, SeatAction, SeatView } from '../src/online/protocol';
+import { GRACE_MS, HOST_AWAY_MS, NIGHT_MIN_MS, NIGHT_MIN_SPREAD_MS } from '../src/online/protocol';
+import type { RoomRequest, RoomView, SeatAction, SeatState, SeatView } from '../src/online/protocol';
 import { savedRoom } from '../src/online/savedRoom';
 import { OnlineApp } from '../src/ui/online/OnlineApp';
 import type { OnlineStart } from '../src/ui/online/OnlineApp';
@@ -131,9 +131,13 @@ async function patchRoom(code: string, change: (room: Room) => void) {
 const DEAL: RoleId[] = ['villager', 'werewolf', 'seer', 'guard', 'witch', 'villager'];
 
 /** Started from the lobby screen, then dealt as in `deal`. */
-async function startGame(change?: () => Promise<void>, deal = DEAL): Promise<string> {
+async function startGame(change?: () => Promise<void>, deal = DEAL, mayor = true): Promise<string> {
   const code = await createRoom(deal.length - 1);
   await change?.();
+  if (mayor) {
+    await press('Luật & giờ');
+    fireEvent.click(screen.getByLabelText('Chơi có Thị trưởng'));
+  }
   await press('Bắt đầu ván');
   expect(pageText()).toContain('Đêm 1 · Bước Bảo vệ, Sói, Tiên tri');
   await patchRoom(code, ({ game }) => game!.players.forEach((player, i) => (player.role = player.dealtRole = deal[i]!)));
@@ -165,6 +169,22 @@ async function toNight2(code: string, lynched: PlayerId | null = null) {
   expect(viewOf(code).game!.night).toBe(2);
 }
 
+/** Everybody alive confirms the night step, except `seats`, without a screen. */
+async function confirmNight(code: string, except: number[] = []) {
+  for (const { id, alive } of viewOf(code).game!.players) {
+    if (!alive || except.includes(id)) continue;
+    const { view } = JSON.parse(store.node(code)!.secrets[uid(id)]!) as SeatState;
+    const kind = view.kind === 'night' ? view.task.kind : 'idle';
+    const choices: Record<string, NightChoice> = {
+      wolf: { kind: 'wolf', targets: [] },
+      guard: { kind: 'guard', target: null },
+      witch: { kind: 'witch', heal: null, poison: null },
+      seer: { kind: 'seer' },
+    };
+    await sendAs(id, code, { type: 'night', choice: choices[kind] ?? { kind: 'idle' } });
+  }
+}
+
 /** Opens every seat in turn and expects the same screen. Returns the text of each. */
 async function sameScreens(code: string, seats: number[]): Promise<Record<number, string>> {
   const texts: Record<number, string> = {};
@@ -180,10 +200,22 @@ async function sameScreens(code: string, seats: number[]): Promise<Record<number
 
 function shape() {
   return {
-    buttons: [...document.querySelectorAll('button')].map((b) => b.closest('.grid') ? 'tile' : b.textContent!.replace(/P\d/, 'P')),
+    // The host has buttons of his own, whatever his role is.
+    buttons: [...document.querySelectorAll('button')].filter((b) => !b.closest('.hostbar')).map((b) => b.closest('.grid') ? 'tile' : b.textContent!.replace(/P\d/, 'P')),
     paragraphs: document.querySelectorAll('main p').length,
     cards: document.querySelectorAll('main .card').length,
   };
+}
+
+const PAUSE = /Tạm dừng$/;
+const RESUME = /Chạy tiếp$/;
+
+/** Opens "Luật vai", returns its text and closes it. */
+async function readRoles(): Promise<string> {
+  await press('Luật vai');
+  const content = screen.getByRole('dialog', { name: 'Luật vai' }).textContent!;
+  fireEvent.click(screen.getAllByRole('button', { name: 'Đóng' })[0]!);
+  return content;
 }
 
 describe('lobby screens', () => {
@@ -244,6 +276,27 @@ describe('lobby screens', () => {
     expect(viewOf(code).settings).toMatchObject({ wolfTie: 'none', continueWithoutHost: true });
     await reopen(1, code);
     expect(pageText()).toContain('Sói hòa phiếu: không cắn ai.');
+  });
+
+  it('switches the Mayor on and explains the chosen roles in both lobbies', async () => {
+    const code = await createRoom(3);
+    await press('Luật & giờ');
+    const mayor = screen.getByLabelText<HTMLInputElement>('Chơi có Thị trưởng');
+    expect(mayor.checked).toBe(false);
+    expect(await readRoles()).not.toContain('Thị trưởng');
+    await reopen(1, code);
+    expect(pageText()).not.toContain('Thị trưởng');
+
+    await reopen(0, code);
+    await press('Luật & giờ');
+    fireEvent.click(screen.getByLabelText('Chơi có Thị trưởng'));
+    expect(await readRoles()).toContain('Thị trưởng');
+    await wait(400);
+    await reopen(1, code);
+    expect(pageText()).toContain('Có Thị trưởng.');
+    const content = await readRoles();
+    expect(content).toContain('Tiên tri');
+    expect(content).not.toContain('Phù thủy');
   });
 
   it('closes the room when the host leaves', async () => {
@@ -416,21 +469,21 @@ describe('game screens', () => {
     const before = viewOf(code).deadline!;
     await press('+30 giây');
     expect(viewOf(code).deadline).toBe(before + 30_000);
-    await press('Tạm dừng');
+    await press(PAUSE);
     expect(pageText()).toContain('Đang tạm dừng');
-    const { pausedLeft } = viewOf(code);
-    await press('+30 giây');
-    expect(viewOf(code).pausedLeft).toBe(pausedLeft! + 30_000);
+    expect([find('+30 giây'), find('Bỏ phiếu ngay')]).toEqual([null, null]);
 
     await reopen(1, code);
     expect(heading()).toBe('Cả làng thảo luận');
     expect(document.querySelector('.gone')!.textContent).toBe('Bị loại đêm quaP5');
     expect([...document.querySelectorAll('.roster li')].map((item) => item.textContent)).toEqual(['P0', 'P1', 'P2Thị trưởng', 'P3', 'P4']);
-    for (const name of ['Tạm dừng', 'Tiếp tục', '+30 giây', 'Bỏ phiếu ngay']) expect(find(name)).toBeNull();
-    expect(pageText()).toContain('Chủ phòng sẽ mở bỏ phiếu.');
+    for (const name of [PAUSE, RESUME, 'Tiếp tục', '+30 giây', 'Bỏ phiếu ngay']) expect(find(name)).toBeNull();
 
     await reopen(0, code);
-    await press('Tiếp tục');
+    await press(RESUME);
+    await reopen(1, code);
+    expect(pageText()).toContain('Chủ phòng sẽ mở bỏ phiếu.');
+    await reopen(0, code);
     await press('Bỏ phiếu ngay');
     expect(heading()).toBe('Bạn muốn treo cổ ai?');
     expect(find(/^Quay lại/)).toBeNull();
@@ -448,6 +501,171 @@ describe('game screens', () => {
     expect(button('Xác nhận').matches(':disabled')).toBe(false);
     await wait(2500);
     expect(pageText()).not.toContain('Đã kết nối lại.');
+  });
+
+  it('without a Mayor goes from the dawn to the discussion and names no Mayor anywhere', async () => {
+    const code = await startGame(undefined, DEAL, false);
+    const expectNoMayor = async () => {
+      for (const seat of [0, 1]) {
+        await reopen(seat, code);
+        expect(await readRoles()).not.toContain('Thị trưởng');
+        for (const sheet of ['Nhật ký', 'Người chơi']) {
+          await press(sheet);
+          expect(pageText()).not.toContain('Thị trưởng');
+          expect(pageText()).not.toContain('Thứ tự đêm');
+          await press('Đóng');
+        }
+      }
+    };
+    await expectNoMayor();
+    await stepEnds();
+    await stepEnds();
+    await reopen(0, code);
+    await press('Tiếp tục');
+    expect(heading()).toBe('Cả làng thảo luận');
+    await expectNoMayor();
+    await reopen(0, code);
+    await press('Bỏ phiếu ngay');
+    expect(heading()).toBe('Bạn muốn treo cổ ai?');
+    await expectNoMayor();
+  });
+
+  it('shows the same role rules to every seat and keeps the picked tile', async () => {
+    const code = await startGame();
+    const texts = new Set<string>();
+    for (let seat = 0; seat < DEAL.length; seat++) {
+      await reopen(seat, code);
+      texts.add(await readRoles());
+    }
+    expect(texts.size).toBe(1);
+    await press(/^P2/);
+    await readRoles();
+    expect(button(/^P2/).getAttribute('aria-pressed')).toBe('true');
+  });
+
+  describe('the host ends a step', () => {
+    it('at night only after everybody confirmed and the minimum has passed', async () => {
+      const code = await startGame();
+      const begin = viewOf(code).stepStartedAt;
+      await confirmNight(code, [0]);
+      expect(find('Tiếp tục')).toBeNull();
+      await press(/^P2/);
+      await press('Xác nhận');
+      expect(find('Tiếp tục')).toBeNull();
+      expect(find('Bỏ qua')).toBeNull();
+      expect(pageText()).toContain('Đã ghi nhận. Chờ hết giờ hoặc chủ phòng bấm "Tiếp tục".');
+      await wait(begin + NIGHT_MIN_MS - 100 - Date.now());
+      expect(find('Tiếp tục')).toBeNull();
+      await wait(NIGHT_MIN_SPREAD_MS + 500);
+      expect(find('Tiếp tục')).not.toBeNull();
+      expect(pageText()).toContain('Mọi người đã xác nhận.');
+      expect(pageText()).toContain('Đêm 1 · Bước Bảo vệ, Sói, Tiên tri');
+      await press('Đổi lựa chọn');
+      expect(find('Tiếp tục')).toBeNull();
+
+      await reopen(1, code);
+      expect(find('Tiếp tục')).toBeNull();
+      expect(find(PAUSE)).toBeNull();
+      expect(pageText()).not.toContain('Mọi người đã xác nhận.');
+
+      await reopen(0, code);
+      await press('Tiếp tục');
+      expect(pageText()).toContain('Đêm 1 · Bước Phù thủy');
+    });
+
+    it('at night also when the host is dead', async () => {
+      const code = await startGame();
+      await patchRoom(code, ({ game }) => (game!.players[0]!.alive = false));
+      expect(heading()).toBe('Bạn đã bị loại');
+      expect(find(PAUSE)).not.toBeNull();
+      await confirmNight(code);
+      await wait(NIGHT_MIN_MS + NIGHT_MIN_SPREAD_MS + 500);
+      await press('Tiếp tục');
+      expect(pageText()).toContain('Đêm 1 · Bước Phù thủy');
+      await patchRoom(code, ({ game }) => (game!.players[5]!.alive = false));
+      await reopen(5, code);
+      expect(heading()).toBe('Bạn đã bị loại');
+      expect(document.querySelector('.foot')).toBeNull();
+    });
+
+    it('asks first in last words and polls, and names the button after what was sent', async () => {
+      const code = await startGame();
+      await sendAs(1, code, { type: 'night', choice: { kind: 'wolf', targets: [5] } });
+      await stepEnds();
+      await stepEnds();
+      await press('Người chết nói lời cuối');
+      await press('Bỏ qua');
+      expect(screen.getByRole('dialog').textContent).toContain('Chưa ai chọn.');
+      await press('Chờ thêm');
+      expect(viewOf(code).game!.phase).toBe('lastWords');
+      await sendAs(5, code, { type: 'lastWords', shot: null, heir: null });
+      expect(find('Bỏ qua')).toBeNull();
+      await press('Tiếp tục');
+      expect(screen.getByRole('dialog').textContent).toContain('Lựa chọn đã gửi vẫn được tính.');
+      fireEvent.click(screen.getAllByRole('button', { name: 'Tiếp tục' }).at(-1)!);
+      await wait(0);
+
+      expect(heading()).toBe('Chọn Thị trưởng');
+      await press('Bỏ qua');
+      expect(screen.getByRole('dialog').textContent).toContain('rồi app chọn ngẫu nhiên');
+      await press('Chờ thêm');
+      await reopen(1, code);
+      for (const name of ['Bỏ qua', 'Tiếp tục', PAUSE]) expect(find(name)).toBeNull();
+      await press(/^P2/);
+      await press('Xác nhận phiếu');
+      await reopen(0, code);
+      await press('Tiếp tục');
+      fireEvent.click(screen.getAllByRole('button', { name: 'Tiếp tục' }).at(-1)!);
+      await wait(0);
+      expect(viewOf(code)).toMatchObject({ blankCount: 4, game: { phase: 'result' } });
+    });
+  });
+
+  describe('pause', () => {
+    const STAND_IN = 'Chạy tiếp thay chủ phòng';
+
+    it('locks the choices on every phone, keeps them, and leaves the card and the rules open', async () => {
+      const code = await startGame();
+      await press(/^P2/);
+      await press(PAUSE);
+      expect(pageText()).toContain('Mọi máy đang đứng yên.');
+      expect(find(PAUSE)).toBeNull();
+      expect(button('Xác nhận').matches(':disabled')).toBe(true);
+      expect(button(/^P3/).matches(':disabled')).toBe(true);
+      const clock = screen.getByRole('timer').textContent;
+      await wait(100_000);
+      expect(screen.getByRole('timer').textContent).toBe(clock);
+      expect(viewOf(code).step).toBe(1);
+      await press(RESUME);
+      expect(button(/^P2/).getAttribute('aria-pressed')).toBe('true');
+      expect(button('Xác nhận').matches(':disabled')).toBe(false);
+      expect(pageText()).not.toContain('Đang tạm dừng');
+
+      await press(PAUSE);
+      await reopen(1, code);
+      act(() => store.setPresence(code, 'p1', true));
+      expect(pageText()).toContain('Đang tạm dừng');
+      expect(pageText()).toContain('Chờ chủ phòng chạy tiếp…');
+      expect(button('Xác nhận').matches(':disabled')).toBe(true);
+      expect(button(/Lá bài của/).matches(':disabled')).toBe(false);
+      expect(await readRoles()).toContain('Ma sói');
+      await wait(3 * HOST_AWAY_MS);
+      expect(find(STAND_IN)).toBeNull();
+    });
+
+    it('can be ended by another player 60 s after the host went offline, without the room option', async () => {
+      const code = await startGame();
+      await press(PAUSE);
+      await reopen(1, code);
+      expect(pageText()).toContain('Chủ phòng đang mất mạng. Quá 60 giây thì bạn chạy tiếp được.');
+      await wait(HOST_AWAY_MS - 1000);
+      expect(find(STAND_IN)).toBeNull();
+      await wait(1500);
+      await press(STAND_IN);
+      expect(viewOf(code).pausedAt).toBeNull();
+      expect(pageText()).not.toContain('Đang tạm dừng');
+      expect(button('Xác nhận').matches(':disabled')).toBe(false);
+    });
   });
 
   describe('stand-in for the host', () => {

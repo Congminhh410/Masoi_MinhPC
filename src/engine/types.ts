@@ -43,6 +43,8 @@ export interface RoleDef {
 export type RoleCounts = Record<RoleId, number>;
 
 export interface HouseRules {
+  /** Day 1 opens with the election of a Mayor. */
+  mayor: boolean;
   guardSelf: boolean;
   guardNoRepeat: boolean;
   /** Hide the victim once the healing potion is used. */

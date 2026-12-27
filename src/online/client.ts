@@ -1,5 +1,6 @@
 import type { OnlineConfig } from './config';
 import type { ApiReply, RoomRequest, RoomView, SeatView } from './protocol';
+import { upgradeRoomView, upgradeSeat } from './upgrade';
 
 /** true: online. Otherwise the server time of the disconnect. Missing: never seen. */
 export type Presence = Record<string, true | number>;
@@ -86,7 +87,7 @@ async function connect(config: OnlineConfig): Promise<RoomClient> {
       listen(
         `rooms/${code}/secrets/${user.uid}`,
         (value) => {
-          const seat = typeof value === 'string' ? (JSON.parse(value) as SeatView) : null;
+          const seat = typeof value === 'string' ? upgradeSeat(JSON.parse(value) as SeatView) : null;
           listener.onSeat(seat);
           // Only members may read the rest, so it is opened after the own seat is known.
           if (!seat || seat.kicked || pid !== null) return;
@@ -95,7 +96,7 @@ async function connect(config: OnlineConfig): Promise<RoomClient> {
           listen(
             `rooms/${code}/public`,
             (room) => {
-              if (typeof room === 'string') listener.onRoom(JSON.parse(room) as RoomView);
+              if (typeof room === 'string') listener.onRoom(upgradeRoomView(JSON.parse(room) as RoomView));
             },
             () => listener.onError(),
           );

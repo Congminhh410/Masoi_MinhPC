@@ -3,7 +3,8 @@ import type { ReactNode } from 'react';
 import { EXTRA_SECONDS, ROLES, nightDeaths } from '../engine';
 import type { PollResult as Result, PublicPlayer, PublicView } from '../engine';
 import type { Countdown } from '../passplay/useCountdown';
-import { LogButton, WikiButton } from './InfoSheets';
+import { LogButton } from './InfoSheets';
+import { RolesButton } from './RolesSheet';
 import { Heading, Notice, Shell, TimerBar, clockText } from './components';
 import { T, WINNER_TEXT, resultText } from './text';
 
@@ -33,7 +34,7 @@ export function PublicShell({ view, onQuit, title, footer, children }: PublicShe
       menu={
         <>
           <LogButton label={T.log} small {...logProps(view, onQuit)} />
-          <WikiButton label={T.rules} small />
+          <RolesButton game={view} />
         </>
       }
     >
@@ -153,7 +154,13 @@ export function Roster({ view }: { view: PublicView }) {
   );
 }
 
-export function Discussion({ view, clock, onNext, onQuit }: PublicProps & { clock: Countdown }) {
+interface DiscussionProps extends PublicProps {
+  clock: Countdown;
+  /** After a reload, until the clock runs again. */
+  reopened: boolean;
+}
+
+export function Discussion({ view, clock, reopened, onNext, onQuit }: DiscussionProps) {
   const { left, paused, togglePause, add } = clock;
   const [added, setAdded] = useState(0);
   return (
@@ -181,6 +188,11 @@ export function Discussion({ view, clock, onNext, onQuit }: PublicProps & { cloc
         </>
       }
     >
+      {reopened && (
+        <div className="card notice ok" role="status">
+          {T.day.reopened}
+        </div>
+      )}
       <div className="clockwrap center">
         <Heading>{T.day.discussion}</Heading>
         <div className="big" role="timer">

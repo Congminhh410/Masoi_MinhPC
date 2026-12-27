@@ -7,10 +7,11 @@ import { HOST_AWAY_MS } from '../../online/protocol';
 import type { RoomView, SeatState } from '../../online/protocol';
 import { useNow } from '../../online/useRoom';
 import { useWakeLock } from '../../online/useWakeLock';
-import { LogList, WikiContent } from '../InfoSheets';
+import { LogList } from '../InfoSheets';
+import { RolesButton } from '../RolesSheet';
 import { HoldToReveal, Sheet, TimerBar, clockText } from '../components';
 import { T, TEAM_NAMES } from '../text';
-import { useRequest } from './Frame';
+import { Frame, useRequest } from './Frame';
 import { Dawn, Discussion, End, LastWords, Poll, Result } from './OnlineDay';
 import { OnlineNight } from './OnlineNight';
 
@@ -52,6 +53,43 @@ export function OnlineGame(props: GameProps) {
 }
 
 export const gameOf = (room: RoomView): PublicView => room.game!;
+export const isPaused = (room: RoomView): boolean => room.pausedLeft !== null;
+
+interface GameFrameProps {
+  game: GameProps;
+  /** Name of the step. */
+  label: string;
+  footer?: ReactNode;
+  children: ReactNode;
+}
+
+/** Every screen of a running game: step and clock, the menu, and the news that the game is paused. */
+export function GameFrame({ game, label, footer, children }: GameFrameProps) {
+  const { room, now } = game;
+  return (
+    <Frame
+      title={<StepTitle room={room} now={now} label={label} />}
+      menu={<GameMenu {...game} />}
+      wrap
+      banner={isPaused(room) && <PauseBanner {...game} />}
+      footer={footer}
+    >
+      {children}
+    </Frame>
+  );
+}
+
+function PauseBanner({ room, seat, presence }: GameProps) {
+  let hint = text.pausedGuest;
+  if (room.hostPid === seat.pid) hint = text.pausedHost;
+  else if (presence && presence[room.hostPid] !== true) hint = text.hostAway;
+  return (
+    <div className="pausebar" role="status">
+      <b>{text.paused}</b>
+      <span>{hint}</span>
+    </div>
+  );
+}
 
 function useTimeLeft(room: RoomView, now: () => number): number {
   const time = useNow(now);
@@ -67,7 +105,7 @@ export function StepBar({ room, now, seconds }: Pick<GameProps, 'room' | 'now'> 
 }
 
 /** Step name and clock, the same for everybody. */
-export function StepTitle({ room, now, label }: Pick<GameProps, 'room' | 'now'> & { label: string }) {
+function StepTitle({ room, now, label }: Pick<GameProps, 'room' | 'now'> & { label: string }) {
   const timed = room.deadline !== null || room.pausedLeft !== null;
   return (
     <>
@@ -83,8 +121,8 @@ export function StepTitle({ room, now, label }: Pick<GameProps, 'room' | 'now'> 
   );
 }
 
-export function GameMenu({ room, seat, presence, onExit }: GameProps) {
-  const [sheet, setSheet] = useState<'players' | 'info' | null>(null);
+function GameMenu({ room, seat, presence, onExit }: GameProps) {
+  const [sheet, setSheet] = useState<'players' | 'log' | null>(null);
   const game = gameOf(room);
   const close = () => setSheet(null);
   return (
@@ -92,9 +130,10 @@ export function GameMenu({ room, seat, presence, onExit }: GameProps) {
       <button type="button" className="small ghost" onClick={() => setSheet('players')}>
         {text.players}
       </button>
-      <button type="button" className="small ghost" onClick={() => setSheet('info')}>
-        {text.info}
+      <button type="button" className="small ghost" onClick={() => setSheet('log')}>
+        {T.log}
       </button>
+      <RolesButton game={game} />
       {sheet === 'players' && (
         <Sheet label={text.players} onClose={close}>
           <h2>{text.players}</h2>
@@ -119,11 +158,10 @@ export function GameMenu({ room, seat, presence, onExit }: GameProps) {
           </ul>
         </Sheet>
       )}
-      {sheet === 'info' && (
-        <Sheet label={text.info} onClose={close}>
+      {sheet === 'log' && (
+        <Sheet label={T.sheets.log} onClose={close}>
           <h2>{T.sheets.log}</h2>
           <LogList log={game.log} names={game.players.map((player) => player.name)} over={game.ending !== null} />
-          <WikiContent />
           <p className="muted">{text.leaveHint(room.code)}</p>
           <button type="button" className="ghost" onClick={onExit}>
             {text.leave}

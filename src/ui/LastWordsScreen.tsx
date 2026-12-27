@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { Action, ActionError, PlayerId, PrivateView, PublicView } from '../engine';
+import { RolesButton } from './RolesSheet';
 import { DoneButton, Heading, LockScreen, Notice, PlayerGrid, Shell } from './components';
 import { T, errorText } from './text';
 
@@ -9,6 +10,7 @@ interface LastWordsScreenProps {
   view: PublicView;
   seat: PlayerId;
   mine: Extract<PrivateView, { kind: 'lastWords' }>;
+  reopened: boolean;
   dispatch(action: Action): ActionError | null;
 }
 
@@ -17,7 +19,17 @@ export function LastWordsScreen(props: LastWordsScreenProps) {
   const player = props.view.players[props.seat]!;
   // Only a Fool who lost the Mayor title takes this turn alive.
   const title = player.alive ? text.demotedTitle : text.title;
-  if (locked) return <LockScreen title={title} name={player.name} onUnlock={() => setLocked(false)} />;
+  if (locked) {
+    return (
+      <LockScreen
+        title={title}
+        menu={<RolesButton game={props.view} />}
+        name={player.name}
+        reopened={props.reopened}
+        onUnlock={() => setLocked(false)}
+      />
+    );
+  }
   return <LastWordsTurn {...props} title={title} />;
 }
 
@@ -39,6 +51,7 @@ function LastWordsTurn({ view, seat, mine, dispatch, title }: LastWordsScreenPro
   return (
     <Shell
       title={title}
+      menu={<RolesButton game={view} />}
       footer={
         <DoneButton
           minWait={view.timers.fakeWait}

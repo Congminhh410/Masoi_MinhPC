@@ -13,11 +13,14 @@ export interface Countdown {
   add(seconds: number): void;
 }
 
-/** Counts down from mount against a clock deadline, so it is correct after the phone slept. */
-export function useCountdown(seconds: number, onEnd?: () => void): Countdown {
+/**
+ * Counts down from mount against a clock deadline, so it is correct after the phone slept.
+ * `pausedAt`: starts paused with this many milliseconds left.
+ */
+export function useCountdown(seconds: number, onEnd?: () => void, pausedAt: number | null = null): Countdown {
   const [deadline, setDeadline] = useState(() => Date.now() + seconds * 1000);
   const [now, setNow] = useState(() => Date.now());
-  const [pausedLeft, setPausedLeft] = useState<number | null>(null);
+  const [pausedLeft, setPausedLeft] = useState(pausedAt);
   const fired = useRef(false);
   const latestOnEnd = useRef(onEnd);
   useEffect(() => {

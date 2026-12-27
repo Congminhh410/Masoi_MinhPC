@@ -80,16 +80,28 @@ Kết quả đúng: dòng `public` là **200**, tất cả dòng còn lại là 
 4. Chơi bằng **tên miền chính (Production)**. Link preview có thể bắt đăng nhập Vercel nên bạn bè không vào được.
 5. Chơi thử lại một ván như mục 3 trên tên miền thật.
 
-## 5. Hai tùy chọn của phòng
+## 5. Tùy chọn và quyền của chủ phòng
 
-Trong sảnh chờ, chủ phòng mở **Luật & giờ**, thẻ **Phòng**:
+Trong sảnh chờ, chủ phòng mở **Luật & giờ**:
+
+- Thẻ **Thị trưởng**, công tắc **Chơi có Thị trưởng** (mặc định tắt). Tắt thì ngày đầu vào thẳng thảo luận, mỗi người 1 phiếu.
+
+Thẻ **Phòng**:
 
 - **Chủ phòng mất mạng quá 60 giây: ai cũng bấm tiếp được** (mặc định tắt). Chỉ áp dụng ở màn buổi sáng và màn kết quả phiếu.
 - **Giữ màn hình luôn sáng** (mặc định bật). Máy không hỗ trợ thì tự bỏ qua.
 
+Trong ván, chỉ chủ phòng có các nút sau:
+
+- **Tiếp tục** ban đêm: chỉ hiện khi mọi người còn sống đã Xác nhận và bước đã chạy được 10–15 giây (ngẫu nhiên). Thiếu người xác nhận thì chờ hết giờ.
+- **Bỏ qua** / **Tiếp tục** ở lời cuối và bỏ phiếu: bấm được bất cứ lúc nào. Nút là **Tiếp tục** khi đã có người chọn. Lựa chọn đã gửi vẫn tính, ai chưa gửi coi như không làm gì (phiếu trắng).
+- **Tạm dừng** / **Chạy tiếp** ở đêm, lời cuối, bỏ phiếu và thảo luận: đồng hồ đứng yên, không ai chọn được.
+  Chủ phòng mất mạng quá 60 giây khi đang tạm dừng thì người khác bấm **Chạy tiếp thay chủ phòng** được, không cần bật tùy chọn nào.
+
 ## 6. Cần biết khi chơi
 
-- Mỗi lượt đêm luôn chạy hết đồng hồ để không lộ ai có việc.
+- Đêm không tự chuyển bước sớm: chờ hết đồng hồ hoặc chủ phòng bấm **Tiếp tục**.
+- Nút **Luật vai** có ở mọi màn hình trong ván, nội dung giống nhau cho mọi người.
 - Phiếu bầu đã gửi thì không đổi được. Lựa chọn ban đêm đổi được đến khi hết giờ.
 - Hết giờ mà mọi máy đều tắt màn hình thì ván chờ đến khi có một máy mở lại.
 - Phòng quá 24 giờ bị xóa khi có người tạo phòng mới.

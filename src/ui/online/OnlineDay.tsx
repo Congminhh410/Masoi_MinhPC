@@ -1,30 +1,31 @@
 import { useState } from 'react';
-import type { ReactNode } from 'react';
 import type { PlayerId, PrivateView } from '../../engine';
 import { LogButton } from '../InfoSheets';
 import { DawnDetails, EndDetails, LastNight, Roster, VoteTable } from '../PublicScreens';
-import { Heading, Notice, PlayerGrid, Sheet } from '../components';
+import { RolesButton } from '../RolesSheet';
+import { Heading, Notice, PlayerGrid } from '../components';
 import { T, resultText } from '../text';
-import { Frame, Live, useRequest } from './Frame';
-import { GameMenu, NextControl, SecretCard, StepBar, StepClock, StepTitle, Waiting, gameOf } from './OnlineGame';
+import { Choices, Frame, useRequest } from './Frame';
+import { HostControls } from './HostControls';
+import { GameFrame, NextControl, SecretCard, StepBar, StepClock, Waiting, gameOf, isPaused } from './OnlineGame';
 import type { GameProps } from './OnlineGame';
 import { HomeButton } from './StatusScreen';
 
 const text = T.online;
 
 export function Dawn(props: GameProps) {
-  const { room, seat, now } = props;
+  const { room, seat } = props;
   const game = gameOf(room);
   const { kind, deaths } = game.announcement!;
   return (
-    <Frame
-      title={<StepTitle room={room} now={now} label={kind === 'extra' ? T.dawn.extraTitle : T.dawn.title(game.night)} />}
-      menu={<GameMenu {...props} />}
+    <GameFrame
+      game={props}
+      label={kind === 'extra' ? T.dawn.extraTitle : T.dawn.title(game.night)}
       footer={<NextControl {...props} label={deaths.length > 0 ? T.dawn.toLastWords : T.continue} />}
     >
       <DawnDetails view={game} />
       <SecretCard room={room} seat={seat} />
-    </Frame>
+    </GameFrame>
   );
 }
 
@@ -34,12 +35,10 @@ export function LastWords(props: GameProps) {
   const speaker = game.players[game.waitingFor[0]!]!;
   // Only a Fool who lost the Mayor title takes this turn alive.
   const demoted = speaker.alive;
-  const title = (
-    <StepTitle room={room} now={now} label={demoted ? T.lastWords.demotedTitle : text.lastWords.title(game.night)} />
-  );
-  if (seat.view.kind === 'lastWords') return <OwnLastWords {...props} title={title} mine={seat.view} demoted={demoted} />;
+  const label = demoted ? T.lastWords.demotedTitle : text.lastWords.title(game.night);
+  if (seat.view.kind === 'lastWords') return <OwnLastWords game={props} label={label} mine={seat.view} demoted={demoted} />;
   return (
-    <Frame title={title} menu={<GameMenu {...props} />} footer={<SkipControl {...props} speakerId={speaker.id} />}>
+    <GameFrame game={props} label={label} footer={<HostControls {...props} waiting={text.lastWords.wait} />}>
       <div className="grow center">
         <Heading>{demoted ? T.lastWords.demotedTitle : text.lastWords.heading}</Heading>
         <div className="big">{speaker.name}</div>
@@ -49,50 +48,21 @@ export function LastWords(props: GameProps) {
       </div>
       <StepBar room={room} now={now} seconds={game.timers.night} />
       <SecretCard room={room} seat={seat} />
-    </Frame>
+    </GameFrame>
   );
 }
 
-function SkipControl({ client, room, seat, presence, speakerId }: GameProps & { speakerId: PlayerId }) {
-  const [asking, setAsking] = useState(false);
-  const { busy, notice, send } = useRequest(client);
-  const away = presence !== null && presence[room.players[speakerId]!.pid] !== true;
-  if (!away || room.hostPid !== seat.pid) return <Waiting>{text.lastWords.wait}</Waiting>;
-  return (
-    <>
-      {notice}
-      <Waiting>{text.lastWords.away}</Waiting>
-      <button type="button" className="ghost" disabled={busy} onClick={() => setAsking(true)}>
-        {text.lastWords.skip}
-      </button>
-      {asking && (
-        <Sheet label={text.lastWords.skipTitle} onClose={() => setAsking(false)}>
-          <h2>{text.lastWords.skipTitle}</h2>
-          <p>{text.lastWords.skipBody}</p>
-          <button
-            type="button"
-            onClick={() => {
-              setAsking(false);
-              void send({ op: 'skip', code: room.code, step: room.step });
-            }}
-          >
-            {text.lastWords.skipConfirm}
-          </button>
-        </Sheet>
-      )}
-    </>
-  );
-}
-
-interface OwnLastWordsProps extends GameProps {
-  title: ReactNode;
+interface OwnLastWordsProps {
+  game: GameProps;
+  label: string;
   mine: Extract<PrivateView, { kind: 'lastWords' }>;
   demoted: boolean;
 }
 
-function OwnLastWords(props: OwnLastWordsProps) {
-  const { client, room, seat, now, title, mine, demoted } = props;
+function OwnLastWords({ game: props, label, mine, demoted }: OwnLastWordsProps) {
+  const { client, room, seat, now } = props;
   const game = gameOf(room);
+  const paused = isPaused(room);
   const stored = seat.sent?.type === 'lastWords' ? seat.sent : null;
   const [picked, setPicked] = useState<PlayerId | null>(stored?.shot ?? null);
   const [heir, setHeir] = useState<PlayerId | null>(stored?.heir ?? null);
@@ -114,32 +84,37 @@ function OwnLastWords(props: OwnLastWordsProps) {
   };
 
   return (
-    <Frame
-      title={title}
-      menu={<GameMenu {...props} />}
+    <GameFrame
+      game={props}
+      label={label}
       footer={
-        confirmed ? (
-          <>
-            <p className="center" role="status">
-              {text.game.sent}
-            </p>
-            <button type="button" className="ghost" onClick={() => setConfirmed(false)}>
-              {text.game.change}
-            </button>
-          </>
-        ) : (
-          <>
-            {stored && !busy && <Waiting>{text.game.stillCounts}</Waiting>}
-            <button type="button" className="primary" disabled={heirMissing || busy} onClick={confirm}>
-              {T.done}
-            </button>
-          </>
-        )
+        <>
+          <Choices paused={paused}>
+            {confirmed ? (
+              <>
+                <p className="center" role="status">
+                  {text.game.sent}
+                </p>
+                <button type="button" className="ghost" onClick={() => setConfirmed(false)}>
+                  {text.game.change}
+                </button>
+              </>
+            ) : (
+              <>
+                {stored && !busy && <Waiting>{text.game.stillCounts}</Waiting>}
+                <button type="button" className="primary" disabled={heirMissing || busy} onClick={confirm}>
+                  {T.done}
+                </button>
+              </>
+            )}
+          </Choices>
+          <HostControls {...props} split />
+        </>
       }
     >
       <StepBar room={room} now={now} seconds={game.timers.night} />
       <Heading>{demoted ? T.lastWords.demotedTitle : text.lastWords.own}</Heading>
-      <Live>
+      <Choices paused={paused}>
         {mine.namesHeir && (
           <>
             <Notice kind="warn">{T.lastWords.mayor}</Notice>
@@ -161,9 +136,9 @@ function OwnLastWords(props: OwnLastWordsProps) {
           onPick={pick}
           isDisabled={() => confirmed}
         />
-      </Live>
+      </Choices>
       {notice}
-    </Frame>
+    </GameFrame>
   );
 }
 
@@ -172,30 +147,25 @@ export function Discussion(props: GameProps) {
   const game = gameOf(room);
   const { busy, notice, send } = useRequest(client);
   const { code, step } = room;
-  const paused = room.pausedLeft !== null;
   return (
-    <Frame
-      title={<StepTitle room={room} now={now} label={T.day.discussionTitle(game.night)} />}
-      menu={<GameMenu {...props} />}
+    <GameFrame
+      game={props}
+      label={T.day.discussionTitle(game.night)}
       footer={
-        room.hostPid === seat.pid ? (
-          <>
-            {notice}
-            <div className="footrow">
-              <button type="button" disabled={busy} onClick={() => void send({ op: 'pause', code, step, paused: !paused })}>
-                {paused ? T.day.resume : T.day.pause}
-              </button>
+        <>
+          <HostControls {...props} waiting={text.day.waitVote} />
+          {room.hostPid === seat.pid && !isPaused(room) && (
+            <>
+              {notice}
               <button type="button" disabled={busy} onClick={() => void send({ op: 'extend', code, step })}>
                 {T.day.addTime}
               </button>
-            </div>
-            <button type="button" className="primary" disabled={busy} onClick={() => void send({ op: 'next', code, step })}>
-              {T.day.toVote}
-            </button>
-          </>
-        ) : (
-          <Waiting>{text.day.waitVote}</Waiting>
-        )
+              <button type="button" className="primary" disabled={busy} onClick={() => void send({ op: 'next', code, step })}>
+                {T.day.toVote}
+              </button>
+            </>
+          )}
+        </>
       }
     >
       <div className="clockwrap center">
@@ -203,13 +173,12 @@ export function Discussion(props: GameProps) {
         <div className="big">
           <StepClock room={room} now={now} />
         </div>
-        {paused && <span className="badge warn">{T.day.paused}</span>}
       </div>
       <StepBar room={room} now={now} seconds={game.timers.discussion} />
       <SecretCard room={room} seat={seat} />
       <LastNight view={game} />
       <Roster view={game} />
-    </Frame>
+    </GameFrame>
   );
 }
 
@@ -221,7 +190,8 @@ export function Poll(props: GameProps) {
   const { busy, notice, send } = useRequest(client);
 
   const { view } = seat;
-  const title = <StepTitle room={room} now={now} label={T.poll.title(game.night, T.poll[kind])} />;
+  const label = T.poll.title(game.night, T.poll[kind]);
+  const paused = isPaused(room);
   const count = (
     <p className="center" role="status">
       {text.day.voted(room.votedCount, voterCount)}
@@ -230,14 +200,14 @@ export function Poll(props: GameProps) {
   const bar = <StepBar room={room} now={now} seconds={game.timers.vote} />;
   if (view.kind !== 'ballot') {
     return (
-      <Frame title={title} menu={<GameMenu {...props} />} footer={<Waiting>{text.day.waitResult}</Waiting>}>
+      <GameFrame game={props} label={label} footer={<HostControls {...props} waiting={text.day.waitResult} />}>
         <div className="grow center">
           <Heading>{text.day.voting}</Heading>
           <p>{game.players[seat.seat!]!.alive ? text.day.lostVote : text.day.deadNoVote}</p>
           {count}
         </div>
         {bar}
-      </Frame>
+      </GameFrame>
     );
   }
 
@@ -246,24 +216,27 @@ export function Poll(props: GameProps) {
   const cast = (target: PlayerId | null) =>
     void send({ op: 'act', code: room.code, step: room.step, action: { type: 'ballot', target } });
   return (
-    <Frame
-      title={title}
-      menu={<GameMenu {...props} />}
+    <GameFrame
+      game={props}
+      label={label}
       footer={
-        sent ? (
-          <p className="center" role="status">
-            {text.day.sent}
-          </p>
-        ) : (
-          <>
-            <button type="button" className="ghost" disabled={busy} onClick={() => cast(null)}>
-              {T.poll.blank}
-            </button>
-            <button type="button" className="primary" disabled={busy || picked === null} onClick={() => cast(picked)}>
-              {T.poll.confirm}
-            </button>
-          </>
-        )
+        <>
+          {sent ? (
+            <p className="center" role="status">
+              {text.day.sent}
+            </p>
+          ) : (
+            <Choices paused={paused}>
+              <button type="button" className="ghost" disabled={busy} onClick={() => cast(null)}>
+                {T.poll.blank}
+              </button>
+              <button type="button" className="primary" disabled={busy || picked === null} onClick={() => cast(picked)}>
+                {T.poll.confirm}
+              </button>
+            </Choices>
+          )}
+          <HostControls {...props} split />
+        </>
       }
     >
       {bar}
@@ -273,7 +246,7 @@ export function Poll(props: GameProps) {
       </p>
       <SecretCard room={room} seat={seat} />
       {view.weight === 2 && <Notice kind="warn">{T.poll.double}</Notice>}
-      <Live>
+      <Choices paused={paused}>
         <PlayerGrid
           players={view.options.map(({ id }) => game.players[id]!)}
           picked={picked === null ? [] : [picked]}
@@ -281,23 +254,23 @@ export function Poll(props: GameProps) {
           isDisabled={(id) => sent || busy || id === lover}
           tag={(id) => (id === lover ? T.poll.lover : '')}
         />
-      </Live>
+      </Choices>
       {count}
       <p className="muted">{T.poll.timeout}</p>
       {notice}
-    </Frame>
+    </GameFrame>
   );
 }
 
 export function Result(props: GameProps) {
-  const { room, now } = props;
+  const { room } = props;
   const game = gameOf(room);
   const result = game.result!;
   const names = game.players.map((player) => player.name);
   return (
-    <Frame
-      title={<StepTitle room={room} now={now} label={T.poll.resultTitle} />}
-      menu={<GameMenu {...props} />}
+    <GameFrame
+      game={props}
+      label={T.poll.resultTitle}
       footer={<NextControl {...props} label={result.outcome.type === 'revote' ? T.poll.again : T.continue} />}
     >
       <Heading>{T.poll.count}</Heading>
@@ -305,7 +278,7 @@ export function Result(props: GameProps) {
       <Notice kind="warn">
         <b>{resultText(result, names)}</b>
       </Notice>
-    </Frame>
+    </GameFrame>
   );
 }
 
@@ -315,6 +288,7 @@ export function End({ room, onExit }: GameProps) {
   return (
     <Frame
       title={T.end.title}
+      menu={<RolesButton game={game} />}
       footer={
         <>
           <LogButton label={T.end.fullLog} log={game.log} names={names} over onQuit={onExit} />

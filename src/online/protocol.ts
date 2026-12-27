@@ -14,8 +14,11 @@ import type {
 
 /** Input is still accepted this long after a deadline, and `tick` only after it. */
 export const GRACE_MS = 1000;
-/** How long the host must be offline before others may continue (room option). */
+/** How long the host must be offline before others may continue (room option) or end a pause (always). */
 export const HOST_AWAY_MS = 60_000;
+/** The host may end a night step only after this time plus a random part, so that the step of a dead role does not stand out. */
+export const NIGHT_MIN_MS = 10_000;
+export const NIGHT_MIN_SPREAD_MS = 5_000;
 export const NAME_LENGTH = 16;
 export const CODE_LENGTH = 4;
 
@@ -65,7 +68,7 @@ export type RoomError =
   | 'notHost'
   | 'staleStep'
   | 'tooEarly'
-  | 'speakerOnline'
+  | 'paused'
   | 'badSetup';
 
 export type ApiError = RoomError | ActionError;
@@ -84,7 +87,10 @@ export interface RoomView {
   /** Server clock, like `deadline`. */
   stepStartedAt: number;
   deadline: number | null;
+  /** Time left while the game is paused, otherwise null. */
   pausedLeft: number | null;
+  /** When the pause began. */
+  pausedAt: number | null;
   /** `waitingFor` is filled for last words only. */
   game: PublicView | null;
   /** Ballots cast in the open poll. */
@@ -111,6 +117,11 @@ export interface SeatState {
   sent: SeatAction | null;
   /** Confirmed votes of the pack, for living wolves in their round only. */
   packVotes: { by: PlayerId; targets: PlayerId[] }[] | null;
+  /**
+   * Ending the step early, for the host only: it tells whether the others have chosen.
+   * `from`: server time from which it is possible. Null at night until every living player has confirmed.
+   */
+  control: { from: number | null; sent: boolean } | null;
 }
 
 export type SeatView = SeatState | { kicked: true };

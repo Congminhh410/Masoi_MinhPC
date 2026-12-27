@@ -3,7 +3,7 @@ import { getAuth } from 'firebase-admin/auth';
 import type { Rng } from '../src/engine';
 import type { ApiReply, RoomError } from '../src/online/protocol';
 import { parseRequest } from './parse';
-import { applyRequest, cleanName, createRoom, randomCode } from './room';
+import { applyRequest, cleanName, createRoom, randomCode, upgradeRoom } from './room';
 import { DatabaseError, firebaseStore } from './store';
 import type { RoomStore } from './store';
 
@@ -39,9 +39,10 @@ export async function handleRequest({ store, now, rng }: Deps, uid: string, body
       return { ok: true, code };
     }
 
-    const { room, etag } = await store.load(request.code);
-    if (!room) return { ok: false, error: 'notFound' };
-    const needsPresence = request.op === 'next' || request.op === 'skip';
+    const { room: stored, etag } = await store.load(request.code);
+    if (!stored) return { ok: false, error: 'notFound' };
+    const room = upgradeRoom(stored);
+    const needsPresence = request.op === 'next' || (request.op === 'pause' && !request.paused);
     const offlineSince = needsPresence ? await store.offlineSince(request.code) : () => null;
     const result = applyRequest(room, uid, request, { now: arrival, rng, offlineSince });
     if (!result.ok) return result;

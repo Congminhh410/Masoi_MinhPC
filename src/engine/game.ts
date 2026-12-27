@@ -84,7 +84,7 @@ function settle(state: GameState): void {
     addLog(state, 'gameEnded', { winner });
   } else if (state.afterQueue === 'night') {
     startNight(state);
-  } else if (state.night === 1) {
+  } else if (state.night === 1 && state.config.rules.mayor) {
     startPoll(state, 'election');
   } else {
     startDiscussion(state);

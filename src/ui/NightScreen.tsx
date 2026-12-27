@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { Action, ActionError, NightChoice, PlayerId, PrivateView, PublicView } from '../engine';
 import { useCountdown } from '../passplay/useCountdown';
 import { RevealScreen } from './RevealScreen';
+import { RolesButton } from './RolesSheet';
 import { DoneButton, Heading, LockScreen, Notice, PlayerGrid, Shell, TimerBar } from './components';
 import { taskText, useNightPick } from './nightPick';
 import { T, errorText } from './text';
@@ -12,6 +13,7 @@ interface NightScreenProps {
   view: PublicView;
   seat: PlayerId;
   mine: Extract<PrivateView, { kind: 'night' }>;
+  reopened: boolean;
   dispatch(action: Action): ActionError | null;
 }
 
@@ -22,15 +24,25 @@ export function NightScreen(props: NightScreenProps) {
   const [rejected, setRejected] = useState<ActionError | null>(null);
   const { name } = view.players[seat]!;
   const title = text.turn(view.night, seat + 1, view.players.length);
+  const menu = <RolesButton game={view} />;
   const send = (choice: NightChoice) => dispatch({ type: 'night', actorId: seat, choice });
 
   if (step === 'locked') {
-    return <LockScreen title={title} name={name} onUnlock={() => setStep(mine.card === null ? 'turn' : 'card')} />;
+    return (
+      <LockScreen
+        title={title}
+        menu={menu}
+        name={name}
+        reopened={props.reopened}
+        onUnlock={() => setStep(mine.card === null ? 'turn' : 'card')}
+      />
+    );
   }
   if (step === 'card') {
     return (
       <RevealScreen
         title={title}
+        menu={menu}
         name={name}
         role={mine.card!}
         hint={T.reveal.first}
@@ -45,6 +57,7 @@ export function NightScreen(props: NightScreenProps) {
     return (
       <RevealScreen
         title={title}
+        menu={menu}
         name={name}
         role={tookCard ? task.cards[chosen.card!]! : mine.card!}
         hint={T.reveal.again}
@@ -95,6 +108,7 @@ function NightTurn({ view, seat, mine, dispatch, title, initialError, onSubmit }
   return (
     <Shell
       title={title}
+      menu={<RolesButton game={view} />}
       footer={
         <DoneButton
           minWait={view.timers.fakeWait}

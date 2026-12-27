@@ -6,8 +6,9 @@ import type { Room } from '../server/room';
 import { firebaseStore } from '../server/store';
 import { ROLE_IDS, applyAction, defaultRules, defaultTimers, isWolfRole } from '../src/engine';
 import type { GameState, NightChoice, NightTask, PlayerId, RoleCounts, RoleId } from '../src/engine';
-import { GRACE_MS, HOST_AWAY_MS } from '../src/online/protocol';
+import { GRACE_MS, HOST_AWAY_MS, NIGHT_MIN_MS, NIGHT_MIN_SPREAD_MS } from '../src/online/protocol';
 import type { RoomRequest, RoomSettings, RoomView, SeatAction, SeatState, SeatView } from '../src/online/protocol';
+import { upgradeRoomView, upgradeSeat } from '../src/online/upgrade';
 import { MemoryStore, seededRng } from './helpers';
 
 let store: MemoryStore;
@@ -73,12 +74,14 @@ async function patchRoom(code: string, change: (room: Room, game: GameState) => 
   expect(await store.save(room!, etag)).toBe(true);
 }
 
-/** A running game with known roles by seat. */
+const WITH_MAYOR = { ...defaultRules(), mayor: true };
+
+/** A running game with known roles by seat. It has a Mayor unless `patch` says otherwise. */
 async function started(roles: RoleId[], patch: Partial<RoomSettings> = {}, spares: RoleId[] = []): Promise<string> {
   const code = await lobby(roles.length);
   const deck = counts({});
   for (const role of roles) deck[role] += 1;
-  await ok(uid(0), { op: 'start', code, settings: settings({ counts: deck, ...patch }) });
+  await ok(uid(0), { op: 'start', code, settings: settings({ counts: deck, rules: WITH_MAYOR, ...patch }) });
   await patchRoom(code, (_, game) => {
     game.players.forEach((player, i) => {
       player.role = roles[i]!;
@@ -100,6 +103,11 @@ async function expire(code: string, seat = 1): Promise<void> {
   clock = Math.max(clock, deadline! + GRACE_MS + 1);
   expect(await errorOf(uid(seat), { op: 'tick', code, step })).toBeNull();
 }
+
+const skip = (code: string, seat = 0) => errorOf(uid(seat), { op: 'skip', code, step: viewOf(code).step });
+const pause = (code: string, paused: boolean, seat = 0) =>
+  errorOf(uid(seat), { op: 'pause', code, step: viewOf(code).step, paused });
+const controlsOf = (code: string) => viewOf(code).players.map((_, seat) => seatOf(code, seat).control);
 
 /** Ends the night without further choices. */
 async function sleep(code: string): Promise<void> {
@@ -283,6 +291,17 @@ describe('request format', () => {
     for (const body of invalid) expect(parseRequest(body), JSON.stringify(body)).toBeNull();
   });
 
+  it('accepts rules without the Mayor from an app that does not know the option yet', () => {
+    const { mayor: _mayor, ...old } = defaultRules();
+    const body = (rules: object) => ({ op: 'start', code: 'ABCD', settings: { ...settings(), rules } });
+    expect(parseRequest(body(old))).toEqual(body({ ...old, mayor: false }));
+    expect(parseRequest(body({ ...old, mayor: true }))).toEqual(body({ ...old, mayor: true }));
+    const { fool: _fool, ...missing } = old;
+    for (const bad of [missing, { ...old, extra: true }, { ...old, mayor: 1 }, { ...old, mayor: undefined }, []]) {
+      expect(parseRequest(body(bad)), JSON.stringify(bad)).toBeNull();
+    }
+  });
+
   it('reports a malformed body without touching the room', async () => {
     const code = await lobby(4);
     const { writes } = store;
@@ -308,8 +327,8 @@ describe('who may do what, and when', () => {
     for (const op of ['pause', 'extend', 'skip'] as const) {
       const body = { op, code, step, ...(op === 'pause' && { paused: true }) };
       expect(await errorOf(uid(1), body)).toBe('notHost');
-      expect(await errorOf(uid(0), body)).toBe('wrongPhase');
     }
+    expect(await errorOf(uid(0), { op: 'extend', code, step })).toBe('wrongPhase');
     const quiet = await lobby(4);
     expect(await next(quiet)).toBe('wrongPhase');
   });
@@ -737,15 +756,14 @@ describe('last words', () => {
     expect(mayor?.alive).toBe(true);
   });
 
-  it('can be skipped by the host only while the speaker is offline', async () => {
+  it('can be skipped by the host only, at any time and also while the speaker is online', async () => {
     const code = await speaking(HUNT, 1);
-    const { step } = viewOf(code);
-    const skip = (seat: number) => errorOf(uid(seat), { op: 'skip', code, step });
-    expect(await skip(0)).toBe('speakerOnline');
-    store.setPresence(code, 'p2', clock);
-    expect(await skip(2)).toBe('notHost');
-    expect(await skip(0)).toBeNull();
-    expect(await skip(0)).toBe('staleStep');
+    const { step, stepStartedAt } = viewOf(code);
+    expect(controlsOf(code)).toEqual([{ from: stepStartedAt, sent: false }, ...Array(6).fill(null)]);
+    expect(await skip(code, 2)).toBe('notHost');
+    expect(await skip(code, 1)).toBe('notHost');
+    expect(await skip(code)).toBeNull();
+    expect(await errorOf(uid(0), { op: 'skip', code, step })).toBe('staleStep');
     expect(viewOf(code).game!.phase).toBe('election');
     expect(viewOf(code).game!.players.filter((p) => !p.alive)).toHaveLength(1);
   });
@@ -753,7 +771,7 @@ describe('last words', () => {
   it('keeps a stored shot when the host skips', async () => {
     const code = await speaking(HUNT, 1);
     expect(await act(code, 1, { type: 'lastWords', shot: 4, heir: null })).toBeNull();
-    store.setPresence(code, 'p2', clock);
+    expect(seatOf(code, 0).control).toMatchObject({ sent: true });
     await ok(uid(0), { op: 'skip', code, step: viewOf(code).step });
     expect(viewOf(code).game!.announcement).toEqual({ kind: 'extra', deaths: [4] });
   });
@@ -766,10 +784,272 @@ describe('last words', () => {
         game.mayorId = 2;
       });
       expect(await act(code, 2, { type: 'lastWords', shot: null, heir })).toBeNull();
-      store.setPresence(code, 'p3', clock);
       await ok(uid(0), { op: 'skip', code, step: viewOf(code).step });
       expect(viewOf(code).game!.players.find((p) => p.isMayor)?.id).toBe(heir);
     }
+  });
+});
+
+describe('the host ends a night step', () => {
+  const quiet: NightChoice[] = [{ kind: 'wolf', targets: [4] }, { kind: 'seer' }, { kind: 'guard', target: null }];
+  /** Everybody in `seats` confirms at once. */
+  async function confirm(code: string, seats: number[]): Promise<void> {
+    for (const seat of seats) expect(await choose(code, seat, quiet[seat] ?? { kind: 'idle' })).toBeNull();
+  }
+  const ALL = VILLAGE.map((_, seat) => seat);
+
+  it('only after everybody confirmed and the random minimum has passed', async () => {
+    const minimums = new Set<number>();
+    for (let game = 0; game < 10; game++) {
+      const code = await started(VILLAGE);
+      const { step, stepStartedAt } = viewOf(code);
+      const from = roomOf(code).advanceFrom!;
+      minimums.add(from - stepStartedAt);
+      expect(from - stepStartedAt).toBeGreaterThanOrEqual(NIGHT_MIN_MS);
+      expect(from - stepStartedAt).toBeLessThan(NIGHT_MIN_MS + NIGHT_MIN_SPREAD_MS);
+
+      await confirm(code, ALL.slice(0, -1));
+      expect(controlsOf(code)).toEqual([{ from: null, sent: false }, ...Array(5).fill(null)]);
+      await confirm(code, ALL.slice(-1));
+      expect(controlsOf(code)).toEqual([{ from, sent: true }, ...Array(5).fill(null)]);
+      // Nothing that another phone can read tells that everybody has finished.
+      expect(store.node(code)!.public).not.toContain('advanceFrom');
+
+      clock = stepStartedAt + 9900;
+      expect(await skip(code)).toBe('tooEarly');
+      clock = from - 1;
+      expect(await skip(code)).toBe('tooEarly');
+      expect(viewOf(code).step).toBe(step);
+      clock = from;
+      expect(await skip(code, 1)).toBe('notHost');
+      expect(await skip(code)).toBeNull();
+      expect(viewOf(code)).toMatchObject({ step: step + 1, game: { nightRound: { kind: 'witch' } } });
+      expect(seatOf(code, 3).view).toMatchObject({ task: { victims: [4] } });
+    }
+    expect(minimums.size).toBeGreaterThan(1);
+  });
+
+  it('never while a confirmation is missing, and never by itself', async () => {
+    const code = await started(VILLAGE);
+    const { step, deadline } = viewOf(code);
+    await confirm(code, ALL.slice(1));
+    clock = deadline! - 1;
+    expect(await skip(code)).toBe('tooEarly');
+    await confirm(code, [0]);
+    expect(viewOf(code).step).toBe(step);
+    expect(await errorOf(uid(1), { op: 'tick', code, step })).toBe('tooEarly');
+    expect(await skip(code)).toBeNull();
+  });
+
+  it('also when dead, and without waiting for the dead', async () => {
+    const code = await started(['villager', 'werewolf', 'seer', 'guard', 'villager', 'villager']);
+    await patchRoom(code, (_, game) => void (game.players[0]!.alive = false));
+    const choices: NightChoice[] = [{ kind: 'wolf', targets: [] }, { kind: 'seer' }, { kind: 'guard', target: null }, { kind: 'idle' }, { kind: 'idle' }];
+    for (const [i, choice] of choices.entries()) expect(await choose(code, i + 1, choice)).toBeNull();
+    clock = roomOf(code).advanceFrom!;
+    expect(seatOf(code, 0).control).toEqual({ from: clock, sent: true });
+    expect(await skip(code)).toBeNull();
+    expect(viewOf(code).game!.phase).toBe('dawn');
+  });
+});
+
+describe('the host ends a poll', () => {
+  /** At the election of day 1, or at its lynch vote without a Mayor. */
+  async function poll(kind: 'election' | 'vote'): Promise<string> {
+    const code = await started(VILLAGE, { rules: { ...defaultRules(), mayor: kind === 'election' } });
+    await sleep(code);
+    expect(await next(code)).toBeNull();
+    if (kind === 'vote') {
+      expect(viewOf(code).game).toMatchObject({ phase: 'discussion', night: 1 });
+      expect(await skip(code)).toBe('wrongPhase');
+      expect(await next(code)).toBeNull();
+    }
+    expect(viewOf(code).game!.phase).toBe(kind);
+    return code;
+  }
+
+  it.each(['election', 'vote'] as const)('%s: missing ballots are blank, sent ones count', async (kind) => {
+    const code = await poll(kind);
+    expect(await skip(code, 1)).toBe('notHost');
+    const { stepStartedAt } = viewOf(code);
+    expect(controlsOf(code)).toEqual([{ from: stepStartedAt, sent: false }, ...Array(5).fill(null)]);
+    expect(await act(code, 1, { type: 'ballot', target: 3 })).toBeNull();
+    expect(controlsOf(code)).toEqual([{ from: stepStartedAt, sent: true }, ...Array(5).fill(null)]);
+    expect(await skip(code)).toBeNull();
+    expect(viewOf(code)).toMatchObject({ blankCount: 5, game: { phase: 'result', result: { totals: [{ id: 3, votes: 1 }] } } });
+    expect(await skip(code)).toBe('wrongPhase');
+    expect(controlsOf(code)).toEqual(Array(6).fill(null));
+  });
+
+  it('without any ballot: nobody is lynched, an election is repeated and then drawn', async () => {
+    const vote = await poll('vote');
+    expect(await skip(vote)).toBeNull();
+    expect(viewOf(vote).game!.result!.outcome).toEqual({ type: 'nobody', reason: 'blank' });
+
+    const election = await poll('election');
+    expect(await skip(election)).toBeNull();
+    expect(viewOf(election).game!.result!.outcome).toEqual({ type: 'revote' });
+    expect(await next(election)).toBeNull();
+    expect(await skip(election)).toBeNull();
+    expect(viewOf(election).game!.result!.outcome).toMatchObject({ type: 'mayor', random: true });
+  });
+});
+
+describe('pause', () => {
+  /** A game that stands in the wanted step, and a choice that seat 1 could send there. */
+  async function at(phase: 'night' | 'lastWords' | 'vote' | 'discussion'): Promise<{ code: string; action: SeatAction }> {
+    const code = await started(['werewolf', 'seer', 'guard', 'witch', 'villager', 'villager', 'villager'], { rules: defaultRules() });
+    if (phase === 'night') return { code, action: { type: 'inspect', target: 0 } };
+    if (phase === 'lastWords') await choose(code, 0, { kind: 'wolf', targets: [1] });
+    await sleep(code);
+    expect(await next(code)).toBeNull();
+    if (phase === 'vote') expect(await next(code)).toBeNull();
+    expect(viewOf(code).game!.phase).toBe(phase);
+    return { code, action: phase === 'lastWords' ? { type: 'lastWords', shot: null, heir: null } : { type: 'ballot', target: 0 } };
+  }
+  const PHASES = ['night', 'lastWords', 'vote', 'discussion'] as const;
+
+  it.each(PHASES)('%s: stops the clock and every choice, then goes on with the same time', async (phase) => {
+    const { code, action } = await at(phase);
+    const { step, deadline } = viewOf(code);
+    clock += 7000;
+    const left = deadline! - clock;
+    expect(await pause(code, true, 1)).toBe('notHost');
+    expect(viewOf(code)).toMatchObject({ pausedAt: null, pausedLeft: null });
+    expect(await pause(code, true)).toBeNull();
+    const pausedAt = clock;
+    expect(viewOf(code)).toMatchObject({ step, deadline: null, pausedLeft: left, pausedAt });
+
+    clock += 500_000;
+    const stored = store.node(code)!.server;
+    expect(await act(code, 1, action)).toBe('paused');
+    expect(await skip(code)).toBe('paused');
+    expect(await next(code)).toBe('paused');
+    expect(await errorOf(uid(1), { op: 'tick', code, step })).toBe('tooEarly');
+    expect(await pause(code, true)).toBeNull();
+    expect(await errorOf(uid(0), { op: 'skip', code, step: step - 1 })).toBe('staleStep');
+    expect(store.node(code)!.server).toBe(stored);
+
+    expect(await pause(code, false)).toBeNull();
+    expect(viewOf(code)).toMatchObject({ step, deadline: clock + left, pausedLeft: null, pausedAt: null });
+    if (phase !== 'discussion') expect(await act(code, 1, action)).toBeNull();
+  });
+
+  it('holds the minimum of the night as well', async () => {
+    const { code } = await at('night');
+    const choices: NightChoice[] = [{ kind: 'wolf', targets: [] }, { kind: 'seer' }, { kind: 'guard', target: null }];
+    for (let seat = 0; seat < 7; seat++) await choose(code, seat, choices[seat] ?? { kind: 'idle' });
+    const from = roomOf(code).advanceFrom!;
+    clock += 4000;
+    await pause(code, true);
+    clock += 60_000;
+    await pause(code, false);
+    expect(seatOf(code, 0).control).toEqual({ from: from + 60_000, sent: true });
+    clock = from + 60_000 - 1;
+    expect(await skip(code)).toBe('tooEarly');
+    clock += 1;
+    expect(await skip(code)).toBeNull();
+  });
+
+  it.each(PHASES)('%s: somebody else may resume when the host is gone for 60 s', async (phase) => {
+    const { code } = await at(phase);
+    await pause(code, true);
+    const pausedAt = clock;
+    // Offline since before the pause: the 60 s start with the pause.
+    store.setPresence(code, 'p1', pausedAt - 10 * HOST_AWAY_MS);
+    clock = pausedAt + 59_900;
+    expect(await pause(code, false, 2)).toBe('notHost');
+    store.setPresence(code, 'p1', pausedAt + 5000);
+    clock = pausedAt + 64_900;
+    expect(await pause(code, false, 2)).toBe('notHost');
+    clock = pausedAt + 65_000;
+    expect(await errorOf('outsider', { op: 'pause', code, step: viewOf(code).step, paused: false })).toBe('notFound');
+    expect(await pause(code, false, 2)).toBeNull();
+    expect(viewOf(code).pausedAt).toBeNull();
+    // Two players tapped at the same time.
+    expect(await pause(code, false, 3)).toBeNull();
+    expect(await pause(code, true, 2)).toBe('notHost');
+  });
+
+  it('is only ended by the host while the host is online', async () => {
+    const { code } = await at('vote');
+    await pause(code, true);
+    clock += 100 * HOST_AWAY_MS;
+    expect(await pause(code, false, 1)).toBe('notHost');
+    expect(await pause(code, false)).toBeNull();
+  });
+
+  it('does not exist in a step without a clock', async () => {
+    const code = await started(VILLAGE);
+    await sleep(code);
+    expect(viewOf(code).game!.phase).toBe('dawn');
+    expect(await pause(code, true)).toBe('wrongPhase');
+  });
+});
+
+describe('data stored by an older version', () => {
+  /** Removes everything that was added with the Mayor option and the pause. */
+  async function age(code: string): Promise<void> {
+    await patchRoom(code, (room, game) => {
+      const old = room as Partial<Room>;
+      delete old.pausedAt;
+      delete old.advanceFrom;
+      delete (room.settings.rules as { mayor?: boolean }).mayor;
+      if (game) delete (game.config.rules as { mayor?: boolean }).mayor;
+    });
+  }
+
+  it('keeps the Mayor of a running game and lets the host continue the night', async () => {
+    const code = await started(VILLAGE);
+    await age(code);
+    const { stepStartedAt, step } = viewOf(code);
+    const choices: NightChoice[] = [{ kind: 'wolf', targets: [] }, { kind: 'seer' }, { kind: 'guard', target: null }];
+    for (let seat = 0; seat < 6; seat++) expect(await choose(code, seat, choices[seat] ?? { kind: 'idle' })).toBeNull();
+    expect(seatOf(code, 0).control).toEqual({ from: stepStartedAt + 15_000, sent: true });
+    clock = stepStartedAt + 15_000;
+    expect(await skip(code)).toBeNull();
+    expect(viewOf(code)).toMatchObject({ step: step + 1, settings: { rules: { mayor: true } }, game: { rules: { mayor: true } } });
+    await sleep(code);
+    expect(await next(code)).toBeNull();
+    expect(viewOf(code).game!.phase).toBe('election');
+  });
+
+  it('resumes a discussion that was paused before', async () => {
+    const code = await started(VILLAGE, { rules: defaultRules() });
+    await sleep(code);
+    await next(code);
+    await pause(code, true);
+    const { pausedLeft } = viewOf(code);
+    await age(code);
+    clock += 5000;
+    expect(await pause(code, false)).toBeNull();
+    expect(viewOf(code)).toMatchObject({ deadline: clock + pausedLeft!, pausedLeft: null, pausedAt: null });
+  });
+
+  it('starts a waiting room without a Mayor', async () => {
+    const code = await lobby(4);
+    await age(code);
+    await ok(uid(4), { op: 'join', code, name: 'P4' });
+    expect(viewOf(code).settings).toEqual(settings());
+  });
+
+  it('completes the views that a phone reads', async () => {
+    const code = await started(VILLAGE, { counts: null });
+    const now = viewOf(code);
+    const old = viewOf(code) as Partial<RoomView> & RoomView;
+    delete (old as Partial<RoomView>).pausedAt;
+    delete (old.game as { roles?: unknown }).roles;
+    delete (old.game as { rules?: unknown }).rules;
+    delete (old.settings.rules as { mayor?: boolean }).mayor;
+    expect(upgradeRoomView(old)).toEqual(now);
+    expect(upgradeRoomView(now)).toEqual(now);
+    expect(upgradeRoomView({ ...old, pausedLeft: 5 }).pausedAt).toBe(now.stepStartedAt);
+
+    const seat = seatOf(code, 0);
+    const { control: _control, ...oldSeat } = seat;
+    expect(upgradeSeat(oldSeat as SeatState)).toEqual({ ...seat, control: null });
+    expect(upgradeSeat(seat)).toEqual(seat);
+    expect(upgradeSeat({ kicked: true })).toEqual({ kicked: true });
   });
 });
 
@@ -854,7 +1134,7 @@ const SECRET_KEYS = [
 ];
 
 /** Engine state that no client may receive, not even about the own seat. */
-const STATE_KEYS = ['biteLimit', 'pending', 'turned', 'changedNight'];
+const STATE_KEYS = ['biteLimit', 'pending', 'turned', 'changedNight', 'advanceFrom'];
 
 /** Every string value and key in `value`, with the path that leads to it. */
 function strings(value: unknown, path = ''): { path: string; text: string }[] {
@@ -876,8 +1156,8 @@ function expectNoLeak(code: string): void {
   expect(node.public).not.toContain('uid');
   expect(node.public).not.toContain('"drafts"');
   const publicTexts = strings(rest);
-  // The step name depends on the deck only, and a Fool may have shown the card.
-  const allowed = ['.game.nightRound.kind', '.game.players[].shownRole'];
+  // The step name, the roles and the rules depend on the setup only, and a Fool may have shown the card.
+  const allowed = ['.game.nightRound.kind', '.game.players[].shownRole', '.game.roles[]', '.game.rules.fool', '.game.rules.tanner'];
   expect(publicTexts.filter(isRole).filter(({ path }) => !allowed.includes(path))).toEqual([]);
   expect(publicTexts.filter(({ text }) => [...SECRET_KEYS, ...STATE_KEYS].includes(text))).toEqual([]);
   expect(view.game!.ending).toBeNull();
@@ -893,6 +1173,7 @@ function expectNoLeak(code: string): void {
     const seat = JSON.parse(text) as SeatState;
     expect(seat).toMatchObject({ seat: id, role: player.role, loverId: player.loverId });
     expect(strings(seat).filter((entry) => STATE_KEYS.includes(entry.text))).toEqual([]);
+    if (id !== 0) expect(seat.control).toBeNull();
     if (player.turned) expect(seat.role).toBe('cursed');
     const task: NightTask | null = seat.view.kind === 'night' ? seat.view.task : null;
     const { role: _role, ...others } = seat;
@@ -966,7 +1247,7 @@ describe('full games with all 15 roles', { timeout: 30_000 }, () => {
   it.each([1, 2, 3, 4, 5, 6, 7, 8])('reaches the end without leaking anything (seed %i)', async (seed) => {
     rng = seededRng(seed);
     const code = await lobby(PLAYERS);
-    const rules = { ...defaultRules(), tanner: seed % 2 ? 'side' : 'end', wolfWin: seed % 3 ? 'parity' : 'wipe' } as const;
+    const rules = { ...defaultRules(), mayor: seed <= 4, tanner: seed % 2 ? 'side' : 'end', wolfWin: seed % 3 ? 'parity' : 'wipe' } as const;
     await ok(uid(0), {
       op: 'start',
       code,

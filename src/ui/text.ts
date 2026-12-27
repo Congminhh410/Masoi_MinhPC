@@ -86,8 +86,8 @@ const ROOM_ERRORS: Record<RoomError | 'network', string> = {
   started: 'Ván đã bắt đầu, không vào thêm được.',
   notHost: 'Chỉ chủ phòng làm được việc này.',
   staleStep: 'Bước này đã qua. Lựa chọn của bạn không được ghi.',
-  tooEarly: 'Chưa hết giờ.',
-  speakerOnline: 'Người này đang có mặt, không bỏ qua được.',
+  tooEarly: 'Chưa sang bước tiếp được. Hãy thử lại sau ít giây.',
+  paused: 'Ván đang tạm dừng. Hãy thử lại khi ván chạy tiếp.',
   badSetup: 'Thiết lập ván chưa hợp lệ.',
 };
 
@@ -258,6 +258,10 @@ export const T = {
     toRules: 'Tiếp: luật và thời gian',
     start: 'Bắt đầu ván',
     houseRules: 'Luật nhóm',
+    mayorCard: 'Thị trưởng',
+    mayor: 'Chơi có Thị trưởng',
+    mayorOn: 'Bầu trước ngày đầu. Phiếu treo cổ tính 2, chết thì chỉ định người kế.',
+    mayorOff: 'Không bầu: ngày đầu vào thẳng thảo luận, mỗi người 1 phiếu.',
     guard: 'Bảo vệ',
     guardSelf: 'Được tự bảo vệ',
     guardNoRepeat: 'Không che 1 người 2 đêm liền',
@@ -274,6 +278,8 @@ export const T = {
       noMayor: 'Sống, vẫn bỏ phiếu, không ứng cử',
       win: 'Thắng độc lập',
     },
+    /** Instead of `noMayor` in a game without a Mayor. */
+    foolKeepsVote: 'Sống, vẫn bỏ phiếu',
     tanner: 'Kẻ chán đời bị treo',
     tannerOptions: { end: 'Thắng ngay, hết ván', side: 'Thắng phụ, chơi tiếp' },
     elderArmour: 'Giáp Già làng',
@@ -291,6 +297,7 @@ export const T = {
     pass: 'Chuyền máy cho',
     hint: 'Người khác không nhìn màn hình.',
     unlock: (name: string) => `Tôi là ${name} – mở khóa`,
+    reopened: 'Đã mở lại ván đang chơi.',
   },
 
   reveal: {
@@ -390,6 +397,7 @@ export const T = {
     addTime: `+${EXTRA_SECONDS} giây`,
     added: (seconds: number) => `Đã cộng ${seconds} giây`,
     toVote: 'Bỏ phiếu ngay',
+    reopened: 'Đã mở lại ván. Đồng hồ đang tạm dừng, bấm "Tiếp tục" khi cả bàn sẵn sàng.',
   },
 
   poll: {
@@ -413,7 +421,7 @@ export const T = {
     again: 'Bầu lại',
   },
 
-  /** The table votes by hand on a shared device. The reminders are the same in every game, so they tell nothing. */
+  /** The table votes by hand on a shared device. The reminders depend on the group's rules only, so they tell nothing. */
   tableVote: {
     election: {
       heading: 'Ai làm Thị trưởng?',
@@ -424,10 +432,10 @@ export const T = {
     lynch: {
       heading: 'Cả làng giơ tay',
       hint: 'Một người bấm người bị treo cổ, rồi xác nhận.',
-      reminder:
-        'Phiếu Thị trưởng tính 2. Được tự bầu mình. Người mất quyền bầu không giơ tay. Hai người yêu nhau không bầu treo cổ nhau.',
+      reminder: 'Được tự bầu mình. Người mất quyền bầu không giơ tay. Hai người yêu nhau không bầu treo cổ nhau.',
       confirm: (name: string) => `Xác nhận: treo cổ ${name}`,
     },
+    mayorVote: 'Phiếu Thị trưởng tính 2.',
     nobody: 'Không treo ai',
     nobodyHint: '(hoà hoặc cả bàn bỏ qua)',
     confirmNobody: 'Xác nhận: không treo ai',
@@ -479,6 +487,28 @@ export const T = {
     wolves: 'Sói',
     specials: 'Vai chức năng',
     villagers: 'Dân',
+  },
+
+  roleSheet: {
+    title: 'Luật vai',
+    intro: 'Các vai có trong ván này. Ai mở cũng thấy như nhau, không cho biết ai giữ vai nào.',
+    flow: 'Một đêm và một ngày diễn ra thế nào',
+    night: 'Đêm, theo thứ tự',
+    day: 'Ban ngày',
+    winning: 'Thắng thua',
+    firstTime: 'Mới chơi lần đầu?',
+    advice: [
+      'Đừng cho ai xem màn hình của mình.',
+      'Không có việc ban đêm vẫn bấm như mọi người để không bị lộ.',
+      'Đã chết thì không nói gì về điều mình biết.',
+    ],
+    what: 'Làm gì',
+    when: 'Khi nào',
+    tip: 'Người mới:',
+    mayor: 'Thị trưởng',
+    mayorTeam: 'Chức danh, không phải lá bài',
+    mayorWhat: 'Phiếu treo cổ tính 2. Khi chết thì chỉ định người kế.',
+    mayorWhen: 'Được cả làng bầu trước ngày đầu.',
   },
 
   online: {
@@ -554,7 +584,7 @@ export const T = {
       room: 'Phòng',
       continueWithoutHost: 'Chủ phòng mất mạng quá 60 giây: ai cũng bấm tiếp được',
       keepAwake: 'Giữ màn hình luôn sáng',
-      fullTime: 'Lượt đêm luôn chạy hết đồng hồ để không lộ ai có việc.',
+      fullTime: 'Đêm không tự chuyển bước. Mọi người Xác nhận xong, chủ phòng mới có nút "Tiếp tục" (sau ít nhất 10–15 giây).',
       hello: (name: string) => `Chào ${name}!`,
       waiting: 'Bạn đã vào phòng. Chờ chủ phòng bắt đầu ván.',
       roomRules: 'Luật của phòng',
@@ -562,11 +592,11 @@ export const T = {
         `Đêm ${night} giây · Thảo luận ${discussion / 60} phút · Bỏ phiếu ${vote} giây · Sói hòa phiếu: ${
           tie === 'random' ? 'cắn ngẫu nhiên trong nhóm hòa' : 'không cắn ai'
         }.`,
+      withMayor: 'Có Thị trưởng.',
     },
 
     game: {
       players: 'Người chơi',
-      info: 'Luật · Nhật ký',
       aliveCount: (count: number) => `Còn sống ${count}`,
       out: 'Đã loại',
       alive: 'Sống',
@@ -580,13 +610,36 @@ export const T = {
       change: 'Đổi lựa chọn',
       stillCounts: 'Chưa xác nhận lại thì lựa chọn cũ vẫn được tính.',
       sent: 'Đã ghi nhận. Chờ hết giờ để sang bước tiếp.',
+      paused: '❚❚ Đang tạm dừng',
+      pausedHost: 'Mọi máy đang đứng yên. Bấm "Chạy tiếp" để chơi tiếp.',
+      pausedGuest: 'Đồng hồ đứng yên, chưa chọn được. Chờ chủ phòng.',
       waitHost: 'Chờ chủ phòng bấm tiếp tục…',
       hostAway: 'Chủ phòng đang mất mạng.',
       standIn: 'Tiếp tục thay chủ phòng',
     },
 
+    control: {
+      label: 'Điều khiển của chủ phòng',
+      pause: '❚❚ Tạm dừng',
+      resume: '▶ Chạy tiếp',
+      sending: 'Đang gửi…',
+      waitResume: 'Chờ chủ phòng chạy tiếp…',
+      waitStandIn: 'Chủ phòng đang mất mạng. Quá 60 giây thì bạn chạy tiếp được.',
+      standIn: 'Chạy tiếp thay chủ phòng',
+      skip: 'Bỏ qua',
+      skipTitle: 'Bỏ qua lượt này?',
+      skipBody: 'Chưa ai chọn. Ai chưa gửi coi như không làm gì (phiếu trắng).',
+      skipElection: 'Bầu Thị trưởng không ai bỏ phiếu thì bầu lại một lần, rồi app chọn ngẫu nhiên.',
+      continueTitle: 'Sang bước tiếp theo?',
+      continueBody: 'Lựa chọn đã gửi vẫn được tính. Ai chưa gửi coi như không làm gì (phiếu trắng).',
+      wait: 'Chờ thêm',
+    },
+
     night: {
       title: (night: number, step: string) => `Đêm ${night} · ${step}`,
+      /** Must not tell who has finished. */
+      sent: 'Đã ghi nhận. Chờ hết giờ hoặc chủ phòng bấm "Tiếp tục".',
+      allSent: 'Mọi người đã xác nhận.',
       steps: {
         thief: 'Bước Ăn trộm',
         cupid: 'Bước Cupid',
@@ -620,11 +673,6 @@ export const T = {
       same: 'Ai cũng được chờ như nhau.',
       idleHint: 'Cứ chạm một ô bất kỳ (không có tác dụng) rồi bấm Xong.',
       wait: 'Chờ lượt lời cuối kết thúc…',
-      away: 'Người này đang mất mạng.',
-      skip: 'Bỏ qua lượt này',
-      skipTitle: 'Bỏ qua lượt lời cuối?',
-      skipBody: 'Dùng khi người này mất kết nối. Lựa chọn đã xác nhận vẫn được tính, chưa có thì coi như không làm gì.',
-      skipConfirm: 'Bỏ qua',
     },
 
     day: {

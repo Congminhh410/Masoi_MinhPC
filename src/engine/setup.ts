@@ -16,6 +16,7 @@ export const EXTRA_SECONDS = 30;
 
 export function defaultRules(): HouseRules {
   return {
+    mayor: false,
     guardSelf: true,
     guardNoRepeat: true,
     witchHideVictim: false,
@@ -93,6 +94,11 @@ export function validateSetup(config: GameConfig): SetupError[] {
     if (!(timers[timer] >= min && timers[timer] <= max)) errors.push({ code: 'timerRange', timer });
   }
   return errors;
+}
+
+/** The roles of this game, which everybody may know. The app adds two villagers when there is a Thief. */
+export function rolesInGame(counts: RoleCounts): RoleId[] {
+  return ROLE_IDS.filter((role) => counts[role] > 0 || (role === 'villager' && counts.thief > 0));
 }
 
 function shuffled<T>(items: T[], rng: Rng): T[] {

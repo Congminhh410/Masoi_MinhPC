@@ -35,6 +35,13 @@ export function initialSetup(): SetupDraft {
   };
 }
 
+/** The setup of a reopened game, for playing again with the same group. */
+export function draftOf({ names, counts, rules, timers }: GameConfig): SetupDraft {
+  const suggested = suggestRoles(names.length);
+  const isSuggestion = ROLE_IDS.every((role) => counts[role] === suggested[role]);
+  return { names, manualCounts: isSuggestion ? null : counts, rules, timers };
+}
+
 export function toConfig({ names, manualCounts, rules, timers }: SetupDraft): GameConfig {
   return { names, counts: manualCounts ?? suggestRoles(names.length), rules, timers };
 }
@@ -161,7 +168,7 @@ export function RolesStep({ draft, playerCount, counts, onChange }: RolesStepPro
     <>
       <Heading>{text.roles}</Heading>
       <p className="muted">
-        {draft.manualCounts ? text.manual : text.suggested(playerCount)} {text.mayorHint}
+        {draft.manualCounts ? text.manual : text.suggested(playerCount)} {draft.rules.mayor && text.mayorHint}
       </p>
       {ROLE_IDS.map((role) => {
         const { name, description } = ROLES[role];
@@ -258,6 +265,11 @@ export function RulesStep({ draft, onChange, extra, hiddenTimer }: RulesStepProp
       <Heading>{text.houseRules}</Heading>
       {extra}
       <div className="card">
+        <h2>{text.mayorCard}</h2>
+        {toggle('mayor')}
+        <p className="muted">{rules.mayor ? text.mayorOn : text.mayorOff}</p>
+      </div>
+      <div className="card">
         <h2>{text.guard}</h2>
         {toggle('guardSelf')}
         {toggle('guardNoRepeat')}
@@ -271,7 +283,7 @@ export function RulesStep({ draft, onChange, extra, hiddenTimer }: RulesStepProp
       </div>
       <div className="card">
         <h2>{text.others}</h2>
-        {choice('fool', text.foolOptions)}
+        {choice('fool', rules.mayor ? text.foolOptions : { ...text.foolOptions, noMayor: text.foolKeepsVote })}
         {choice('tanner', text.tannerOptions)}
         {choice('elderArmour', text.elderArmourOptions)}
         {toggle('hunterAlwaysShoots')}

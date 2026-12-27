@@ -28,35 +28,48 @@ export function useConnection(connected: boolean): Connection {
   return state;
 }
 
-/** Buttons that need the server. The secret card stays outside, so it works without a connection. */
-export function Live({ children }: { children: ReactNode }) {
+/** What a player chooses or confirms: locked without a connection and while the game is paused. */
+export function Choices({ paused, children }: { paused: boolean; children: ReactNode }) {
+  const lost = useContext(ConnectionContext) === 'lost';
   return (
-    <fieldset className="live" disabled={useContext(ConnectionContext) === 'lost'}>
+    <fieldset className="live" disabled={lost || paused}>
       {children}
     </fieldset>
   );
 }
 
+/** Buttons that need the server. The secret card stays outside, so it works without a connection. */
+export function Live({ children }: { children: ReactNode }) {
+  return <Choices paused={false}>{children}</Choices>;
+}
+
 interface FrameProps {
   title: ReactNode;
   menu?: ReactNode;
+  wrap?: boolean;
+  /** Shown below the message about the connection. */
+  banner?: ReactNode;
   footer?: ReactNode;
   children: ReactNode;
 }
 
 /** Screen inside a room: tells when the connection is lost. */
-export function Frame({ title, menu, footer, children }: FrameProps) {
+export function Frame({ title, menu, wrap, banner, footer, children }: FrameProps) {
   const connection = useContext(ConnectionContext);
   return (
     <Shell
       title={title}
       menu={menu}
+      wrap={wrap}
       banner={
-        connection !== 'ok' && (
-          <div className={connection === 'back' ? 'net back' : 'net'} role="status">
-            {connection === 'back' ? T.online.status.back : T.online.status.lost}
-          </div>
-        )
+        <>
+          {connection !== 'ok' && (
+            <div className={connection === 'back' ? 'net back' : 'net'} role="status">
+              {connection === 'back' ? T.online.status.back : T.online.status.lost}
+            </div>
+          )}
+          {banner}
+        </>
       }
       footer={footer && <Live>{footer}</Live>}
     >

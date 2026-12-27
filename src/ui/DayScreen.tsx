@@ -1,6 +1,7 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { PlayerId, PublicView } from '../engine';
-import type { GameApi } from '../passplay/useGame';
+import { storeClock } from '../passplay/savedGame';
+import type { GameApi, Restored } from '../passplay/useGame';
 import { useCountdown } from '../passplay/useCountdown';
 import { Discussion, PublicShell, playerTags } from './PublicScreens';
 import { Heading, Notice, PlayerGrid, clockText } from './components';
@@ -61,7 +62,10 @@ export function TableVote({ view, dispatch, onQuit, back }: TableVoteProps) {
       <Heading>{text[kind].heading}</Heading>
       <p>{text[kind].hint}</p>
       <Notice kind="warn">
-        <p className="muted">{text[kind].reminder}</p>
+        <p className="muted">
+          {kind === 'lynch' && view.rules.mayor && `${text.mayorVote} `}
+          {text[kind].reminder}
+        </p>
       </Notice>
       <PlayerGrid
         players={players}
@@ -73,10 +77,18 @@ export function TableVote({ view, dispatch, onQuit, back }: TableVoteProps) {
   );
 }
 
-/** Discussion and lynch vote of one day. Owns the clock, which stands still during the vote. */
-export function DayScreen({ view, dispatch, onQuit }: DayProps) {
-  const clock = useCountdown(view.timers.discussion, toVote);
+/** Discussion and lynch vote of one day. Owns the clock, which stands still during the vote and after a reload. */
+export function DayScreen({ view, dispatch, onQuit, restored }: DayProps & { restored: Restored | null }) {
+  const fullTime = view.timers.discussion;
+  const clock = useCountdown(fullTime, toVote, restored && (restored.clockLeft ?? fullTime * 1000));
   const wasRunning = useRef(false);
+  const [reopened, setReopened] = useState(restored !== null);
+  if (reopened && !clock.paused) setReopened(false);
+
+  const { left, paused } = clock;
+  const seconds = Math.ceil(left / 1000);
+  // Once per second is enough, and the exact time when the clock stops.
+  useEffect(() => storeClock(view.night, left), [view.night, seconds, paused]);
 
   function toVote() {
     wasRunning.current = !clock.paused;
@@ -90,7 +102,9 @@ export function DayScreen({ view, dispatch, onQuit }: DayProps) {
     if (wasRunning.current && clock.left > 0) clock.togglePause();
   }
 
-  if (view.phase === 'discussion') return <Discussion view={view} clock={clock} onNext={toVote} onQuit={onQuit} />;
+  if (view.phase === 'discussion') {
+    return <Discussion view={view} clock={clock} reopened={reopened} onNext={toVote} onQuit={onQuit} />;
+  }
   return (
     <TableVote
       view={view}

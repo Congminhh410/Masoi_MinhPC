@@ -94,6 +94,7 @@ function parseAction(value: unknown): SeatAction {
 }
 
 const RULES: { [K in keyof HouseRules]: readonly HouseRules[K][] } = {
+  mayor: [true, false],
   guardSelf: [true, false],
   guardNoRepeat: [true, false],
   witchHideVictim: [true, false],
@@ -107,9 +108,14 @@ const RULES: { [K in keyof HouseRules]: readonly HouseRules[K][] } = {
   wolfWin: ['parity', 'wipe'],
 };
 
+/** An app that was opened before the Mayor became an option does not send it. */
+function withMayor(rules: unknown): unknown {
+  return typeof rules === 'object' && rules !== null && !Object.hasOwn(rules, 'mayor') ? { ...rules, mayor: false } : rules;
+}
+
 function parseSettings(value: unknown): RoomSettings {
   const all = fields(value, ['counts', 'rules', 'timers', 'wolfTie', 'continueWithoutHost', 'keepAwake']);
-  const rules = fields(all.rules, Object.keys(defaultRules()));
+  const rules = fields(withMayor(all.rules), Object.keys(defaultRules()));
   for (const [key, allowed] of Object.entries(RULES)) oneOf<unknown>(rules[key], allowed);
   const timers = fields(all.timers, Object.keys(defaultTimers()));
   // The exact limits are checked by `validateSetup`, which can explain them.

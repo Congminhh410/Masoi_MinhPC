@@ -9,6 +9,7 @@ export {
   defaultRules,
   defaultTimers,
   isUnique,
+  rolesInGame,
   suggestRoles,
   validateSetup,
 } from './setup';

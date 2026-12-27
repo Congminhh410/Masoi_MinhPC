@@ -9,15 +9,17 @@ const TAP_GUARD_MS = 400;
 
 interface ShellProps {
   title: ReactNode;
-  /** Log and Rules buttons. Left out on private screens. */
+  /** Buttons of the header. Must be the same for every seat on private screens. */
   menu?: ReactNode;
+  /** Gives the menu a row of its own. */
+  wrap?: boolean;
   /** Shown right below the header. */
   banner?: ReactNode;
   footer?: ReactNode;
   children: ReactNode;
 }
 
-export function Shell({ title, menu, banner, footer, children }: ShellProps) {
+export function Shell({ title, menu, wrap = false, banner, footer, children }: ShellProps) {
   const [shownAt] = useState(() => Date.now());
   function guard(event: MouseEvent) {
     if (Date.now() - shownAt < TAP_GUARD_MS) event.stopPropagation();
@@ -27,7 +29,7 @@ export function Shell({ title, menu, banner, footer, children }: ShellProps) {
   }, []);
   return (
     <div className="app">
-      <header className="top">
+      <header className={wrap ? 'top wrap' : 'top'}>
         <span className="title">{title}</span>
         {menu}
       </header>
@@ -60,13 +62,24 @@ export function Notice({ kind = '', children }: { kind?: '' | 'ok' | 'warn' | 'e
 interface LockScreenProps {
   title: string;
   name: string;
+  menu: ReactNode;
+  /** The first screen after a reload. */
+  reopened: boolean;
   onUnlock(): void;
 }
 
-export function LockScreen({ title, name, onUnlock }: LockScreenProps) {
+export function LockScreen({ title, name, menu, reopened, onUnlock }: LockScreenProps) {
   return (
     <Shell
       title={title}
+      menu={menu}
+      banner={
+        reopened && (
+          <div className="card notice ok reopened" role="status">
+            {T.lock.reopened}
+          </div>
+        )
+      }
       footer={
         <button type="button" className="primary" onClick={onUnlock}>
           {T.lock.unlock(name)}
@@ -200,9 +213,17 @@ export function HoldToReveal({ cover, children, onSeen }: HoldToRevealProps) {
   );
 }
 
-const FOCUSABLE = 'button:not(:disabled), input, select, a[href]';
+const FOCUSABLE = 'button:not(:disabled), input, select, a[href], summary';
 
-export function Sheet({ label, onClose, children }: { label: string; onClose(): void; children: ReactNode }) {
+interface SheetProps {
+  label: string;
+  /** For a question: the text of a quiet close button, so that the answer in `children` stands out. */
+  dismiss?: string;
+  onClose(): void;
+  children: ReactNode;
+}
+
+export function Sheet({ label, dismiss, onClose, children }: SheetProps) {
   const panel = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const previous = document.activeElement;
@@ -240,8 +261,8 @@ export function Sheet({ label, onClose, children }: { label: string; onClose(): 
     >
       <div ref={panel} className="panel" role="dialog" aria-modal="true" aria-label={label} tabIndex={-1} onKeyDown={onKeyDown}>
         {children}
-        <button type="button" className="primary" onClick={onClose}>
-          {T.close}
+        <button type="button" className={dismiss ? 'ghost' : 'primary'} onClick={onClose}>
+          {dismiss ?? T.close}
         </button>
       </div>
     </div>,

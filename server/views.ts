@@ -1,6 +1,7 @@
 import { privateView, publicView } from '../src/engine';
 import type { GameState, PlayerId, PublicView } from '../src/engine';
 import type { RoomView, SeatAction, SeatState, SeatView } from '../src/online/protocol';
+import { allConfirmed } from './room';
 import type { Room } from './room';
 
 function gameView(game: GameState): PublicView {
@@ -10,7 +11,7 @@ function gameView(game: GameState): PublicView {
 }
 
 export function roomView(room: Room): RoomView {
-  const { code, settings, step, stepStartedAt, deadline, pausedLeft, game } = room;
+  const { code, settings, step, stepStartedAt, deadline, pausedLeft, pausedAt, game } = room;
   const polling = game?.phase === 'election' || game?.phase === 'vote';
   return {
     code,
@@ -22,6 +23,7 @@ export function roomView(room: Room): RoomView {
     stepStartedAt,
     deadline,
     pausedLeft,
+    pausedAt,
     game: game && gameView(game),
     votedCount: polling ? game.poll!.ballots.length : 0,
     blankCount: game?.phase === 'result' ? game.poll!.ballots.filter((ballot) => ballot.to === null).length : 0,
@@ -46,12 +48,28 @@ function packVotes(room: Room, game: GameState): SeatState['packVotes'] {
   });
 }
 
+function hostControl(room: Room, game: GameState): SeatState['control'] {
+  switch (game.phase) {
+    case 'night': {
+      const sent = allConfirmed(room, game);
+      return { from: sent ? room.advanceFrom : null, sent };
+    }
+    case 'lastWords':
+      return { from: room.stepStartedAt, sent: room.drafts[game.queue[0]!.id] !== undefined };
+    case 'election':
+    case 'vote':
+      return { from: room.stepStartedAt, sent: game.poll!.ballots.length > 0 };
+    default:
+      return null;
+  }
+}
+
 export function seatView(room: Room, seat: PlayerId): SeatState {
   const { game, step } = room;
   const { pid } = room.players[seat]!;
   if (!game) {
     const view = { kind: 'none' } as const;
-    return { step, pid, seat: null, role: null, loverId: null, potions: null, view, sent: null, packVotes: null };
+    return { step, pid, seat: null, role: null, loverId: null, potions: null, view, sent: null, packVotes: null, control: null };
   }
   const { role, loverId } = game.players[seat]!;
   const view = privateView(game, seat);
@@ -66,6 +84,8 @@ export function seatView(room: Room, seat: PlayerId): SeatState {
     view,
     sent: sentAction(room, game, seat),
     packVotes: view.kind === 'night' && view.task.kind === 'wolf' ? packVotes(room, game) : null,
+    // Seat 0 is the host.
+    control: seat === 0 ? hostControl(room, game) : null,
   };
 }
 

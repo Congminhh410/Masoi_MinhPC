@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { MAX_PLAYERS, suggestRoles, validateSetup } from '../../engine';
+import { MAX_PLAYERS, rolesInGame, suggestRoles, validateSetup } from '../../engine';
 import type { WolfTie } from '../../engine';
 import type { Presence, RoomClient } from '../../online/client';
 import type { RoomSettings, RoomView } from '../../online/protocol';
 import { WikiButton } from '../InfoSheets';
+import { RolesButton } from '../RolesSheet';
 import { RolesStep, RulesStep } from '../SetupScreen';
 import type { SetupDraft } from '../SetupScreen';
 import { Heading, Notice, Sheet } from '../components';
@@ -185,7 +186,12 @@ export function HostLobby({ client, room, pid, presence, onLeave }: LobbyProps) 
   return (
     <Frame
       title={text.title(code)}
-      menu={<LeaveButton isHost onLeave={onLeave} />}
+      menu={
+        <>
+          <LeaveButton isHost onLeave={onLeave} />
+          <RolesButton game={{ roles: rolesInGame(counts), rules }} />
+        </>
+      }
       footer={
         <>
           <div role="alert">
@@ -243,10 +249,16 @@ export function HostLobby({ client, room, pid, presence, onLeave }: LobbyProps) 
 export function PlayerLobby({ room, pid, presence, onLeave }: LobbyProps) {
   const { settings, players } = room;
   const { night, discussion, vote } = settings.timers;
+  const roles = rolesInGame(settings.counts ?? suggestRoles(players.length));
   return (
     <Frame
       title={text.title(room.code)}
-      menu={<LeaveButton isHost={false} onLeave={onLeave} />}
+      menu={
+        <>
+          <LeaveButton isHost={false} onLeave={onLeave} />
+          <RolesButton game={{ roles, rules: settings.rules }} />
+        </>
+      }
       footer={<WikiButton label={T.home.wiki} />}
     >
       <Heading>{text.hello(players.find((player) => player.pid === pid)?.name ?? '')}</Heading>
@@ -254,7 +266,9 @@ export function PlayerLobby({ room, pid, presence, onLeave }: LobbyProps) {
       <PlayerList room={room} pid={pid} presence={presence} />
       <div className="card">
         <b>{text.roomRules}</b>
-        <p className="muted">{text.summary(night, discussion, vote, settings.wolfTie)}</p>
+        <p className="muted">
+          {text.summary(night, discussion, vote, settings.wolfTie)} {settings.rules.mayor && text.withMayor}
+        </p>
       </div>
     </Frame>
   );

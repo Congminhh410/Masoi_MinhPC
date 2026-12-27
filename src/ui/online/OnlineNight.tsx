@@ -5,8 +5,9 @@ import type { SeatAction, SeatState } from '../../online/protocol';
 import { Heading, Notice, PlayerGrid } from '../components';
 import { taskText, useNightPick } from '../nightPick';
 import { T } from '../text';
-import { Frame, Live, useRequest } from './Frame';
-import { GameMenu, SecretCard, StepBar, StepTitle, Waiting, gameOf } from './OnlineGame';
+import { Choices, useRequest } from './Frame';
+import { HostControls, useCanContinue } from './HostControls';
+import { GameFrame, SecretCard, StepBar, Waiting, gameOf, isPaused } from './OnlineGame';
 import type { GameProps } from './OnlineGame';
 
 const text = T.online.night;
@@ -16,20 +17,30 @@ export function OnlineNight(props: GameProps) {
   const { view } = seat;
   const game = gameOf(room);
   if (game.players[seat.seat!]!.alive && view.kind === 'night') return <Turn {...props} task={view.task} />;
+  // Otherwise there is nothing to press.
+  const hasControls = room.hostPid === seat.pid || isPaused(room);
   return (
-    <Frame title={<NightTitle {...props} />} menu={<GameMenu {...props} />}>
+    <GameFrame game={props} label={stepLabel(props)} footer={hasControls && <HostControls {...props} />}>
       <div className="grow center">
         <Heading>{text.deadTitle}</Heading>
         <p>{text.dead}</p>
         <p className="muted">{text.deadHint}</p>
       </div>
-    </Frame>
+    </GameFrame>
   );
 }
 
-function NightTitle({ room, now }: GameProps) {
+function stepLabel({ room }: GameProps): string {
   const { night, nightRound } = gameOf(room);
-  return <StepTitle room={room} now={now} label={text.title(night, text.steps[nightRound!.kind])} />;
+  return text.title(night, text.steps[nightRound!.kind]);
+}
+
+function SentText(props: GameProps) {
+  return (
+    <p className="center" role="status">
+      {useCanContinue(props) ? text.allSent : text.sent}
+    </p>
+  );
 }
 
 function countVotes(votes: NonNullable<SeatState['packVotes']>): Map<PlayerId, number> {
@@ -84,28 +95,32 @@ function Turn(props: GameProps & { task: NightTask }) {
 
   const [heading, first, second] = lines();
   const { loverId } = seat;
+  const paused = isPaused(room);
   return (
-    <Frame
-      title={<NightTitle {...props} />}
-      menu={<GameMenu {...props} />}
+    <GameFrame
+      game={props}
+      label={stepLabel(props)}
       footer={
-        confirmed ? (
-          <>
-            <p className="center" role="status">
-              {T.online.game.sent}
-            </p>
-            <button type="button" className="ghost" onClick={() => setConfirmed(false)}>
-              {T.online.game.change}
-            </button>
-          </>
-        ) : (
-          <>
-            {stored && !busy && <Waiting>{T.online.game.stillCounts}</Waiting>}
-            <button type="button" className="primary" disabled={night.incomplete || busy} onClick={confirm}>
-              {T.online.game.confirm}
-            </button>
-          </>
-        )
+        <>
+          <Choices paused={paused}>
+            {confirmed ? (
+              <>
+                <SentText {...props} />
+                <button type="button" className="ghost" onClick={() => setConfirmed(false)}>
+                  {T.online.game.change}
+                </button>
+              </>
+            ) : (
+              <>
+                {stored && !busy && <Waiting>{T.online.game.stillCounts}</Waiting>}
+                <button type="button" className="primary" disabled={night.incomplete || busy} onClick={confirm}>
+                  {T.online.game.confirm}
+                </button>
+              </>
+            )}
+          </Choices>
+          <HostControls {...props} split editing={!confirmed} />
+        </>
       }
     >
       <StepBar room={room} now={now} seconds={game.timers.night} />
@@ -118,7 +133,7 @@ function Turn(props: GameProps & { task: NightTask }) {
         <p>{first}</p>
         <p>{second}</p>
       </div>
-      <Live>
+      <Choices paused={paused}>
         {(round.kind === 'thief' || round.kind === 'witch') && (
           <div className="grid options">
             {([0, 1] as const).map((index) => (
@@ -143,8 +158,8 @@ function Turn(props: GameProps & { task: NightTask }) {
             tag={tag}
           />
         )}
-      </Live>
+      </Choices>
       {notice}
-    </Frame>
+    </GameFrame>
   );
 }

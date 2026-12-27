@@ -3,7 +3,10 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { StrictMode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../src/App';
-import { ROLES } from '../src/engine';
+import { ROLES, ROLE_IDS, defaultRules } from '../src/engine';
+import type { HouseRules } from '../src/engine';
+import { saveRoom, savedRoom } from '../src/online/savedRoom';
+import { dayFlow, nightFlow, roleGuide, winText } from '../src/ui/roleGuide';
 import { seededRng } from './helpers';
 
 const TAP_GUARD = 400;
@@ -12,6 +15,7 @@ const NAMES = Array.from({ length: PLAYERS }, (_, i) => `Người ${i + 1}`);
 
 beforeEach(() => {
   vi.useFakeTimers();
+  localStorage.clear();
   // jsdom rejects capture for simulated pointers.
   vi.spyOn(Element.prototype, 'setPointerCapture').mockImplementation(() => undefined);
 });
@@ -28,25 +32,60 @@ const tap = (name: string | RegExp) => fireEvent.click(button(name));
 const heading = () => screen.getByRole('heading', { level: 1 }).textContent!;
 const pageText = () => document.body.textContent!;
 
+/** Waits until "Xong" can be pressed. */
+function waitDone() {
+  wait(3000);
+  tap(/^Xong/);
+}
+
+/** Leaves a private screen: only public ones can quit, so the round is played to its end. */
+function tapQuit() {
+  while (!find('Nhật ký')) {
+    press(/mở khóa$/);
+    if (find(/Lá bài đang úp/)) {
+      holdCard();
+      press('Đã nhớ vai, làm lượt đêm');
+    }
+    waitDone();
+  }
+  tap('Nhật ký');
+  tap('Thoát ván…');
+  tap('Thoát ván');
+}
+
 /** Waits out the double-tap guard first. */
 function press(name: string | RegExp) {
   wait(TAP_GUARD);
   tap(name);
 }
 
-/** `extra` roles replace `removed` ones, or villagers, in the suggested deck. */
-function startGame(seed = 5, extra: string[] = [], removed = extra.map(() => 'Dân thường')) {
+function open(seed = 5) {
   render(
     <StrictMode>
       <App rng={seededRng(seed)} />
     </StrictMode>,
   );
+}
+
+/** The page is closed and opened again. */
+function reload() {
+  cleanup();
+  open();
+}
+
+/** `extra` roles replace `removed` ones, or villagers, in the suggested deck. */
+function startGame(seed = 5, extra: string[] = [], removed = extra.map(() => 'Dân thường'), mayor = true) {
+  open(seed);
   press('Ván mới');
   press('Tiếp: chia vai');
   extra.forEach((role, i) => {
     tap(`Thêm ${role}`);
     tap(`Bớt ${removed[i]}`);
   });
+  if (mayor) {
+    press('3. Luật');
+    fireEvent.click(screen.getByLabelText('Chơi có Thị trưởng'));
+  }
   press('Bắt đầu ván');
 }
 
@@ -243,8 +282,18 @@ function startKnown(extra: string[], removed?: string[]): (role: string) => stri
   startGame(5, extra, removed);
   const cards = playRound().map((played) => played.cards[0]!);
   cleanup();
+  localStorage.clear();
   startGame(5, extra, removed);
   return (role) => NAMES.filter((_, i) => cards[i] === role);
+}
+
+/** Opens "Luật vai", returns its text and closes it. */
+function readRoles(): string {
+  tap('Luật vai');
+  const content = screen.getByRole('dialog', { name: 'Luật vai' }).textContent!;
+  fireEvent.click(screen.getAllByRole('button', { name: 'Đóng' })[0]!);
+  expect(screen.queryByRole('dialog')).toBeNull();
+  return content;
 }
 
 describe('full Pass & Play game', () => {
@@ -645,6 +694,314 @@ describe('day on the table', { timeout: 30_000 }, () => {
     expect(lastNight()).toBe('Đêm qua không ai bị loại');
     expect(roster()).toHaveLength(PLAYERS);
     expectTableScreen();
+  });
+});
+
+describe('a game without a Mayor', () => {
+  it('is the default, and the switch explains itself', () => {
+    open();
+    press('Ván mới');
+    press('2. Vai');
+    expect(pageText()).not.toContain('Thị trưởng');
+    press('3. Luật');
+    const mayor = screen.getByLabelText<HTMLInputElement>('Chơi có Thị trưởng');
+    expect(mayor.checked).toBe(false);
+    expect(pageText()).toContain('ngày đầu vào thẳng thảo luận');
+    const fool = screen.getByLabelText<HTMLSelectElement>('Thằng ngốc bị treo');
+    expect(fool.options[1]!.text).toBe('Sống, vẫn bỏ phiếu');
+    fireEvent.click(mayor);
+    expect(pageText()).toContain('Bầu trước ngày đầu.');
+    expect(fool.options[1]!.text).toBe('Sống, vẫn bỏ phiếu, không ứng cử');
+    press('2. Vai');
+    expect(pageText()).toContain('Thị trưởng được bầu, không tốn lá bài.');
+  });
+
+  it('goes from the last words to the discussion and never mentions a Mayor', { timeout: 30_000 }, () => {
+    startGame(5, [], [], false);
+    const expectNoMayor = () => {
+      expect(pageText()).not.toContain('Thị trưởng');
+      expect(readRoles()).not.toContain('Thị trưởng');
+    };
+    const headings = new Set<string>();
+    for (let step = 0; !pageText().includes('Đêm 2'); step++) {
+      expect(step).toBeLessThan(30);
+      expectNoMayor();
+      if (find('Bắt đầu vòng')) {
+        playRound(() => {
+          expectNoMayor();
+          nightAction();
+        });
+      } else {
+        headings.add(heading());
+        dayStep('Người 2');
+      }
+    }
+    expect(headings).toContain('Cả làng thảo luận');
+    expect(headings).toContain('Cả làng giơ tay');
+    expect(headings).not.toContain('Ai làm Thị trưởng?');
+  });
+});
+
+describe('role rules', () => {
+  const rules = (patch: Partial<HouseRules> = {}): HouseRules => ({ ...defaultRules(), ...patch });
+
+  it('explains the roles of this game only, with the same text for every seat', { timeout: 30_000 }, () => {
+    startGame(5, [], [], false);
+    const intro = readRoles();
+    for (const name of ['Ma sói', 'Tiên tri', 'Bảo vệ', 'Phù thủy', 'Thợ săn', 'Dân thường']) expect(intro).toContain(name);
+    for (const name of ['Cupid', 'Già làng', 'Ăn trộm', 'Thằng ngốc']) expect(intro).not.toContain(name);
+    press('Bắt đầu vòng');
+    for (const name of NAMES) {
+      expect(readRoles()).toBe(intro);
+      waitTurn(name, () => {
+        expect(readRoles()).toBe(intro);
+        nightAction();
+      });
+    }
+  });
+
+  it('opens on the lock, the card and the turn, and keeps the picked tile', () => {
+    startGame();
+    press('Bắt đầu vòng');
+    readRoles();
+    press(/mở khóa$/);
+    readRoles();
+    holdCard();
+    readRoles();
+    press('Đã nhớ vai, làm lượt đêm');
+    const first = document.querySelector<HTMLButtonElement>('main .grid button:not(:disabled)')!;
+    fireEvent.click(first);
+    expect(first.getAttribute('aria-pressed')).toBe('true');
+    expect(readRoles()).toContain('Chức danh, không phải lá bài');
+    expect(first.isConnected).toBe(true);
+    expect(first.getAttribute('aria-pressed')).toBe('true');
+    expect(heading()).toBe('Đến lượt bạn, Người 1');
+  });
+
+  it('starts folded and keeps Tab inside, the folded headings included', () => {
+    startGame();
+    tap('Luật vai');
+    const dialog = screen.getByRole('dialog');
+    const folded = [...dialog.querySelectorAll('details')];
+    expect(folded.map((node) => node.open)).toEqual([false, false]);
+    const [top, bottom] = screen.getAllByRole('button', { name: 'Đóng' });
+    bottom!.focus();
+    fireEvent.keyDown(bottom!, { key: 'Tab' });
+    expect(document.activeElement).toBe(top);
+    fireEvent.keyDown(top!, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('follows the rules of the group', () => {
+    expect(roleGuide(rules({ guardSelf: false, guardNoRepeat: false })).guard.tip).toBe(
+      'Không được tự bảo vệ. Chỉ chống Sói cắn, không chống độc, treo cổ hay súng.',
+    );
+    expect(roleGuide(rules({ elderArmour: 2 })).elder.what).toBe('Chịu được 2 lần Sói cắn.');
+    expect(roleGuide(rules({ fool: 'noMayor' })).fool.what).not.toContain('Thị trưởng');
+    expect(roleGuide(rules({ fool: 'noMayor', mayor: true })).fool.what).toContain('không ứng cử Thị trưởng');
+    expect(roleGuide(rules({ tanner: 'side' })).tanner.what).toContain('ván vẫn chơi tiếp');
+    expect(winText(rules())).toContain('bằng hoặc nhiều hơn');
+    expect(winText(rules({ wolfWin: 'wipe' }))).toContain('không còn ai thuộc phe Dân làng');
+    expect(nightFlow(['werewolf', 'villager'])).toEqual(['Ma sói']);
+    expect(nightFlow(ROLE_IDS)).toEqual(['Ăn trộm (đêm 1)', 'Cupid (đêm 1)', 'Bảo vệ, Ma sói, Tiên tri', 'Phù thủy']);
+    expect(dayFlow(ROLE_IDS, rules()).join()).not.toContain('Thị trưởng');
+    expect(dayFlow(ROLE_IDS, rules({ mayor: true })).join()).toContain('bầu Thị trưởng');
+    // The word of the group is "bảo vệ".
+    expect(JSON.stringify(roleGuide(rules()))).not.toMatch(/(^|[^\p{L}])che([^\p{L}]|$)/iu);
+  });
+});
+
+describe('after a reload', { timeout: 30_000 }, () => {
+  const REOPENED = 'Đã mở lại ván đang chơi.';
+  const clock = () => screen.getByRole('timer').textContent;
+  const isStored = () => localStorage.getItem('ma-soi.game') !== null;
+
+  function toDiscussion() {
+    startGame(5, [], [], false);
+    quietNight();
+    press('Tiếp tục');
+    expect(heading()).toBe('Cả làng thảo luận');
+  }
+
+  it('returns to the lock screen of the same turn, and the Seer cannot check twice', () => {
+    const seer = startKnown([])('Tiên tri')[0]!;
+    press('Bắt đầu vòng');
+    for (const name of NAMES.slice(0, NAMES.indexOf(seer))) waitTurn(name, nightAction);
+    const toTurn = () => {
+      press(`Tôi là ${seer} – mở khóa`);
+      holdCard();
+      press('Đã nhớ vai, làm lượt đêm');
+    };
+    toTurn();
+    fireEvent.click(document.querySelector<HTMLButtonElement>('main .grid button:not(:disabled)')!);
+    const answer = /LÀ MA SÓI|không phải Sói/.exec(pageText())![0];
+
+    reload();
+    expect(heading()).toBe(seer);
+    expect(pageText()).toContain(REOPENED);
+    expectNoSecret();
+    expect(pageText()).not.toMatch(/MA SÓI|không phải Sói/);
+    toTurn();
+    expect(pageText()).toContain(answer);
+    expect([...document.querySelectorAll<HTMLButtonElement>('main .grid button')].every((tile) => tile.disabled || tile.getAttribute('aria-pressed') === 'true')).toBe(true);
+    waitDone();
+    expect(pageText()).not.toContain(REOPENED);
+    for (const name of NAMES.slice(NAMES.indexOf(seer) + 1)) waitTurn(name, nightAction);
+    // The next round starts with its introduction again.
+    expect(pageText()).toContain('Vòng 2/2');
+  });
+
+  it('returns to the last words behind the lock screen', () => {
+    const hunter = startKnown([])('Thợ săn')[0]!;
+    playRound(scripted({ bite: [hunter] }));
+    playRound(scripted({}));
+    press('Người chết nói lời cuối');
+    press(/mở khóa$/);
+    expect(pageText()).toContain('Thợ săn: chọn');
+    reload();
+    expect(heading()).toBe(hunter);
+    expect(pageText()).toContain(REOPENED);
+    expectNoSecret();
+    press(/mở khóa$/);
+    expect(pageText()).toContain('Thợ săn: chọn');
+  });
+
+  it('returns to the discussion, paused with the time that was left', () => {
+    toDiscussion();
+    wait(60_000);
+    tap('+30 giây');
+    wait(10_000);
+    expect(clock()).toBe('2:20');
+    reload();
+    wait(300_000);
+    expect([heading(), clock()]).toEqual(['Cả làng thảo luận', '2:20']);
+    expect(pageText()).toContain('Đã mở lại ván. Đồng hồ đang tạm dừng');
+    tap('Tiếp tục');
+    wait(20_000);
+    expect(clock()).toBe('2:00');
+    expect(pageText()).not.toContain('Đã mở lại ván');
+    tap('Tạm dừng');
+    tap('+30 giây');
+    reload();
+    expect(clock()).toBe('2:30');
+  });
+
+  it('returns to the vote, and back to a paused discussion', () => {
+    toDiscussion();
+    wait(60_000);
+    tap('Bỏ phiếu ngay');
+    wait(5000);
+    reload();
+    expect(heading()).toBe('Cả làng giơ tay');
+    tap('Quay lại thảo luận (2:00)');
+    wait(60_000);
+    expect([heading(), clock()]).toEqual(['Cả làng thảo luận', '2:00']);
+  });
+
+  it('starts with the full time when the clock was not stored', () => {
+    toDiscussion();
+    wait(60_000);
+    localStorage.setItem('ma-soi.clock', '{"night":7,"left":1000}');
+    reload();
+    expect(clock()).toBe('3:00');
+  });
+
+  it('keeps names and rules for the next game', () => {
+    open();
+    press('Ván mới');
+    fireEvent.change(screen.getByLabelText('Tên người 1'), { target: { value: 'Minh' } });
+    press('3. Luật');
+    fireEvent.click(screen.getByLabelText('Chơi có Thị trưởng'));
+    press('Bắt đầu ván');
+    reload();
+    expect(heading()).toBe('Minh');
+    tapQuit();
+    press('Ván mới');
+    expect(screen.getByLabelText<HTMLInputElement>('Tên người 1').value).toBe('Minh');
+    press('3. Luật');
+    expect(screen.getByLabelText<HTMLInputElement>('Chơi có Thị trưởng').checked).toBe(true);
+    // Still the suggestion, not a deck that was edited by hand.
+    press('2. Vai');
+    expect(pageText()).toContain('Đang dùng gợi ý cho 8 người.');
+  });
+
+  it('forgets a game that was quit, and one that has ended', () => {
+    toDiscussion();
+    expect(isStored()).toBe(true);
+    tap('Nhật ký');
+    tap('Thoát ván…');
+    tap('Thoát ván');
+    expect(isStored()).toBe(false);
+    expect(localStorage.getItem('ma-soi.clock')).toBeNull();
+    reload();
+    expect(heading()).toBe('Ma Sói');
+
+    cleanup();
+    startGame();
+    for (let step = 0; !pageText().includes('Toàn bộ vai được lật'); step++) {
+      if (step > 200) throw new Error(`stuck at ${pageText()}`);
+      if (find('Bắt đầu vòng')) playRound();
+      else dayStep();
+    }
+    expect(isStored()).toBe(false);
+    reload();
+    expect(heading()).toBe('Ma Sói');
+  });
+
+  it.each([
+    ['broken text', () => '{"version":1,"state":'],
+    ['another version', (text: string) => text.replace('"version":1', '"version":0')],
+    ['a missing part', (text: string) => text.replace('"players"', '"people"')],
+    ['no state', () => '{"version":1}'],
+    ['another value', () => '5'],
+  ])('drops a record with %s', (_label, change) => {
+    startGame();
+    localStorage.setItem('ma-soi.game', change(localStorage.getItem('ma-soi.game')!));
+    reload();
+    expect(heading()).toBe('Ma Sói');
+    expect(isStored()).toBe(false);
+  });
+
+  it('works without a storage', () => {
+    for (const name of ['getItem', 'setItem', 'removeItem'] as const) {
+      vi.spyOn(Storage.prototype, name).mockImplementation(() => {
+        throw new DOMException('blocked', 'SecurityError');
+      });
+    }
+    startGame();
+    expect(heading()).toBe('Trời tối, cả làng đi ngủ');
+  });
+
+  it('forgets the online room when a game on this device starts', () => {
+    saveRoom('ABCD');
+    startGame();
+    expect(savedRoom()).toBeNull();
+  });
+
+  it('opens the online room before the game on this device', async () => {
+    startGame();
+    cleanup();
+    saveRoom('ABCD');
+    vi.resetModules();
+    vi.doMock('../src/online/config', () => ({ onlineConfig: () => ({}) }));
+    vi.doMock('../src/online/client', () => ({ firebaseClient: () => new Promise(() => undefined) }));
+    try {
+      const { App: OnlineReady } = await import('../src/App');
+      const show = async () => {
+        render(<OnlineReady rng={seededRng(1)} />);
+        await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+      };
+      await show();
+      expect(pageText()).toContain('Đang kết nối…');
+      cleanup();
+      saveRoom(null);
+      await show();
+      expect(pageText()).toContain(REOPENED);
+    } finally {
+      vi.doUnmock('../src/online/config');
+      vi.doUnmock('../src/online/client');
+      vi.resetModules();
+    }
   });
 });
 
