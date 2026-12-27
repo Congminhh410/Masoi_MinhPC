@@ -87,8 +87,8 @@ export function Frame({ title, menu, wrap, banner, ownFooter, footer, children }
   );
 }
 
-/** Sends one request at a time and keeps the last refusal to show. */
-export function useRequest(client: RoomClient) {
+/** Sends one request at a time and keeps the last refusal to show, in the words of `toText`. */
+export function useRequest(client: RoomClient, toText = requestErrorText) {
   const [busy, setBusy] = useState(false);
   const [refusal, setRefusal] = useState<Extract<ClientReply, { ok: false }> | null>(null);
   const mounted = useRef(true);
@@ -112,7 +112,7 @@ export function useRequest(client: RoomClient) {
   }
 
   const notice = (
-    <div role="alert">{refusal && <Notice kind="err">{requestErrorText(refusal.error)}</Notice>}</div>
+    <div role="alert">{refusal && <Notice kind="err">{toText(refusal.error)}</Notice>}</div>
   );
   return { busy, notice, send };
 }

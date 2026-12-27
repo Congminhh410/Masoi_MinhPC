@@ -1,7 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { ROLES } from '../../engine';
-import type { PublicView } from '../../engine';
+import type { PlayerId, PublicView } from '../../engine';
 import type { Presence, RoomClient } from '../../online/client';
 import { HOST_AWAY_MS } from '../../online/protocol';
 import type { RoomView, SeatState } from '../../online/protocol';
@@ -11,6 +11,7 @@ import { LogList } from '../InfoSheets';
 import { RolesButton } from '../RolesSheet';
 import { HoldToReveal, Sheet, TimerBar, clockText } from '../components';
 import { T, TEAM_NAMES } from '../text';
+import { Fit } from './Fit';
 import { Frame, useRequest } from './Frame';
 import { Dawn, Discussion, End, LastWords, Poll, Result } from './OnlineDay';
 import { OnlineNight } from './OnlineNight';
@@ -25,11 +26,29 @@ export interface GameProps {
   /** Server clock. */
   now(): number;
   onExit(): void;
+  /** What the Seer learned in this night or the one before this day. Private: for the held card only. */
+  check: Check | null;
 }
 
-export function OnlineGame(props: GameProps) {
-  const { room } = props;
-  const { phase } = room.game!;
+export interface Check {
+  id: PlayerId;
+  isWolf: boolean;
+}
+
+/** The server tells the answer in the Seer's own step only, so this phone remembers it until the next night. */
+function useCheck(seat: SeatState, night: number): Check | null {
+  const [last, setLast] = useState<(Check & { night: number }) | null>(null);
+  const task = seat.view.kind === 'night' && seat.view.task.kind === 'seer' ? seat.view.task : null;
+  useEffect(() => {
+    if (task) setLast(task.inspected && { ...task.inspected, night });
+  }, [task, night]);
+  return seat.role === 'seer' && last?.night === night ? last : null;
+}
+
+export function OnlineGame(game: Omit<GameProps, 'check'>) {
+  const { room, seat } = game;
+  const { phase, night } = room.game!;
+  const props: GameProps = { ...game, check: useCheck(seat, night) };
   useWakeLock(room.settings.keepAwake && phase !== 'end');
   // A new key per step: every step starts with a fresh screen and a covered card.
   const key = room.step;
@@ -203,13 +222,18 @@ function GameMenu(props: GameProps) {
 }
 
 /** Own role, only while pressed. Fixed height, so that nothing below it moves. */
-export function SecretCard({ room, seat }: Pick<GameProps, 'room' | 'seat'>) {
+export function SecretCard({ room, seat, check }: Pick<GameProps, 'room' | 'seat' | 'check'>) {
   const { name, team, description } = ROLES[seat.role!];
   const { players } = gameOf(room);
   const extras = [
     seat.potions && text.potions(seat.potions.heal, seat.potions.poison),
     seat.loverId !== null && text.lover(players[seat.loverId]!.name),
   ].filter(Boolean);
+  const title = (
+    <span>
+      <b className="name">{name}</b> · {TEAM_NAMES[team]}
+    </span>
+  );
   return (
     <HoldToReveal
       onSeen={() => undefined}
@@ -226,12 +250,20 @@ export function SecretCard({ room, seat }: Pick<GameProps, 'room' | 'seat'>) {
       }
     >
       <span className={`minicard ${team}`}>
-        <span className="lines">
-          <span>
-            <b className="name">{name}</b> · {TEAM_NAMES[team]}
+        {check ? (
+          <Fit>
+            <span className="lines">
+              {title}
+              {extras.length > 0 && <span className="muted">{extras.join(' ')}</span>}
+              <b>{text.lastCheck(players[check.id]!.name, check.isWolf)}</b>
+            </span>
+          </Fit>
+        ) : (
+          <span className="lines">
+            {title}
+            <span className="muted">{[...extras, description].join(' ')}</span>
           </span>
-          <span className="muted">{[...extras, description].join(' ')}</span>
-        </span>
+        )}
       </span>
     </HoldToReveal>
   );

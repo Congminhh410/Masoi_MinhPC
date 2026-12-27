@@ -95,6 +95,11 @@ export function requestErrorText(error: RoomError | ActionError | 'network'): st
   return error in ROOM_ERRORS ? ROOM_ERRORS[error as RoomError] : ERRORS[error as ActionError];
 }
 
+/** For the open night screen: a refused choice could name the role, so all of them read the same. */
+export function privateErrorText(error: RoomError | ActionError | 'network'): string {
+  return error in ROOM_ERRORS ? ROOM_ERRORS[error as RoomError] : 'Lựa chọn chưa được ghi. Hãy chọn lại rồi xác nhận.';
+}
+
 export function setupErrorText(error: SetupError): string {
   switch (error.code) {
     case 'playerCount':
@@ -622,6 +627,7 @@ export const T = {
       lover: (name: string) => `Cặp đôi với ${name}.`,
       potions: (heal: boolean, poison: boolean) =>
         `Bình cứu: ${heal ? 'còn' : 'đã dùng'} · Bình độc: ${poison ? 'còn' : 'đã dùng'}.`,
+      lastCheck: (name: string, isWolf: boolean) => `Đêm qua soi: ${name} ${isWolf ? 'LÀ MA SÓI' : 'không phải Sói'}.`,
       confirm: 'Xác nhận',
       change: 'Đổi lựa chọn',
       stillCounts: 'Chưa xác nhận lại thì lựa chọn cũ vẫn được tính.',
@@ -640,12 +646,10 @@ export const T = {
       restartDismiss: 'Chơi tiếp ván này',
     },
 
-    /** Covers a private turn. Must be the same for every role. */
+    /** Covers a last-words turn. Must be the same for every role. */
     cover: {
-      night: 'Lượt đêm đang che',
       lastWords: 'Lượt của bạn đang che',
       hint: 'Bấm "Mở lượt của tôi" ở dưới, hoặc "Mở để xem hoặc đổi" nếu đã chọn.',
-      warning: 'Đừng để người bên cạnh nhìn màn hình.',
       open: 'Mở lượt của tôi',
       reopen: 'Mở để xem hoặc đổi',
       close: 'Che lại',
@@ -686,18 +690,55 @@ export const T = {
         main: 'Bước Bảo vệ, Sói, Tiên tri',
         witch: 'Bước Phù thủy',
       } satisfies Record<NightRound, string>,
-      idle: ['Đêm yên tĩnh.', 'Bạn không có việc ở bước này.', 'Cứ chạm một ô bất kỳ (không có tác dụng) rồi bấm Xác nhận.'],
-      cupidTimeout: 'Có thể chọn chính mình. Không chọn thì app ghép ngẫu nhiên.',
-      mateVote: (name: string, targets: string) => (targets === '' ? `${name} không chọn ai.` : `${name} chọn ${targets}.`),
-      noVotes: 'Bầy chưa ai bỏ phiếu.',
-      leading: (leaders: { name: string; votes: number }[]) =>
-        `Đang dẫn: ${leaders.map(({ name, votes }) => `${name} (${votes} phiếu)`).join(', ')}.`,
-      /** `free`: bites that are left for the tied players. */
-      tied: (names: string, free: number, tie: WolfTie) =>
-        `Đang hòa: ${names}. ${
-          tie === 'random' ? `Vẫn hòa thì cắn ngẫu nhiên ${free} người trong nhóm hòa.` : 'Vẫn hòa thì không cắn ai trong nhóm hòa.'
-        }`,
-      votes: (count: number) => `${count} phiếu`,
+      moon: '① Trăng',
+      star: '② Sao',
+      spare: (index: number) => `Lá ${index + 1}`,
+      /** The held card. Everything here is seen by its owner only, except `hold`. */
+      card: {
+        hold: 'Giữ để xem',
+        isNew: 'Vai mới',
+        lover: 'Cặp đôi với',
+        ignored: (names: string) => `${names}: không tính`,
+        idle: 'Đêm yên tĩnh',
+        idleName: 'Chạm 1 tên cho giống mọi người',
+        idleSpare: 'Chạm 1 lá cho giống mọi người',
+        lastCheck: 'Đêm nay bạn đã soi',
+        thiefKeep: 'Không chọn: giữ nguyên, tính như Dân',
+        thiefForced: 'Bắt buộc đổi: không chọn thì bốc ngẫu nhiên',
+        tapName: 'chạm 1 tên',
+        cupid: 'Đủ 2 người mới tính, thiếu thì ghép ngẫu nhiên. Được chọn mình.',
+        guard: 'Chạm 1 tên để che',
+        guardHint: 'Chặn Sói cắn đêm nay',
+        guardNone: 'Không che ai',
+        lastNight: 'Đêm trước',
+        seer: 'Chạm 1 tên để soi',
+        seerConfirm: 'Xác nhận để xem kết quả',
+        seerNone: 'Chưa soi ai',
+        seerOnce: 'Mỗi đêm soi 1 người',
+        isWolf: 'LÀ MA SÓI',
+        isSafe: 'Không phải Sói',
+        noBite: 'Đêm nay không cắn được',
+        noBiteHint: 'Chạm 1 tên rồi Xác nhận',
+        /** By the number of bites this night. */
+        wolf: ['', 'Chọn nạn nhân', 'Chọn tối đa 2 nạn nhân'] as const,
+        wolfHint: 'Chạm tên bên dưới',
+        wolfNone: 'Không cắn',
+        me: 'Bạn',
+        waiting: 'Chưa chọn',
+        disagree: 'Bầy chưa thống nhất',
+        tie: { random: 'Hòa: cắn ngẫu nhiên', none: 'Hòa: không cắn ai trong nhóm hòa' } satisfies Record<WolfTie, string>,
+        victims: 'Sói cắn',
+        victimHidden: 'ẩn vì đã hết bình cứu',
+        nobody: 'không ai',
+        heal: 'Cứu',
+        poison: 'Độc',
+        used: 'đã dùng',
+        unused: 'không',
+        nextVictim: 'bấm để đổi người',
+        needsStar: 'Bật Sao để tính',
+        noSelfHeal: 'Không được tự cứu',
+        onePotion: 'Mỗi đêm 1 bình',
+      },
       deadTitle: 'Bạn đã bị loại',
       dead: 'Cả làng đang ngủ. Bạn chỉ xem, không thao tác.',
       deadHint: 'Đừng tiết lộ điều bạn biết cho người còn sống.',

@@ -119,7 +119,11 @@ Trong ván, chỉ chủ phòng có các nút sau:
 ## 6. Cần biết khi chơi
 
 - Đêm không tự chuyển bước sớm: chờ hết đồng hồ hoặc chủ phòng bấm **Tiếp tục**. Muốn tự chuyển thì bật "Đêm đợi mọi người chọn xong".
-- Lượt đêm và lời cuối luôn được che, vai nào cũng thấy màn hình giống nhau. Bấm **Mở lượt của tôi** để xem và chọn, **Che lại** để giấu. Màn hình tự che khi xác nhận xong, khi rời app và khi sang bước mới; lựa chọn không bị mất.
+- Ban đêm: **nhấn giữ lá bài** để xem vai và thông tin đêm, thả ra là úp lại. Chạm tên ngay bên dưới rồi bấm **Xác nhận**. Khi không giữ lá bài, vai nào cũng thấy màn hình giống nhau; người bên cạnh có thể thấy tên đang sáng. Tên không hợp lệ thì không tính, lá bài có ghi rõ.
+- Bước Phù thủy: ai cũng có nút **① Trăng** và **② Sao**. Phù thủy bấm **① Trăng** để cứu trước, rồi **② Sao** và 1 tên để đầu độc; tên chỉ tính khi **Sao** bật. Một lần **Xác nhận** gửi cả hai.
+- Tiên tri chạm 1 tên, bấm **Xác nhận** rồi giữ lá bài để xem kết quả. Ban ngày giữ lá bài vẫn đọc lại được kết quả đêm qua; tải lại trang thì mất dòng này.
+- Ma sói giữ lá bài để xem đồng bọn chọn ai, ai chưa chọn và khi nào bầy chưa thống nhất.
+- Chỉ lời cuối còn được che: bấm **Mở lượt của tôi** để xem và chọn, **Che lại** để giấu. Màn hình tự che khi xác nhận xong, khi rời app và khi sang bước mới; lựa chọn không bị mất.
 - Nút **Luật vai** có ở mọi màn hình trong ván, nội dung giống nhau cho mọi người.
 - Phiếu bầu đã gửi thì không đổi được. Lựa chọn ban đêm đổi được đến khi sang bước mới.
 - Hết giờ mà mọi máy đều tắt màn hình thì ván chờ đến khi có một máy mở lại.

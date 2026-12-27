@@ -46,38 +46,15 @@ interface NightPickInput {
   round: NightRound;
   seat: PlayerId;
   players: { alive: boolean }[];
-  /** A choice made earlier in this turn, to start from. */
-  initial?: NightChoice;
   onInspect(target: PlayerId): void;
 }
 
-function initialPicks(task: NightTask, initial?: NightChoice): PlayerId[] {
-  switch (initial?.kind) {
-    case 'cupid':
-      return initial.pair;
-    case 'guard':
-      return initial.target === null ? [] : [initial.target];
-    case 'wolf':
-      return initial.targets;
-    case 'witch':
-      return initial.poison === null ? [] : [initial.poison];
-    default:
-      return task.kind === 'wolf' ? task.current : [];
-  }
-}
-
-function initialOptions(initial?: NightChoice): [boolean, boolean] {
-  if (initial?.kind === 'thief') return [initial.card === 0, initial.card === 1];
-  if (initial?.kind === 'witch') return [initial.heal !== null, initial.poison !== null];
-  return [false, false];
-}
-
 /** What a player has tapped in one night turn, and which buttons can be tapped. */
-export function useNightPick({ task, round, seat, players, initial, onInspect }: NightPickInput) {
-  const [picked, setPicked] = useState(() => initialPicks(task, initial));
+export function useNightPick({ task, round, seat, players, onInspect }: NightPickInput) {
+  const [picked, setPicked] = useState(task.kind === 'wolf' ? task.current : []);
   /** The two cards of the thief round, or the two extra buttons of the witch round. */
-  const [options, setOptions] = useState(() => initialOptions(initial));
-  const [healed, setHealed] = useState(() => (initial?.kind === 'witch' ? initial.heal : null));
+  const [options, setOptions] = useState<[boolean, boolean]>([false, false]);
+  const [healed, setHealed] = useState<PlayerId | null>(null);
   const [target = null] = picked;
   const [, poison] = options;
 

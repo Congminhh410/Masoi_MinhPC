@@ -15,7 +15,7 @@ import { CoveredTurn, TurnFooter, useTurnCover } from './TurnCover';
 const text = T.online;
 
 export function Dawn(props: GameProps) {
-  const { room, seat } = props;
+  const { room } = props;
   const game = gameOf(room);
   const { kind, deaths } = game.announcement!;
   return (
@@ -25,7 +25,7 @@ export function Dawn(props: GameProps) {
       footer={<NextControl {...props} label={deaths.length > 0 ? T.dawn.toLastWords : T.continue} />}
     >
       <DawnDetails view={game} />
-      <SecretCard room={room} seat={seat} />
+      <SecretCard {...props} />
     </GameFrame>
   );
 }
@@ -48,7 +48,7 @@ export function LastWords(props: GameProps) {
         <p className="muted">{text.lastWords.same}</p>
       </div>
       <StepBar room={room} now={now} seconds={game.timers.night} />
-      <SecretCard room={room} seat={seat} />
+      <SecretCard {...props} />
     </GameFrame>
   );
 }
@@ -139,7 +139,7 @@ function OwnLastWords({ game: props, label, mine, demoted }: OwnLastWordsProps) 
           />
         </Choices>
       ) : (
-        <CoveredTurn kind="lastWords" players={targets} />
+        <CoveredTurn players={targets} />
       )}
     </GameFrame>
   );
@@ -178,7 +178,7 @@ export function Discussion(props: GameProps) {
         </div>
       </div>
       <StepBar room={room} now={now} seconds={game.timers.discussion} />
-      <SecretCard room={room} seat={seat} />
+      <SecretCard {...props} />
       <LastNight view={game} />
       <Roster view={game} />
     </GameFrame>
@@ -247,7 +247,7 @@ export function Poll(props: GameProps) {
       <p className="muted">
         {kind === 'election' ? T.poll.electionHint : T.poll.lynchHint} {round === 2 && T.poll.second}
       </p>
-      <SecretCard room={room} seat={seat} />
+      <SecretCard {...props} />
       {view.weight === 2 && <Notice kind="warn">{T.poll.double}</Notice>}
       <Choices paused={paused}>
         <PlayerGrid
