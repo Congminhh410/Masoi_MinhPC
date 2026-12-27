@@ -53,7 +53,7 @@ export const ROLES: Record<RoleId, RoleDef> = {
     id: 'guard',
     name: 'Bảo vệ',
     team: 'village',
-    description: 'Mỗi đêm che 1 người khỏi Sói cắn.',
+    description: 'Mỗi đêm bảo vệ 1 người khỏi Sói cắn.',
     nightStep: 4,
     onlyNightOne: false,
     actionType: 'pickOne',
