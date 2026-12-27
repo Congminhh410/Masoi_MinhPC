@@ -1,0 +1,224 @@
+import { beforeEach, describe, expect, it } from 'vitest';
+import { botAction } from '../server/bots';
+import { handleRequest } from '../server/handler';
+import type { Room } from '../server/room';
+import { MAX_PLAYERS, MIN_PLAYERS, ROLE_IDS, defaultRules, defaultTimers } from '../src/engine';
+import type { NightChoice, NightTask, PrivateView, RoleCounts, RoleId } from '../src/engine';
+import { GRACE_MS } from '../src/online/protocol';
+import type { RoomRequest, RoomSettings, RoomView, SeatState } from '../src/online/protocol';
+import { MemoryStore, seededRng } from './helpers';
+
+const HOST = 'host-uid';
+let store: MemoryStore;
+let clock: number;
+let rng = seededRng(1);
+
+beforeEach(() => {
+  store = new MemoryStore();
+  clock = 1_800_000_000_000;
+  rng = seededRng(1);
+});
+
+async function errorOf(who: string, body: RoomRequest): Promise<string | null> {
+  const reply = await handleRequest({ store, now: () => clock, rng }, who, body);
+  return reply.ok ? null : reply.error;
+}
+async function create(): Promise<string> {
+  const reply = await handleRequest({ store, now: () => clock, rng }, HOST, { op: 'create', name: 'Minh' });
+  if (!reply.ok) throw new Error(reply.error);
+  store.setPresence(reply.code!, 'p1', true);
+  return reply.code!;
+}
+const roomOf = (code: string) => JSON.parse(store.node(code)!.server) as Room;
+const viewOf = (code: string) => JSON.parse(store.node(code)!.public) as RoomView;
+const seatOf = (code: string) => JSON.parse(store.node(code)!.secrets[HOST]!) as SeatState;
+const setBots = (code: string, count: number, who = HOST) => errorOf(who, { op: 'bots', code, count });
+const names = (code: string) => viewOf(code).players.map((player) => player.name);
+
+function settings(patch: Partial<RoomSettings> = {}): RoomSettings {
+  return {
+    counts: null,
+    rules: defaultRules(),
+    timers: defaultTimers(),
+    wolfTie: 'random',
+    continueWithoutHost: false,
+    keepAwake: true,
+    nightWaitsForAll: false,
+    ...patch,
+  };
+}
+
+/** Nothing about a bot may be stored where a phone could read it. */
+function expectNoBotSecrets(code: string): void {
+  const node = store.node(code)!;
+  expect(node.members).toEqual({ [HOST]: 'p1' });
+  expect(Object.keys(node.secrets)).toEqual([HOST]);
+  expect(node.public).not.toContain('bot:');
+}
+
+describe('bots in the lobby', () => {
+  it('are added and removed by the host only, up to the wanted number', async () => {
+    const code = await create();
+    expect(await errorOf('guest', { op: 'join', code, name: 'Lan' })).toBeNull();
+    expect(await setBots(code, 3, 'guest')).toBe('notHost');
+    expect(await setBots(code, 3, 'outsider')).toBe('notFound');
+    expect(await setBots(code, 3)).toBeNull();
+    expect(viewOf(code).players).toEqual([
+      { pid: 'p1', name: 'Minh', bot: false },
+      { pid: 'p2', name: 'Lan', bot: false },
+      { pid: 'p3', name: 'Máy 1', bot: true },
+      { pid: 'p4', name: 'Máy 2', bot: true },
+      { pid: 'p5', name: 'Máy 3', bot: true },
+    ]);
+    const { writes } = store;
+    expect(await setBots(code, 3)).toBeNull();
+    expect(store.writes).toBe(writes);
+    expect(await setBots(code, 1)).toBeNull();
+    expect(names(code)).toEqual(['Minh', 'Lan', 'Máy 1']);
+    expect(await setBots(code, 0)).toBeNull();
+    expect(names(code)).toEqual(['Minh', 'Lan']);
+  });
+
+  it('take free names and never more seats than there are', async () => {
+    const code = await create();
+    expect(await errorOf('guest', { op: 'join', code, name: 'máy 1' })).toBeNull();
+    expect(await setBots(code, 2)).toBeNull();
+    expect(names(code)).toEqual(['Minh', 'máy 1', 'Máy 2', 'Máy 3']);
+    expect(await setBots(code, MAX_PLAYERS - 1)).toBe('full');
+    expect(await setBots(code, MAX_PLAYERS - 2)).toBeNull();
+    expect(new Set(names(code)).size).toBe(MAX_PLAYERS);
+    expect(await errorOf('late', { op: 'join', code, name: 'Late' })).toBe('full');
+  });
+
+  it('leave no trace when they are removed one by one, and stay out of a running game', async () => {
+    const code = await create();
+    await setBots(code, 4);
+    expect(await errorOf(HOST, { op: 'kick', code, pid: 'p3' })).toBeNull();
+    expect(names(code)).toEqual(['Minh', 'Máy 1', 'Máy 3', 'Máy 4']);
+    expect(roomOf(code).kicked).toEqual([]);
+    expectNoBotSecrets(code);
+    expect(await setBots(code, 4)).toBeNull();
+    expect(names(code).at(-1)).toBe('Máy 2');
+    expect(await errorOf(HOST, { op: 'start', code, settings: settings() })).toBeNull();
+    expect(await setBots(code, 5)).toBe('started');
+  });
+});
+
+describe('one bot move', () => {
+  const draws = Array.from({ length: 200 }, (_, i) => i);
+  const night = (task: NightTask): PrivateView => ({ kind: 'night', card: null, loverId: null, task });
+  function choices(task: NightTask): NightChoice[] {
+    return draws.map(() => {
+      const action = botAction(night(task), rng);
+      if (action?.type !== 'night') throw new Error('no night choice');
+      return action.choice;
+    });
+  }
+
+  it('is a card for a forced Thief', () => {
+    const cards = (forced: boolean) =>
+      new Set(choices({ kind: 'thief', cards: ['werewolf', 'werewolf'], forced }).map((choice) => choice.kind === 'thief' && choice.card));
+    expect(cards(true)).toEqual(new Set([0, 1]));
+    expect(cards(false)).toEqual(new Set([0, 1, null]));
+  });
+
+  it.each([0, 1, 2] as const)('bites at most %i different players', (limit) => {
+    const task: NightTask = { kind: 'wolf', targets: [3, 4, 5], pack: [], current: [], limit, isNew: false };
+    const bites = choices(task).map((choice) => (choice.kind === 'wolf' ? choice.targets : []));
+    expect(Math.max(...bites.map((targets) => targets.length))).toBe(limit);
+    for (const targets of bites) expect(new Set(targets).size).toBe(targets.length);
+  });
+
+  it('uses only the potions that the rules allow', () => {
+    const witch = (patch: object) =>
+      choices({
+        kind: 'witch', targets: [1, 2], victimHidden: false, victims: [1, 2], healLeft: true, poisonLeft: true, healable: [1, 2], bothAllowed: true, ...patch,
+      }).flatMap((choice) => (choice.kind === 'witch' ? [choice] : []));
+    expect(witch({}).some(({ heal, poison }) => heal !== null && poison !== null)).toBe(true);
+    expect(witch({ bothAllowed: false }).some(({ heal, poison }) => heal !== null && poison !== null)).toBe(false);
+    expect(witch({ poisonLeft: false }).every(({ poison }) => poison === null)).toBe(true);
+    expect(witch({ healable: [] }).every(({ heal }) => heal === null)).toBe(true);
+  });
+
+  it('never shoots the heir, never votes for the own lover, and is nothing without a turn', () => {
+    const words: PrivateView = { kind: 'lastWords', canShoot: true, targets: [1, 2], namesHeir: true, heirs: [1, 2] };
+    const ballot: PrivateView = { kind: 'ballot', options: [{ id: 1, isLover: true }, { id: 2, isLover: false }], weight: 1 };
+    for (const _ of draws) {
+      const last = botAction(words, rng);
+      if (last?.type !== 'lastWords') throw new Error('no last words');
+      expect(last.heir).not.toBeNull();
+      expect(last.shot).not.toBe(last.heir);
+      expect(botAction({ ...words, canShoot: false }, rng)).toMatchObject({ shot: null });
+      expect(botAction(ballot, rng)).not.toMatchObject({ target: 1 });
+    }
+    expect(botAction({ kind: 'none' }, rng)).toBeNull();
+  });
+});
+
+/** The host plays like a bot, from the own seat only. Returns the roles that were dealt. */
+async function playToEnd(bots: number, patch: Partial<RoomSettings>): Promise<RoleId[]> {
+  const code = await create();
+  expect(await setBots(code, bots)).toBeNull();
+  expect(await errorOf(HOST, { op: 'start', code, settings: settings(patch) })).toBeNull();
+
+  for (let turns = 0; viewOf(code).game!.phase !== 'end'; turns++) {
+    expect(turns).toBeLessThan(500);
+    expectNoBotSecrets(code);
+    const { game, step, deadline } = viewOf(code);
+    for (let moves = 0; moves < 2 && viewOf(code).step === step; moves++) {
+      if (game!.phase === 'night' && !game!.players[0]!.alive) break;
+      const action = botAction(seatOf(code).view, rng);
+      if (!action) break;
+      expect(await errorOf(HOST, { op: 'act', code, step, action })).toBeNull();
+      if (action.type !== 'inspect') break;
+    }
+    if (viewOf(code).step !== step) continue;
+    if (deadline !== null) {
+      clock = deadline + GRACE_MS + 1;
+      expect(await errorOf(HOST, { op: 'tick', code, step })).toBeNull();
+    } else if (game!.phase === 'night') {
+      expect(patch.nightWaitsForAll).toBe(true);
+      // Nobody is missing: the bots have answered at once.
+      clock = seatOf(code).control!.from!;
+      expect(await errorOf(HOST, { op: 'tick', code, step })).toBeNull();
+    } else {
+      expect(await errorOf(HOST, { op: 'next', code, step })).toBeNull();
+    }
+  }
+  expect(viewOf(code).game!.ending!.winner).toBeTruthy();
+  return roomOf(code).game!.players.map((player) => player.dealtRole);
+}
+
+describe('full games of one person and bots', { timeout: 60_000 }, () => {
+  it('reach the end for every group size with the suggested roles', async () => {
+    for (let players = MIN_PLAYERS; players <= MAX_PLAYERS; players++) {
+      const rules = { ...defaultRules(), mayor: players % 2 === 0 };
+      const dealt = await playToEnd(players - 1, { rules, nightWaitsForAll: players % 4 < 2 });
+      expect(dealt).toHaveLength(players);
+    }
+  });
+
+  it('reach the end with all 15 roles, each of them dealt to a bot and to the host', async () => {
+    const DECK: RoleCounts = {
+      werewolf: 2, wolfCub: 1, seer: 1, apprentice: 1, guard: 1, witch: 1, hunter: 1, cupid: 1, elder: 1, fool: 1, thief: 1, tanner: 1,
+      cursed: 1, diseased: 1, villager: 1,
+    };
+    const byHost = new Set<RoleId>();
+    const byBots = new Set<RoleId>();
+    for (let seed = 1; seed <= 90; seed++) {
+      rng = seededRng(seed);
+      const rules = {
+        ...defaultRules(),
+        mayor: seed % 2 === 0,
+        witchBothPotions: seed % 3 === 0,
+        tanner: seed % 5 === 0 ? 'end' : 'side',
+        wolfWin: seed % 7 === 0 ? 'wipe' : 'parity',
+      } as const;
+      const [own, ...others] = await playToEnd(15, { counts: DECK, rules, nightWaitsForAll: seed % 4 < 2 });
+      byHost.add(own!);
+      for (const role of others) byBots.add(role);
+    }
+    expect([...byBots].sort()).toEqual([...ROLE_IDS].sort());
+    expect([...byHost].sort()).toEqual([...ROLE_IDS].sort());
+  });
+});
