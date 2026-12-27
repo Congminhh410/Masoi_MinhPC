@@ -34,8 +34,8 @@ function press(name: string | RegExp) {
   tap(name);
 }
 
-/** `extra` roles replace villagers in the suggested deck. */
-function startGame(seed = 5, extra: string[] = []) {
+/** `extra` roles replace `removed` ones, or villagers, in the suggested deck. */
+function startGame(seed = 5, extra: string[] = [], removed = extra.map(() => 'Dân thường')) {
   render(
     <StrictMode>
       <App rng={seededRng(seed)} />
@@ -43,10 +43,10 @@ function startGame(seed = 5, extra: string[] = []) {
   );
   press('Ván mới');
   press('Tiếp: chia vai');
-  for (const role of extra) {
+  extra.forEach((role, i) => {
     tap(`Thêm ${role}`);
-    tap('Bớt Dân thường');
-  }
+    tap(`Bớt ${removed[i]}`);
+  });
   press('Bắt đầu ván');
 }
 
@@ -161,6 +161,39 @@ function expectSameTurns(played: Played[]) {
   expect(turns[0]!.waited).toBe(3000);
 }
 
+/** One step of the day. All vote blank, or in a lynch for `lynched`. */
+function dayStep(lynched?: string) {
+  if (find('Người chết nói lời cuối')) {
+    press('Người chết nói lời cuối');
+  } else if (pageText().includes('Lời cuối')) {
+    const { turn } = waitTurn(heading(), () => {
+      const heir = document.querySelector<HTMLButtonElement>('main .grid button:not(:disabled)');
+      if (pageText().includes('chỉ định người kế nhiệm')) fireEvent.click(heir!);
+    });
+    expect(turn.waited).toBe(3000);
+  } else if (find('Bắt đầu bỏ phiếu')) {
+    expectCleanPublicScreen();
+    press('Bắt đầu bỏ phiếu');
+  } else if (find(/mở khóa$/)) {
+    press(/mở khóa$/);
+    expect(find('Nhật ký')).toBeNull();
+    if (lynched && pageText().includes('Bỏ phiếu treo cổ')) {
+      fireEvent.click(tile(lynched));
+      press('Xác nhận phiếu');
+    } else {
+      press('Bỏ phiếu trắng');
+    }
+  } else if (find('Sang bỏ phiếu')) {
+    expectCleanPublicScreen();
+    press('Sang bỏ phiếu');
+  } else {
+    expectCleanPublicScreen();
+    press(/^(Tiếp tục|Bầu lại)$/);
+  }
+}
+
+const tile = (name: string) => button(new RegExp(`^${name}`));
+
 describe('full Pass & Play game', () => {
   it('gives every seat the same turns, leaks nothing in public and reaches the end', { timeout: 30_000 }, () => {
     startGame();
@@ -183,27 +216,8 @@ describe('full Pass & Play game', () => {
         expect(heading()).toBe('Trời sáng');
         expectCleanPublicScreen();
         deaths += document.querySelectorAll('main .big').length - (pageText().includes('Bình yên') ? 1 : 0);
-      } else if (find('Người chết nói lời cuối')) {
-        press('Người chết nói lời cuối');
-      } else if (pageText().includes('Lời cuối')) {
-        const { turn } = waitTurn(heading(), () => {
-          const heir = document.querySelector<HTMLButtonElement>('main .grid button:not(:disabled)');
-          if (pageText().includes('chỉ định người kế nhiệm')) fireEvent.click(heir!);
-        });
-        expect(turn.waited).toBe(3000);
-      } else if (find('Bắt đầu bỏ phiếu')) {
-        expectCleanPublicScreen();
-        press('Bắt đầu bỏ phiếu');
-      } else if (find(/mở khóa$/)) {
-        press(/mở khóa$/);
-        expect(find('Nhật ký')).toBeNull();
-        press('Bỏ phiếu trắng');
-      } else if (find('Sang bỏ phiếu')) {
-        expectCleanPublicScreen();
-        press('Sang bỏ phiếu');
       } else {
-        expectCleanPublicScreen();
-        press(/^(Tiếp tục|Bầu lại)$/);
+        dayStep();
       }
     }
 
@@ -217,6 +231,110 @@ describe('full Pass & Play game', () => {
     press('Chơi lại với nhóm này');
     expect(pageText()).toContain('Đêm 1');
     expect(find('Bắt đầu vòng')).not.toBeNull();
+  });
+});
+
+describe('nights changed by a death', () => {
+  interface Script {
+    bite?: string[];
+    /** Taps on the healing potion. */
+    healTaps?: number;
+    poison?: string;
+  }
+
+  /** Wolves and Witch follow the script; everybody else taps something harmless. */
+  function scripted({ bite = [], healTaps = 0, poison }: Script) {
+    return () => {
+      const text = pageText();
+      if (text.includes('Ma sói: chọn')) {
+        // Later wolves start with the choice of the others.
+        for (const name of bite) if (tile(name).getAttribute('aria-pressed') !== 'true') fireEvent.click(tile(name));
+      } else if (text.includes('Bình cứu: ')) {
+        for (let i = 0; i < healTaps; i++) tap('Bình cứu');
+        if (poison) {
+          tap('Bình độc');
+          fireEvent.click(tile(poison));
+        }
+      } else {
+        fireEvent.click(document.querySelector<HTMLButtonElement>('main .grid button:not(:disabled)')!);
+      }
+    };
+  }
+
+  /** Starts the same game twice: the first time only to read who has which card. */
+  function startKnown(extra: string[], removed?: string[]): (role: string) => string[] {
+    startGame(5, extra, removed);
+    const cards = playRound().map((played) => played.cards[0]!);
+    cleanup();
+    startGame(5, extra, removed);
+    return (role) => NAMES.filter((_, i) => cards[i] === role);
+  }
+
+  function toNight2(lynched?: string) {
+    for (let step = 0; !find('Bắt đầu vòng'); step++) {
+      if (step > 60) throw new Error(`stuck at ${pageText()}`);
+      dayStep(lynched);
+    }
+    expect(pageText()).toContain('Đêm 2');
+  }
+  const taskOf = (played: Played[], name: string) => played[NAMES.indexOf(name)]!.task;
+  const shownDead = () => [...document.querySelectorAll('main .big')].map((node) => node.textContent);
+
+  it('two bites, a turned Cursed and a new Seer look like any other night', { timeout: 30_000 }, () => {
+    const who = startKnown(['Sói con', 'Tiên tri tập sự', 'Kẻ bị nguyền'], ['Ma sói', 'Bảo vệ', 'Thợ săn']);
+    const [wolf, cub, seer, pupil, witch, cursed] = ['Ma sói', 'Sói con', 'Tiên tri', 'Tiên tri tập sự', 'Phù thủy', 'Kẻ bị nguyền'].map(
+      (role) => who(role)[0]!,
+    ) as [string, string, string, string, string, string];
+    const [a, b] = who('Dân thường') as [string, string];
+    expectSameTurns(playRound(scripted({ bite: [cursed] })));
+    expectSameTurns(playRound(scripted({ poison: cub })));
+    expect(shownDead()).toEqual([cub]);
+    toNight2(seer);
+
+    const main = playRound(scripted({ bite: [a, b] }));
+    expectSameTurns(main);
+    expect(taskOf(main, cursed)).toContain('Bạn đã thành Ma sói. Đồng bọn: ');
+    expect(taskOf(main, pupil)).toContain('Bạn đã thành Tiên tri.');
+    for (const name of NAMES.filter((other) => other !== cursed && other !== pupil)) {
+      expect(taskOf(main, name)).not.toContain('Bạn đã thành');
+    }
+    const [early, late] = [wolf, cursed].sort() as [string, string];
+    expect(taskOf(main, early)).toContain('Sói con đã chết nên đêm nay được cắn 2 người.');
+    expect(taskOf(main, early)).toContain('Bầy chưa chọn ai.');
+    expect(taskOf(main, late)).toContain(`Bầy đang chọn ${a}, ${b}.`);
+    for (const name of NAMES.filter((other) => other !== wolf && other !== cursed)) {
+      expect(taskOf(main, name)).toContain(name === pupil ? 'Tiên tri: soi' : 'Đêm yên tĩnh.');
+    }
+
+    // The second tap moves the potion from the first victim to the second.
+    const last = playRound(scripted({ healTaps: 2 }));
+    expectSameTurns(last);
+    expect(taskOf(last, witch)).toContain(`Đêm nay Sói cắn ${a}, ${b}.`);
+    expect(shownDead()).toEqual([a]);
+    expectCleanPublicScreen();
+  });
+
+  it('a night without a bite looks like any other night', { timeout: 30_000 }, () => {
+    const who = startKnown(['Người bệnh']);
+    const [sick] = who('Người bệnh') as [string];
+    const [witch] = who('Phù thủy') as [string];
+    expectSameTurns(playRound(scripted({ bite: [sick] })));
+    expectSameTurns(playRound(scripted({})));
+    expect(shownDead()).toEqual([sick]);
+    toNight2();
+
+    const main = playRound(scripted({}));
+    expectSameTurns(main);
+    for (const name of NAMES) {
+      const blocked = expect(taskOf(main, name));
+      if (who('Ma sói').includes(name)) blocked.toContain('Bầy đã cắn Người bệnh nên đêm nay không cắn được ai.');
+      else blocked.not.toMatch(/Người bệnh|không cắn được/);
+    }
+    const last = playRound(scripted({}));
+    expectSameTurns(last);
+    expect(taskOf(last, witch)).toContain('Đêm nay không có ai bị Sói cắn.');
+    expect(pageText()).toContain('Bình yên');
+    expectCleanPublicScreen();
   });
 });
 

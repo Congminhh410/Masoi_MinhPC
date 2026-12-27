@@ -22,21 +22,29 @@ function addLog(state, key, params, visibility = "public") {
 function isPubliclyAlive(state, id) {
 	return isAlive(state, id) || state.unannounced.includes(id);
 }
-/** Kills one living player and the lover who follows. Each death gets a last-words turn. */
-function killPlayers(state, id, cause) {
-	const player = playerOf(state, id);
-	if (!player.alive) return;
-	player.alive = false;
-	state.queue.push({
-		id,
-		cause
-	});
-	state.unannounced.push(id);
-	addLog(state, "died", {
-		id,
-		cause
-	}, "secret");
-	if (player.loverId !== null) killPlayers(state, player.loverId, "lover");
+/**
+* Kills the living among `ids` (all different) at once, then the lovers who follow: two bitten lovers both
+* die from the bite. Each death gets a last-words turn.
+*/
+function killPlayers(state, ids, cause) {
+	const dying = ids.map((id) => playerOf(state, id)).filter((player) => player.alive);
+	for (const player of dying) {
+		const { id, role } = player;
+		player.alive = false;
+		state.queue.push({
+			id,
+			cause
+		});
+		state.unannounced.push(id);
+		addLog(state, "died", {
+			id,
+			cause
+		}, "secret");
+		if (role === "wolfCub") state.pending.double = true;
+		if (role === "diseased" && cause === "wolf") state.pending.blocked = true;
+		if (role === "seer") state.pending.seerDied = true;
+	}
+	for (const { loverId } of dying) if (loverId !== null) killPlayers(state, [loverId], "lover");
 }
 /** Returns the new deaths by seat, so that neither the order nor the turns hint at the cause. */
 function publishDeaths(state) {
@@ -96,7 +104,7 @@ function submitLastWords(state, actorId, shot, heir, rng) {
 			by: actorId,
 			id: shot
 		}, "secret");
-		killPlayers(state, shot, "shot");
+		killPlayers(state, [shot], "shot");
 	}
 	return null;
 }
@@ -230,7 +238,7 @@ function lynch(state, leaders) {
 		state.sideWinners.push(id);
 		addLog(state, "tannerSideWin", { id }, "secret");
 	}
-	killPlayers(state, id, "lynch");
+	killPlayers(state, [id], "lynch");
 	const deaths = publishDeaths(state);
 	addLog(state, "lynched", {
 		day,
@@ -242,205 +250,6 @@ function lynch(state, leaders) {
 		id,
 		deaths
 	};
-}
-// src/engine/night.ts
-var MAIN_JOBS = {
-	werewolf: "wolf",
-	seer: "seer",
-	guard: "guard"
-};
-/** Depends on the configured deck only: a missing or dead role must not change the flow. */
-function nightRounds(counts, night) {
-	const rounds = [];
-	if (night === 1 && counts.thief > 0) rounds.push("thief");
-	if (night === 1 && counts.cupid > 0) rounds.push("cupid");
-	rounds.push("main");
-	if (counts.witch > 0) rounds.push("witch");
-	return rounds;
-}
-function emptyNightData() {
-	return {
-		guard: null,
-		wolf: null,
-		inspected: null,
-		heal: false,
-		poison: null
-	};
-}
-function startNight(state) {
-	state.night += 1;
-	state.phase = "night";
-	state.rounds = nightRounds(state.config.counts, state.night);
-	state.roundIndex = 0;
-	state.nightData = emptyNightData();
-	state.submitted = [];
-	state.poll = null;
-	state.result = null;
-	state.announcement = null;
-	addLog(state, "nightStarted", { night: state.night });
-}
-function currentRound(state) {
-	return state.rounds[state.roundIndex];
-}
-function jobOf(state, id) {
-	const player = playerOf(state, id);
-	if (!player.alive) return "idle";
-	const round = currentRound(state);
-	if (round === "main") return MAIN_JOBS[player.role] ?? "idle";
-	if (player.role !== round) return "idle";
-	if (round === "witch" && state.config.rules.witchSkipEmpty && !state.healLeft && !state.poisonLeft) return "idle";
-	return round;
-}
-/** Tonight's bitten player as the Witch may know it: null when the Guard stopped the bite. */
-function tonightsVictim(state) {
-	const { wolf, guard } = state.nightData;
-	return wolf === guard ? null : wolf;
-}
-function nightTargets(state, id, job) {
-	const { rules } = state.config;
-	const alive = state.players.filter((p) => p.alive);
-	switch (job) {
-		case "cupid": return alive.map((p) => p.id);
-		case "guard": return alive.filter((p) => (rules.guardSelf || p.id !== id) && !(rules.guardNoRepeat && p.id === state.lastGuarded)).map((p) => p.id);
-		case "wolf": return alive.filter((p) => p.role !== "werewolf").map((p) => p.id);
-		case "seer":
-		case "witch": return alive.filter((p) => p.id !== id).map((p) => p.id);
-		default: return [];
-	}
-}
-/** Why the Witch cannot heal now, or null when she can. */
-function healProblem(state, witchId) {
-	const victim = tonightsVictim(state);
-	const { witchSelfHeal } = state.config.rules;
-	if (!state.healLeft) return "noHeal";
-	if (victim === null) return "noVictim";
-	if (victim === witchId && (witchSelfHeal === "off" || witchSelfHeal === "first" && state.night > 1)) return "selfHeal";
-	return null;
-}
-function thiefForced(state) {
-	return state.spares.every((role) => role === "werewolf");
-}
-function inspect(state, actorId, target) {
-	if (state.submitted.includes(actorId)) return "alreadySubmitted";
-	if (jobOf(state, actorId) !== "seer") return "wrongAction";
-	if (state.nightData.inspected !== null) return "alreadyInspected";
-	if (!nightTargets(state, actorId, "seer").includes(target)) return "badTarget";
-	state.nightData.inspected = target;
-	addLog(state, "inspected", {
-		id: target,
-		isWolf: playerOf(state, target).role === "werewolf"
-	}, "secret");
-	return null;
-}
-function applyChoice(state, actorId, choice) {
-	const data = state.nightData;
-	const targets = nightTargets(state, actorId, choice.kind);
-	switch (choice.kind) {
-		case "idle":
-		case "seer": return null;
-		case "thief": {
-			if (choice.card === null) {
-				if (thiefForced(state)) return "thiefForced";
-				addLog(state, "thiefKept", { id: actorId }, "secret");
-				return null;
-			}
-			const role = state.spares[choice.card];
-			if (role === void 0) return "badTarget";
-			playerOf(state, actorId).role = role;
-			addLog(state, "thiefTook", {
-				id: actorId,
-				role
-			}, "secret");
-			return null;
-		}
-		case "cupid": {
-			const [a, b] = choice.pair;
-			if (a === b) return "badPair";
-			if (!targets.includes(a) || !targets.includes(b)) return "badTarget";
-			playerOf(state, a).loverId = b;
-			playerOf(state, b).loverId = a;
-			addLog(state, "lovers", { ids: [a, b] }, "secret");
-			return null;
-		}
-		case "guard": {
-			const { target } = choice;
-			const { rules } = state.config;
-			if (target !== null) {
-				if (!rules.guardSelf && target === actorId) return "guardSelf";
-				if (rules.guardNoRepeat && target === state.lastGuarded) return "guardRepeat";
-				if (!targets.includes(target)) return "badTarget";
-			}
-			data.guard = target;
-			return null;
-		}
-		case "wolf":
-			if (choice.target !== null && !targets.includes(choice.target)) return "badTarget";
-			data.wolf = choice.target;
-			return null;
-		case "witch":
-			if (choice.heal) {
-				const problem = healProblem(state, actorId);
-				if (problem) return problem;
-			}
-			if (choice.poison !== null) {
-				if (!state.poisonLeft) return "noPoison";
-				if (!targets.includes(choice.poison)) return "badTarget";
-				if (choice.heal && !state.config.rules.witchBothPotions) return "onePotion";
-			}
-			data.heal = choice.heal;
-			data.poison = choice.poison;
-			return null;
-	}
-}
-function submitNight(state, actorId, choice) {
-	if (state.submitted.includes(actorId)) return "alreadySubmitted";
-	if (choice.kind !== jobOf(state, actorId)) return "wrongAction";
-	const error = applyChoice(state, actorId, choice);
-	if (error) return error;
-	state.submitted.push(actorId);
-	if (state.submitted.length < state.players.length) return null;
-	state.submitted = [];
-	state.roundIndex += 1;
-	if (state.roundIndex >= state.rounds.length) resolveNight(state);
-	return null;
-}
-/** One victim out of the votes of a pack where every wolf has a device. Wolves without a target do not count. */
-function resolveWolfVotes(votes, tie, rng) {
-	const counts = /* @__PURE__ */ new Map();
-	for (const target of votes) if (target !== null) counts.set(target, (counts.get(target) ?? 0) + 1);
-	const top = Math.max(0, ...counts.values());
-	const leaders = [...counts.keys()].filter((id) => counts.get(id) === top);
-	if (leaders.length > 1 && tie === "none") return null;
-	return leaders[leaders.length > 1 ? Math.floor(rng() * leaders.length) : 0] ?? null;
-}
-function resolveNight(state) {
-	const { guard, wolf, heal, poison } = state.nightData;
-	const victim = tonightsVictim(state);
-	if (guard !== null) addLog(state, "guarded", { id: guard }, "secret");
-	if (wolf !== null) addLog(state, "wolvesChose", { id: wolf }, "secret");
-	else addLog(state, "wolvesNone", {}, "secret");
-	if (victim !== null && heal) {
-		state.healLeft = false;
-		addLog(state, "healed", { id: victim }, "secret");
-	}
-	if (poison !== null) {
-		state.poisonLeft = false;
-		addLog(state, "poisoned", { id: poison }, "secret");
-	}
-	if (victim !== null && !heal) {
-		const player = playerOf(state, victim);
-		if (player.role === "elder" && player.armour > 0) {
-			player.armour -= 1;
-			addLog(state, "armourUsed", { id: victim }, "secret");
-		} else killPlayers(state, victim, "wolf");
-	}
-	if (poison !== null && isAlive(state, poison)) killPlayers(state, poison, "poison");
-	state.lastGuarded = guard;
-	state.nightData = emptyNightData();
-	state.roundIndex = 0;
-	state.rounds = [];
-	state.afterQueue = "day";
-	announceDeaths(state, "dawn");
 }
 // src/engine/roles.ts
 var ROLES = {
@@ -456,6 +265,18 @@ var ROLES = {
 		minPlayers: 4,
 		houseRuleNotes: "Điều kiện thắng: số Sói ≥ số người còn lại, hoặc hết Dân."
 	},
+	wolfCub: {
+		id: "wolfCub",
+		name: "Sói con",
+		team: "wolf",
+		description: "Cắn cùng bầy Sói. Khi chết, đêm kế tiếp bầy được cắn 2 người.",
+		nightStep: 5,
+		onlyNightOne: false,
+		actionType: "pickOne",
+		defaultCount: 0,
+		minPlayers: 4,
+		houseRuleNotes: "Chết vì lý do nào cũng tính. Đêm kế tiếp bị Người bệnh chặn thì mất quyền cắn 2."
+	},
 	seer: {
 		id: "seer",
 		name: "Tiên tri",
@@ -467,6 +288,18 @@ var ROLES = {
 		defaultCount: 1,
 		minPlayers: 4,
 		houseRuleNotes: ""
+	},
+	apprentice: {
+		id: "apprentice",
+		name: "Tiên tri tập sự",
+		team: "village",
+		description: "Khi Tiên tri chết, từ đêm kế tiếp trở thành Tiên tri.",
+		nightStep: null,
+		onlyNightOne: false,
+		actionType: "none",
+		defaultCount: 0,
+		minPlayers: 4,
+		houseRuleNotes: "Chết trước hoặc chết cùng lúc với Tiên tri thì không lên thay."
 	},
 	guard: {
 		id: "guard",
@@ -564,6 +397,30 @@ var ROLES = {
 		minPlayers: 4,
 		houseRuleNotes: "Chỉnh được: thắng ngay và hết ván, hoặc thắng phụ và chơi tiếp."
 	},
+	cursed: {
+		id: "cursed",
+		name: "Kẻ bị nguyền",
+		team: "village",
+		description: "Soi ra Dân. Bị Sói cắn thì không chết mà thành Ma sói.",
+		nightStep: null,
+		onlyNightOne: false,
+		actionType: "none",
+		defaultCount: 0,
+		minPlayers: 4,
+		houseRuleNotes: "Được báo ở lượt đêm kế tiếp. Được che hoặc được cứu thì không biến. Bị cắn và trúng độc thì chết."
+	},
+	diseased: {
+		id: "diseased",
+		name: "Người bệnh",
+		team: "village",
+		description: "Nếu chết vì Sói cắn, đêm kế tiếp Sói không cắn được ai.",
+		nightStep: null,
+		onlyNightOne: false,
+		actionType: "none",
+		defaultCount: 0,
+		minPlayers: 4,
+		houseRuleNotes: ""
+	},
 	villager: {
 		id: "villager",
 		name: "Dân thường",
@@ -578,6 +435,272 @@ var ROLES = {
 	}
 };
 var ROLE_IDS = Object.keys(ROLES);
+function isWolfRole(role) {
+	return ROLES[role].team === "wolf";
+}
+/** The side a player is on now. A bitten Cursed is a wolf before the role changes. */
+function teamOf(player) {
+	return player.turned ? "wolf" : ROLES[player.role].team;
+}
+// src/engine/night.ts
+var MAIN_JOBS = {
+	seer: "seer",
+	guard: "guard"
+};
+/** Depends on the configured deck only: a missing or dead role must not change the flow. */
+function nightRounds(counts, night) {
+	const rounds = [];
+	if (night === 1 && counts.thief > 0) rounds.push("thief");
+	if (night === 1 && counts.cupid > 0) rounds.push("cupid");
+	rounds.push("main");
+	if (counts.witch > 0) rounds.push("witch");
+	return rounds;
+}
+function emptyNightData() {
+	return {
+		guard: null,
+		bites: [],
+		inspected: null,
+		heal: null,
+		poison: null
+	};
+}
+function noPending() {
+	return {
+		double: false,
+		blocked: false,
+		seerDied: false
+	};
+}
+/** What the deaths since the last night change. A blocked double bite is lost, not postponed. */
+function applyPending(state) {
+	const { double, blocked, seerDied } = state.pending;
+	state.pending = noPending();
+	state.biteLimit = blocked ? 0 : double ? 2 : 1;
+	if (blocked) addLog(state, "wolvesBlocked", {}, "secret");
+	else if (double) addLog(state, "wolvesDouble", {}, "secret");
+	for (const player of state.players) {
+		if (!player.alive) continue;
+		if (player.turned) {
+			player.role = "werewolf";
+			player.turned = false;
+			player.changedNight = state.night;
+		} else if (seerDied && player.role === "apprentice") {
+			player.role = "seer";
+			player.changedNight = state.night;
+			addLog(state, "apprenticeRose", { id: player.id }, "secret");
+		}
+	}
+}
+function startNight(state) {
+	state.night += 1;
+	state.phase = "night";
+	state.rounds = nightRounds(state.config.counts, state.night);
+	state.roundIndex = 0;
+	state.nightData = emptyNightData();
+	state.submitted = [];
+	state.poll = null;
+	state.result = null;
+	state.announcement = null;
+	addLog(state, "nightStarted", { night: state.night });
+	applyPending(state);
+}
+function currentRound(state) {
+	return state.rounds[state.roundIndex];
+}
+function jobOf(state, id) {
+	const player = playerOf(state, id);
+	if (!player.alive) return "idle";
+	const round = currentRound(state);
+	if (round === "main") return isWolfRole(player.role) ? "wolf" : MAIN_JOBS[player.role] ?? "idle";
+	if (player.role !== round) return "idle";
+	if (round === "witch" && state.config.rules.witchSkipEmpty && !state.healLeft && !state.poisonLeft) return "idle";
+	return round;
+}
+/** Tonight's bitten players as the Witch may know them: without the one the Guard saved. */
+function tonightsVictims(state) {
+	const { bites, guard } = state.nightData;
+	return bites.filter((id) => id !== guard);
+}
+function nightTargets(state, id, job) {
+	const { rules } = state.config;
+	const alive = state.players.filter((p) => p.alive);
+	switch (job) {
+		case "cupid": return alive.map((p) => p.id);
+		case "guard": return alive.filter((p) => (rules.guardSelf || p.id !== id) && !(rules.guardNoRepeat && p.id === state.lastGuarded)).map((p) => p.id);
+		case "wolf": return alive.filter((p) => teamOf(p) !== "wolf").map((p) => p.id);
+		case "seer":
+		case "witch": return alive.filter((p) => p.id !== id).map((p) => p.id);
+		default: return [];
+	}
+}
+/** Why the Witch cannot heal this player now, or null when she can. */
+function healProblem(state, witchId, victim) {
+	const { witchSelfHeal } = state.config.rules;
+	if (!state.healLeft) return "noHeal";
+	if (!tonightsVictims(state).includes(victim)) return "noVictim";
+	if (victim === witchId && (witchSelfHeal === "off" || witchSelfHeal === "first" && state.night > 1)) return "selfHeal";
+	return null;
+}
+function thiefForced(state) {
+	return state.spares.every(isWolfRole);
+}
+function inspect(state, actorId, target) {
+	if (state.submitted.includes(actorId)) return "alreadySubmitted";
+	if (jobOf(state, actorId) !== "seer") return "wrongAction";
+	if (state.nightData.inspected !== null) return "alreadyInspected";
+	if (!nightTargets(state, actorId, "seer").includes(target)) return "badTarget";
+	state.nightData.inspected = target;
+	addLog(state, "inspected", {
+		id: target,
+		isWolf: teamOf(playerOf(state, target)) === "wolf"
+	}, "secret");
+	return null;
+}
+function applyChoice(state, actorId, choice) {
+	const data = state.nightData;
+	const targets = nightTargets(state, actorId, choice.kind);
+	switch (choice.kind) {
+		case "idle":
+		case "seer": return null;
+		case "thief": {
+			if (choice.card === null) {
+				if (thiefForced(state)) return "thiefForced";
+				addLog(state, "thiefKept", { id: actorId }, "secret");
+				return null;
+			}
+			const role = state.spares[choice.card];
+			if (role === void 0) return "badTarget";
+			playerOf(state, actorId).role = role;
+			addLog(state, "thiefTook", {
+				id: actorId,
+				role
+			}, "secret");
+			return null;
+		}
+		case "cupid": {
+			const [a, b] = choice.pair;
+			if (a === b) return "badPair";
+			if (!targets.includes(a) || !targets.includes(b)) return "badTarget";
+			playerOf(state, a).loverId = b;
+			playerOf(state, b).loverId = a;
+			addLog(state, "lovers", { ids: [a, b] }, "secret");
+			return null;
+		}
+		case "guard": {
+			const { target } = choice;
+			const { rules } = state.config;
+			if (target !== null) {
+				if (!rules.guardSelf && target === actorId) return "guardSelf";
+				if (rules.guardNoRepeat && target === state.lastGuarded) return "guardRepeat";
+				if (!targets.includes(target)) return "badTarget";
+			}
+			data.guard = target;
+			return null;
+		}
+		case "wolf": {
+			const bites = [...new Set(choice.targets)];
+			if (bites.length !== choice.targets.length || bites.length > state.biteLimit) return "badTarget";
+			if (!bites.every((id) => targets.includes(id))) return "badTarget";
+			data.bites = bites;
+			return null;
+		}
+		case "witch":
+			if (choice.heal !== null) {
+				const problem = healProblem(state, actorId, choice.heal);
+				if (problem) return problem;
+			}
+			if (choice.poison !== null) {
+				if (!state.poisonLeft) return "noPoison";
+				if (!targets.includes(choice.poison)) return "badTarget";
+				if (choice.heal !== null && !state.config.rules.witchBothPotions) return "onePotion";
+			}
+			data.heal = choice.heal;
+			data.poison = choice.poison;
+			return null;
+	}
+}
+function submitNight(state, actorId, choice) {
+	if (state.submitted.includes(actorId)) return "alreadySubmitted";
+	if (choice.kind !== jobOf(state, actorId)) return "wrongAction";
+	const error = applyChoice(state, actorId, choice);
+	if (error) return error;
+	state.submitted.push(actorId);
+	if (state.submitted.length < state.players.length) return null;
+	state.submitted = [];
+	state.roundIndex += 1;
+	if (state.roundIndex >= state.rounds.length) resolveNight(state);
+	return null;
+}
+/**
+* Ranks the votes of a pack where every wolf has a device. `sure` are bitten for certain; `tied` have equal
+* votes and are too many for the bites that are left.
+*/
+function rankWolfVotes(votes, limit) {
+	const counts = /* @__PURE__ */ new Map();
+	for (const target of votes.flat()) counts.set(target, (counts.get(target) ?? 0) + 1);
+	const levels = [...new Set(counts.values())].sort((a, b) => b - a);
+	const sure = [];
+	for (const level of levels) {
+		if (sure.length === limit) break;
+		const equal = [...counts.keys()].filter((id) => counts.get(id) === level);
+		if (sure.length + equal.length > limit) return {
+			sure,
+			tied: equal
+		};
+		sure.push(...equal);
+	}
+	return {
+		sure,
+		tied: []
+	};
+}
+/** The bites of the pack. Only the contested ones are drawn, or lost with the tie rule `none`. */
+function resolveWolfVotes(votes, limit, tie, rng) {
+	const { sure, tied } = rankWolfVotes(votes, limit);
+	if (tie === "none") return sure;
+	const bites = [...sure];
+	while (tied.length > 0 && bites.length < limit) bites.push(...tied.splice(Math.floor(rng() * tied.length), 1));
+	return bites;
+}
+function resolveNight(state) {
+	const { guard, bites, heal, poison } = state.nightData;
+	if (guard !== null) addLog(state, "guarded", { id: guard }, "secret");
+	if (bites.length > 0) addLog(state, "wolvesChose", { ids: bites }, "secret");
+	else if (state.biteLimit > 0) addLog(state, "wolvesNone", {}, "secret");
+	if (heal !== null) {
+		state.healLeft = false;
+		addLog(state, "healed", { id: heal }, "secret");
+	}
+	if (poison !== null) {
+		state.poisonLeft = false;
+		addLog(state, "poisoned", { id: poison }, "secret");
+	}
+	const killed = [];
+	const cursed = [];
+	for (const id of tonightsVictims(state)) {
+		const player = playerOf(state, id);
+		if (id === heal) continue;
+		if (player.role === "elder" && player.armour > 0) {
+			player.armour -= 1;
+			addLog(state, "armourUsed", { id }, "secret");
+		} else if (player.role === "cursed") cursed.push(id);
+		else killed.push(id);
+	}
+	killPlayers(state, killed, "wolf");
+	if (poison !== null) killPlayers(state, [poison], "poison");
+	for (const id of cursed) {
+		if (!isAlive(state, id)) continue;
+		playerOf(state, id).turned = true;
+		addLog(state, "cursedTurned", { id }, "secret");
+	}
+	state.lastGuarded = guard;
+	state.nightData = emptyNightData();
+	state.roundIndex = 0;
+	state.rounds = [];
+	state.afterQueue = "day";
+	announceDeaths(state, "dawn");
+}
 var TIMER_LIMITS = {
 	night: {
 		min: 15,
@@ -619,7 +742,7 @@ function defaultTimers() {
 		fakeWait: 3
 	};
 }
-/** Only wolves and villagers may appear more than once. */
+/** Only plain wolves and villagers may appear more than once. */
 function isUnique(role) {
 	return role !== "werewolf" && role !== "villager";
 }
@@ -663,7 +786,7 @@ function validateSetup(config) {
 			role
 		});
 	}
-	const wolves = counts.werewolf;
+	const wolves = ROLE_IDS.reduce((sum, role) => sum + (isWolfRole(role) ? counts[role] : 0), 0);
 	const villageTeam = ROLE_IDS.reduce((sum, role) => sum + (ROLES[role].team === "village" ? counts[role] : 0), 0);
 	if (wolves < 1) errors.push({ code: "noWolf" });
 	else if (rules.wolfWin === "parity" ? wolves >= players - wolves : villageTeam === 0) errors.push({ code: "wolvesAlreadyWin" });
@@ -700,7 +823,7 @@ function dealRoles(counts, rng) {
 		const mixed = shuffled(others, rng);
 		const spares = mixed.slice(0, 2);
 		const hands = mixed.slice(2);
-		if (hands.includes("werewolf") || spares.every((role) => role === "werewolf")) return {
+		if (hands.some(isWolfRole) || spares.every(isWolfRole)) return {
 			hands: shuffled([...hands, "thief"], rng),
 			spares
 		};
@@ -712,12 +835,12 @@ function checkWin(state) {
 	if (state.instantWinner) return state.instantWinner;
 	const alive = state.players.filter((p) => p.alive);
 	if (alive.length === 0) return "draw";
-	const wolves = alive.filter((p) => p.role === "werewolf").length;
+	const wolves = alive.filter((p) => teamOf(p) === "wolf").length;
 	const [a, b] = alive;
 	if (alive.length === 2 && a.loverId === b.id && wolves === 1) return "lovers";
 	if (wolves === 0) return "village";
 	if (state.config.rules.wolfWin === "parity") return wolves >= alive.length - wolves ? "wolf" : null;
-	return alive.some((p) => ROLES[p.role].team === "village") ? null : "wolf";
+	return alive.some((p) => teamOf(p) === "village") ? null : "wolf";
 }
 // src/engine/game.ts
 function clone(value) {
@@ -747,7 +870,9 @@ function createGame(config, rng) {
 			canVote: true,
 			loverId: null,
 			armour: config.rules.elderArmour,
-			revealed: false
+			revealed: false,
+			turned: false,
+			changedNight: null
 		})),
 		spares,
 		mayorId: null,
@@ -757,6 +882,8 @@ function createGame(config, rng) {
 		rounds: [],
 		roundIndex: 0,
 		nightData: emptyNightData(),
+		biteLimit: 1,
+		pending: noPending(),
 		submitted: [],
 		queue: [],
 		unannounced: [],
@@ -850,6 +977,7 @@ function applyAction(state, action, rng) {
 function nightTask(state, id) {
 	const kind = jobOf(state, id);
 	const targets = nightTargets(state, id, kind);
+	const isNew = playerOf(state, id).changedNight === state.night;
 	switch (kind) {
 		case "idle": return { kind };
 		case "thief": return {
@@ -869,8 +997,10 @@ function nightTask(state, id) {
 		case "wolf": return {
 			kind,
 			targets,
-			pack: state.players.filter((p) => p.role === "werewolf" && p.id !== id).map((p) => p.id),
-			current: state.nightData.wolf
+			pack: state.players.filter((p) => isWolfRole(p.role) && p.id !== id).map((p) => p.id),
+			current: [...state.nightData.bites],
+			limit: state.biteLimit,
+			isNew
 		};
 		case "seer": {
 			const { inspected } = state.nightData;
@@ -879,21 +1009,23 @@ function nightTask(state, id) {
 				targets,
 				inspected: inspected === null ? null : {
 					id: inspected,
-					isWolf: playerOf(state, inspected).role === "werewolf"
-				}
+					isWolf: teamOf(playerOf(state, inspected)) === "wolf"
+				},
+				isNew
 			};
 		}
 		case "witch": {
 			const { rules } = state.config;
 			const victimHidden = rules.witchHideVictim && !state.healLeft;
+			const victims = tonightsVictims(state);
 			return {
 				kind,
 				targets,
 				victimHidden,
-				victim: victimHidden ? null : tonightsVictim(state),
+				victims: victimHidden ? [] : victims,
 				healLeft: state.healLeft,
 				poisonLeft: state.poisonLeft,
-				canHeal: healProblem(state, id) === null,
+				healable: victims.filter((victim) => healProblem(state, id, victim) === null),
 				bothAllowed: rules.witchBothPotions
 			};
 		}
@@ -983,10 +1115,10 @@ function publicView(state) {
 		ending: over ? {
 			winner: state.winner,
 			sideWinners: [...state.sideWinners],
-			players: state.players.map(({ id, dealtRole, role, loverId }) => ({
+			players: state.players.map(({ id, dealtRole, role, turned, loverId }) => ({
 				id,
 				dealtRole,
-				role,
+				role: turned ? "werewolf" : role,
 				loverId
 			}))
 		} : null
@@ -1046,11 +1178,18 @@ function parseChoice(value) {
 				pair: [player(pair[0]), player(pair[1])]
 			};
 		}
-		case "guard":
-		case "wolf": return {
+		case "guard": return {
 			kind,
 			target: playerOrNull(fields(value, ["kind", "target"]).target)
 		};
+		case "wolf": {
+			const { targets } = fields(value, ["kind", "targets"]);
+			if (!Array.isArray(targets) || targets.length > 2) throw new BadRequest();
+			return {
+				kind,
+				targets: targets.map(player)
+			};
+		}
 		case "witch": {
 			const { heal, poison } = fields(value, [
 				"kind",
@@ -1059,7 +1198,7 @@ function parseChoice(value) {
 			]);
 			return {
 				kind,
-				heal: boolean(heal),
+				heal: playerOrNull(heal),
 				poison: playerOrNull(poison)
 			};
 		}
@@ -1392,14 +1531,17 @@ function defaultChoice(task, rng) {
 				pair: [first, drawOne(task.targets.filter((id) => id !== first), rng)]
 			};
 		}
-		case "guard":
-		case "wolf": return {
-			kind: task.kind,
+		case "guard": return {
+			kind: "guard",
 			target: null
+		};
+		case "wolf": return {
+			kind: "wolf",
+			targets: []
 		};
 		case "witch": return {
 			kind: "witch",
-			heal: false,
+			heal: null,
 			poison: null
 		};
 	}
@@ -1412,13 +1554,13 @@ function endNightRound(room, game, rng) {
 		if (view.kind !== "night") throw new Error("No night turn");
 		return defaultChoice(view.task, rng);
 	});
-	const victim = resolveWolfVotes(choices.flatMap((choice) => choice.kind === "wolf" ? [choice.target] : []), room.settings.wolfTie, rng);
+	const targets = resolveWolfVotes(choices.flatMap((choice) => choice.kind === "wolf" ? [choice.targets] : []), game.biteLimit, room.settings.wolfTie, rng);
 	return choices.reduce((state, choice, actorId) => must(state, {
 		type: "night",
 		actorId,
 		choice: choice.kind === "wolf" ? {
 			kind: "wolf",
-			target: victim
+			targets
 		} : choice
 	}, rng), game);
 }
@@ -1584,7 +1726,7 @@ function packVotes(room, game) {
 		const draft = room.drafts[id];
 		return draft?.type === "night" && draft.choice.kind === "wolf" ? [{
 			by: id,
-			target: draft.choice.target
+			targets: draft.choice.targets
 		}] : [];
 	});
 }

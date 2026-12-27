@@ -60,11 +60,15 @@ function parseChoice(value: unknown): NightChoice {
       return { kind, pair: [player(pair[0]), player(pair[1])] };
     }
     case 'guard':
-    case 'wolf':
       return { kind, target: playerOrNull(fields(value, ['kind', 'target']).target) };
+    case 'wolf': {
+      const { targets } = fields(value, ['kind', 'targets']);
+      if (!Array.isArray(targets) || targets.length > 2) throw new BadRequest();
+      return { kind, targets: targets.map(player) };
+    }
     case 'witch': {
       const { heal, poison } = fields(value, ['kind', 'heal', 'poison']);
-      return { kind, heal: boolean(heal), poison: playerOrNull(poison) };
+      return { kind, heal: playerOrNull(heal), poison: playerOrNull(poison) };
     }
     default:
       throw new BadRequest();

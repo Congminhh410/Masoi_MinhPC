@@ -6,7 +6,9 @@ export type Rng = () => number;
 
 export type RoleId =
   | 'werewolf'
+  | 'wolfCub'
   | 'seer'
+  | 'apprentice'
   | 'guard'
   | 'witch'
   | 'hunter'
@@ -15,6 +17,8 @@ export type RoleId =
   | 'fool'
   | 'thief'
   | 'tanner'
+  | 'cursed'
+  | 'diseased'
   | 'villager';
 
 export type Team = 'village' | 'wolf' | 'third' | 'special';
@@ -111,13 +115,17 @@ export interface Player {
   armour: number;
   /** A Fool who survived a lynch and showed the card. */
   revealed: boolean;
+  /** A bitten Cursed: a wolf for the win check only, until the next night starts. Never shown before. */
+  turned: boolean;
+  /** Night in which the player became a wolf or the Seer, so that the turn can tell it. */
+  changedNight: number | null;
 }
 
 export interface NightData {
   guard: PlayerId | null;
-  wolf: PlayerId | null;
+  bites: PlayerId[];
   inspected: PlayerId | null;
-  heal: boolean;
+  heal: PlayerId | null;
   poison: PlayerId | null;
 }
 
@@ -157,6 +165,10 @@ export type LogKey =
   | 'guarded'
   | 'wolvesChose'
   | 'wolvesNone'
+  | 'wolvesDouble'
+  | 'wolvesBlocked'
+  | 'cursedTurned'
+  | 'apprenticeRose'
   | 'inspected'
   | 'healed'
   | 'poisoned'
@@ -202,6 +214,10 @@ export interface GameState {
   rounds: NightRound[];
   roundIndex: number;
   nightData: NightData;
+  /** How many players the wolves may bite this night. */
+  biteLimit: 0 | 1 | 2;
+  /** Deaths since the last night started that change the next one: Wolf Cub, Diseased, Seer. */
+  pending: { double: boolean; blocked: boolean; seerDied: boolean };
   /** Players who finished the current night round. */
   submitted: PlayerId[];
   queue: LastWordsTurn[];
@@ -223,9 +239,9 @@ export type NightChoice =
   | { kind: 'thief'; card: 0 | 1 | null }
   | { kind: 'cupid'; pair: [PlayerId, PlayerId] }
   | { kind: 'guard'; target: PlayerId | null }
-  | { kind: 'wolf'; target: PlayerId | null }
+  | { kind: 'wolf'; targets: PlayerId[] }
   | { kind: 'seer' }
-  | { kind: 'witch'; heal: boolean; poison: PlayerId | null };
+  | { kind: 'witch'; heal: PlayerId | null; poison: PlayerId | null };
 
 export type Action =
   /** Seer check: the answer appears in the private view before the turn is submitted. */

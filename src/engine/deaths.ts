@@ -6,15 +6,25 @@ export function isPubliclyAlive(state: GameState, id: PlayerId): boolean {
   return isAlive(state, id) || state.unannounced.includes(id);
 }
 
-/** Kills one living player and the lover who follows. Each death gets a last-words turn. */
-export function killPlayers(state: GameState, id: PlayerId, cause: DeathCause): void {
-  const player = playerOf(state, id);
-  if (!player.alive) return;
-  player.alive = false;
-  state.queue.push({ id, cause });
-  state.unannounced.push(id);
-  addLog(state, 'died', { id, cause }, 'secret');
-  if (player.loverId !== null) killPlayers(state, player.loverId, 'lover');
+/**
+ * Kills the living among `ids` (all different) at once, then the lovers who follow: two bitten lovers both
+ * die from the bite. Each death gets a last-words turn.
+ */
+export function killPlayers(state: GameState, ids: PlayerId[], cause: DeathCause): void {
+  const dying = ids.map((id) => playerOf(state, id)).filter((player) => player.alive);
+  for (const player of dying) {
+    const { id, role } = player;
+    player.alive = false;
+    state.queue.push({ id, cause });
+    state.unannounced.push(id);
+    addLog(state, 'died', { id, cause }, 'secret');
+    if (role === 'wolfCub') state.pending.double = true;
+    if (role === 'diseased' && cause === 'wolf') state.pending.blocked = true;
+    if (role === 'seer') state.pending.seerDied = true;
+  }
+  for (const { loverId } of dying) {
+    if (loverId !== null) killPlayers(state, [loverId], 'lover');
+  }
 }
 
 /** Returns the new deaths by seat, so that neither the order nor the turns hint at the cause. */
@@ -82,7 +92,7 @@ export function submitLastWords(
   state.queue.shift();
   if (shot !== null) {
     addLog(state, 'hunterShot', { by: actorId, id: shot }, 'secret');
-    killPlayers(state, shot, 'shot');
+    killPlayers(state, [shot], 'shot');
   }
   return null;
 }

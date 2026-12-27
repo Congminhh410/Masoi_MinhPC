@@ -109,7 +109,7 @@ export interface SeatState {
   /** The choice of this step the server has stored. */
   sent: SeatAction | null;
   /** Confirmed votes of the pack, for living wolves in their round only. */
-  packVotes: { by: PlayerId; target: PlayerId | null }[] | null;
+  packVotes: { by: PlayerId; targets: PlayerId[] }[] | null;
 }
 
 export type SeatView = SeatState | { kicked: true };

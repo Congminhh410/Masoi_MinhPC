@@ -187,10 +187,11 @@ function defaultChoice(task: NightTask, rng: Rng): NightChoice {
       return { kind: 'cupid', pair: [first, drawOne(task.targets.filter((id) => id !== first), rng)] };
     }
     case 'guard':
+      return { kind: 'guard', target: null };
     case 'wolf':
-      return { kind: task.kind, target: null };
+      return { kind: 'wolf', targets: [] };
     case 'witch':
-      return { kind: 'witch', heal: false, poison: null };
+      return { kind: 'witch', heal: null, poison: null };
   }
 }
 
@@ -202,11 +203,11 @@ function endNightRound(room: Room, game: GameState, rng: Rng): GameState {
     if (view.kind !== 'night') throw new Error('No night turn');
     return defaultChoice(view.task, rng);
   });
-  const votes = choices.flatMap((choice) => (choice.kind === 'wolf' ? [choice.target] : []));
-  const victim = resolveWolfVotes(votes, room.settings.wolfTie, rng);
+  const votes = choices.flatMap((choice) => (choice.kind === 'wolf' ? [choice.targets] : []));
+  const targets = resolveWolfVotes(votes, game.biteLimit, room.settings.wolfTie, rng);
   return choices.reduce(
     (state, choice, actorId) =>
-      must(state, { type: 'night', actorId, choice: choice.kind === 'wolf' ? { kind: 'wolf', target: victim } : choice }, rng),
+      must(state, { type: 'night', actorId, choice: choice.kind === 'wolf' ? { kind: 'wolf', targets } : choice }, rng),
     game,
   );
 }

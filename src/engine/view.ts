@@ -1,6 +1,7 @@
 import { isLoverVote } from './day';
 import { canShoot, eligibleHeirs, isPubliclyAlive, shotTargets } from './deaths';
-import { currentRound, healProblem, jobOf, nightTargets, thiefForced, tonightsVictim } from './night';
+import { currentRound, healProblem, jobOf, nightTargets, thiefForced, tonightsVictims } from './night';
+import { isWolfRole, teamOf } from './roles';
 import { playerOf } from './state';
 import type {
   Announcement,
@@ -20,16 +21,32 @@ export type NightTask =
   | { kind: 'thief'; cards: RoleId[]; forced: boolean }
   | { kind: 'cupid'; targets: PlayerId[] }
   | { kind: 'guard'; targets: PlayerId[]; lastGuarded: PlayerId | null }
-  | { kind: 'wolf'; targets: PlayerId[]; pack: PlayerId[]; current: PlayerId | null }
-  | { kind: 'seer'; targets: PlayerId[]; inspected: { id: PlayerId; isWolf: boolean } | null }
+  | {
+      kind: 'wolf';
+      targets: PlayerId[];
+      pack: PlayerId[];
+      /** Chosen by the wolves before this one on a shared device. */
+      current: PlayerId[];
+      /** 0: the Diseased was bitten last night. 2: the Wolf Cub died. */
+      limit: 0 | 1 | 2;
+      /** The player became a wolf this night. */
+      isNew: boolean;
+    }
+  | {
+      kind: 'seer';
+      targets: PlayerId[];
+      inspected: { id: PlayerId; isWolf: boolean } | null;
+      /** The Apprentice became the Seer this night. */
+      isNew: boolean;
+    }
   | {
       kind: 'witch';
       targets: PlayerId[];
       victimHidden: boolean;
-      victim: PlayerId | null;
+      victims: PlayerId[];
       healLeft: boolean;
       poisonLeft: boolean;
-      canHeal: boolean;
+      healable: PlayerId[];
       bothAllowed: boolean;
     };
 
@@ -78,6 +95,7 @@ export interface PublicView {
 function nightTask(state: GameState, id: PlayerId): NightTask {
   const kind = jobOf(state, id);
   const targets = nightTargets(state, id, kind);
+  const isNew = playerOf(state, id).changedNight === state.night;
   switch (kind) {
     case 'idle':
       return { kind };
@@ -88,8 +106,9 @@ function nightTask(state: GameState, id: PlayerId): NightTask {
     case 'guard':
       return { kind, targets, lastGuarded: state.config.rules.guardNoRepeat ? state.lastGuarded : null };
     case 'wolf': {
-      const pack = state.players.filter((p) => p.role === 'werewolf' && p.id !== id).map((p) => p.id);
-      return { kind, targets, pack, current: state.nightData.wolf };
+      // By role, not by team: a turned Cursed who died before waking up stays unknown to the pack.
+      const pack = state.players.filter((p) => isWolfRole(p.role) && p.id !== id).map((p) => p.id);
+      return { kind, targets, pack, current: [...state.nightData.bites], limit: state.biteLimit, isNew };
     }
     case 'seer': {
       const { inspected } = state.nightData;
@@ -97,20 +116,22 @@ function nightTask(state: GameState, id: PlayerId): NightTask {
         kind,
         targets,
         inspected:
-          inspected === null ? null : { id: inspected, isWolf: playerOf(state, inspected).role === 'werewolf' },
+          inspected === null ? null : { id: inspected, isWolf: teamOf(playerOf(state, inspected)) === 'wolf' },
+        isNew,
       };
     }
     case 'witch': {
       const { rules } = state.config;
       const victimHidden = rules.witchHideVictim && !state.healLeft;
+      const victims = tonightsVictims(state);
       return {
         kind,
         targets,
         victimHidden,
-        victim: victimHidden ? null : tonightsVictim(state),
+        victims: victimHidden ? [] : victims,
         healLeft: state.healLeft,
         poisonLeft: state.poisonLeft,
-        canHeal: healProblem(state, id) === null,
+        healable: victims.filter((victim) => healProblem(state, id, victim) === null),
         bothAllowed: rules.witchBothPotions,
       };
     }
@@ -211,7 +232,12 @@ export function publicView(state: GameState): PublicView {
       ? {
           winner: state.winner!,
           sideWinners: [...state.sideWinners],
-          players: state.players.map(({ id, dealtRole, role, loverId }) => ({ id, dealtRole, role, loverId })),
+          players: state.players.map(({ id, dealtRole, role, turned, loverId }) => ({
+            id,
+            dealtRole,
+            role: turned ? 'werewolf' : role,
+            loverId,
+          })),
         }
       : null,
   };

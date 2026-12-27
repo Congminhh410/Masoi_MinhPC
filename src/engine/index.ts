@@ -1,6 +1,6 @@
 export { applyAction, createGame } from './game';
-export { resolveWolfVotes } from './night';
-export { ROLES, ROLE_IDS } from './roles';
+export { rankWolfVotes, resolveWolfVotes } from './night';
+export { ROLES, ROLE_IDS, isWolfRole, teamOf } from './roles';
 export {
   MAX_PLAYERS,
   MIN_PLAYERS,

@@ -5,10 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { handleRequest } from '../server/handler';
 import type { Room } from '../server/room';
 import { ROLES } from '../src/engine';
-import type { RoleId } from '../src/engine';
+import type { PlayerId, RoleId } from '../src/engine';
 import type { ClientReply, RoomClient, RoomListener } from '../src/online/client';
 import { GRACE_MS, HOST_AWAY_MS } from '../src/online/protocol';
-import type { RoomRequest, RoomView, SeatView } from '../src/online/protocol';
+import type { RoomRequest, RoomView, SeatAction, SeatView } from '../src/online/protocol';
 import { savedRoom } from '../src/online/savedRoom';
 import { OnlineApp } from '../src/ui/online/OnlineApp';
 import type { OnlineStart } from '../src/ui/online/OnlineApp';
@@ -130,18 +130,53 @@ async function patchRoom(code: string, change: (room: Room) => void) {
 
 const DEAL: RoleId[] = ['villager', 'werewolf', 'seer', 'guard', 'witch', 'villager'];
 
-/** Six players; started from the lobby screen, then dealt as in `DEAL`. */
-async function startGame(change?: () => Promise<void>): Promise<string> {
-  const code = await createRoom(DEAL.length - 1);
+/** Started from the lobby screen, then dealt as in `deal`. */
+async function startGame(change?: () => Promise<void>, deal = DEAL): Promise<string> {
+  const code = await createRoom(deal.length - 1);
   await change?.();
   await press('Bắt đầu ván');
   expect(pageText()).toContain('Đêm 1 · Bước Bảo vệ, Sói, Tiên tri');
-  await patchRoom(code, ({ game }) => game!.players.forEach((player, i) => (player.role = player.dealtRole = DEAL[i]!)));
+  await patchRoom(code, ({ game }) => game!.players.forEach((player, i) => (player.role = player.dealtRole = deal[i]!)));
   return code;
 }
 
 /** Phones other than the host's wait up to 2.3 s more before they report the end. */
 const stepEnds = () => wait(30_000 + GRACE_MS + 2600);
+
+/** Another phone sends this without a screen. */
+const sendAs = (seat: number, code: string, action: SeatAction) =>
+  act(async () => {
+    expect(await post(uid(seat), { op: 'act', code, step: viewOf(code).step, action })).toEqual({ ok: true });
+  });
+
+/** Runs the day up to night 2. All living players vote for `lynched`, or nobody votes. */
+async function toNight2(code: string, lynched: PlayerId | null = null) {
+  for (let i = 0; viewOf(code).game!.phase !== 'night'; i++) {
+    expect(i).toBeLessThan(30);
+    const { game, deadline, step } = viewOf(code);
+    if (game!.phase === 'vote' && lynched !== null) {
+      for (const { id, alive } of game!.players) if (alive) await sendAs(id, code, { type: 'ballot', target: lynched });
+    } else if (deadline === null) {
+      await act(async () => void (await post(uid(0), { op: 'next', code, step })));
+    } else {
+      await wait(deadline - Date.now() + GRACE_MS + 2600);
+    }
+  }
+  expect(viewOf(code).game!.night).toBe(2);
+}
+
+/** Opens every seat in turn and expects the same screen. Returns the text of each. */
+async function sameScreens(code: string, seats: number[]): Promise<Record<number, string>> {
+  const texts: Record<number, string> = {};
+  const shapes = [];
+  for (const seat of seats) {
+    await reopen(seat, code);
+    shapes.push(shape());
+    texts[seat] = pageText();
+  }
+  for (const other of shapes) expect(other).toEqual(shapes[0]);
+  return texts;
+}
 
 function shape() {
   return {
@@ -278,10 +313,81 @@ describe('game screens', () => {
     expect(shapes[0]!.buttons.filter((label) => label === 'tile')).toHaveLength(DEAL.length);
   });
 
+  it('plays a night with two bites, a turned Cursed and a new Seer', { timeout: 30_000 }, async () => {
+    const deal: RoleId[] = ['villager', 'werewolf', 'seer', 'apprentice', 'witch', 'cursed', 'wolfCub', 'villager'];
+    const code = await startGame(undefined, deal);
+    for (const seat of [1, 6]) await sendAs(seat, code, { type: 'night', choice: { kind: 'wolf', targets: [5] } });
+    await stepEnds();
+    await sendAs(4, code, { type: 'night', choice: { kind: 'witch', heal: null, poison: 6 } });
+    await stepEnds();
+    await toNight2(code, 2);
+
+    const alive = [0, 1, 3, 4, 5, 7];
+    const texts = await sameScreens(code, alive);
+    expect(texts[5]).toContain('Bạn đã thành Ma sói. Đồng bọn: P1');
+    expect(texts[3]).toContain('Bạn đã thành Tiên tri.');
+    for (const seat of [0, 1, 4, 7]) expect(texts[seat]).not.toContain('Bạn đã thành');
+    for (const seat of [1, 5]) expect(texts[seat]).toContain('Sói con đã chết nên đêm nay được cắn 2 người.');
+    for (const seat of [0, 3, 4, 7]) expect(texts[seat]).not.toContain('Sói con');
+
+    await reopen(1, code);
+    await press(/^P0/);
+    await press(/^P7/);
+    await press('Xác nhận');
+    expect(pageText()).toContain('Đang dẫn: P0 (1 phiếu), P7 (1 phiếu).');
+    await reopen(5, code);
+    await press(/^P0/);
+    await press(/^P3/);
+    await press('Xác nhận');
+    expect(pageText()).toContain('P1 chọn P0, P7.');
+    expect(pageText()).toContain('Đang dẫn: P0 (2 phiếu). Đang hòa: P7, P3. Hết giờ sẽ cắn ngẫu nhiên 1 người trong nhóm hòa.');
+    await press('Đổi lựa chọn');
+    await press(/^P3/);
+    await press(/^P7/);
+    await press('Xác nhận');
+    expect(pageText()).toContain('Đang dẫn: P0 (2 phiếu), P7 (2 phiếu).');
+
+    await stepEnds();
+    expect((await sameScreens(code, alive))[4]).toContain('Đêm nay Sói cắn P0, P7.');
+    await reopen(4, code);
+    await press('Bình cứu');
+    expect(button(/^P0/).textContent).toContain('Được cứu');
+    await press('Bình cứu');
+    expect(button(/^P0/).textContent).not.toContain('Được cứu');
+    await press('Xác nhận');
+    await reopen(4, code);
+    expect(button('Bình cứu').getAttribute('aria-pressed')).toBe('true');
+    expect(button(/^P7/).textContent).toContain('Được cứu');
+    await stepEnds();
+    expect(viewOf(code).game!.announcement).toEqual({ kind: 'dawn', deaths: [0] });
+  });
+
+  it('plays a night without a bite after the Diseased was bitten', { timeout: 30_000 }, async () => {
+    const code = await startGame(undefined, [...DEAL.slice(0, 5), 'diseased']);
+    await sendAs(1, code, { type: 'night', choice: { kind: 'wolf', targets: [5] } });
+    await stepEnds();
+    await stepEnds();
+    await toNight2(code);
+
+    const alive = [0, 1, 2, 3, 4];
+    const texts = await sameScreens(code, alive);
+    expect(texts[1]).toContain('Bầy đã cắn Người bệnh nên đêm nay không cắn được ai.');
+    for (const seat of [0, 2, 3, 4]) expect(texts[seat]).not.toMatch(/Người bệnh|không cắn được/);
+    await reopen(1, code);
+    await press(/^P0/);
+    await press('Xác nhận');
+    expect(pageText()).toContain('Đã ghi nhận.');
+    expect(pageText()).not.toMatch(/Đang dẫn|Bầy chưa ai|phiếu/);
+    await stepEnds();
+    expect((await sameScreens(code, alive))[4]).toContain('Đêm nay không có ai bị Sói cắn.');
+    await stepEnds();
+    expect(viewOf(code).game!.announcement).toEqual({ kind: 'dawn', deaths: [] });
+  });
+
   it('lets the dead only watch, and runs a day up to the ballots', async () => {
     const code = await startGame();
     await act(async () => {
-      await post(uid(1), { op: 'act', code, step: 1, action: { type: 'night', choice: { kind: 'wolf', target: 5 } } });
+      await post(uid(1), { op: 'act', code, step: 1, action: { type: 'night', choice: { kind: 'wolf', targets: [5] } } });
     });
     await stepEnds();
     await stepEnds();

@@ -105,7 +105,7 @@ function lynch(state: GameState, leaders: PlayerId[]): PollOutcome {
     state.sideWinners.push(id);
     addLog(state, 'tannerSideWin', { id }, 'secret');
   }
-  killPlayers(state, id, 'lynch');
+  killPlayers(state, [id], 'lynch');
   const deaths = publishDeaths(state);
   addLog(state, 'lynched', { day, id, ids: deaths });
   return { type: 'lynched', id, deaths };

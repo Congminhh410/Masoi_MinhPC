@@ -1,4 +1,4 @@
-import type { RoleDef, RoleId } from './types';
+import type { Player, RoleDef, RoleId, Team } from './types';
 
 export const ROLES: Record<RoleId, RoleDef> = {
   werewolf: {
@@ -13,6 +13,18 @@ export const ROLES: Record<RoleId, RoleDef> = {
     minPlayers: 4,
     houseRuleNotes: 'Điều kiện thắng: số Sói ≥ số người còn lại, hoặc hết Dân.',
   },
+  wolfCub: {
+    id: 'wolfCub',
+    name: 'Sói con',
+    team: 'wolf',
+    description: 'Cắn cùng bầy Sói. Khi chết, đêm kế tiếp bầy được cắn 2 người.',
+    nightStep: 5,
+    onlyNightOne: false,
+    actionType: 'pickOne',
+    defaultCount: 0,
+    minPlayers: 4,
+    houseRuleNotes: 'Chết vì lý do nào cũng tính. Đêm kế tiếp bị Người bệnh chặn thì mất quyền cắn 2.',
+  },
   seer: {
     id: 'seer',
     name: 'Tiên tri',
@@ -24,6 +36,18 @@ export const ROLES: Record<RoleId, RoleDef> = {
     defaultCount: 1,
     minPlayers: 4,
     houseRuleNotes: '',
+  },
+  apprentice: {
+    id: 'apprentice',
+    name: 'Tiên tri tập sự',
+    team: 'village',
+    description: 'Khi Tiên tri chết, từ đêm kế tiếp trở thành Tiên tri.',
+    nightStep: null,
+    onlyNightOne: false,
+    actionType: 'none',
+    defaultCount: 0,
+    minPlayers: 4,
+    houseRuleNotes: 'Chết trước hoặc chết cùng lúc với Tiên tri thì không lên thay.',
   },
   guard: {
     id: 'guard',
@@ -121,6 +145,30 @@ export const ROLES: Record<RoleId, RoleDef> = {
     minPlayers: 4,
     houseRuleNotes: 'Chỉnh được: thắng ngay và hết ván, hoặc thắng phụ và chơi tiếp.',
   },
+  cursed: {
+    id: 'cursed',
+    name: 'Kẻ bị nguyền',
+    team: 'village',
+    description: 'Soi ra Dân. Bị Sói cắn thì không chết mà thành Ma sói.',
+    nightStep: null,
+    onlyNightOne: false,
+    actionType: 'none',
+    defaultCount: 0,
+    minPlayers: 4,
+    houseRuleNotes: 'Được báo ở lượt đêm kế tiếp. Được che hoặc được cứu thì không biến. Bị cắn và trúng độc thì chết.',
+  },
+  diseased: {
+    id: 'diseased',
+    name: 'Người bệnh',
+    team: 'village',
+    description: 'Nếu chết vì Sói cắn, đêm kế tiếp Sói không cắn được ai.',
+    nightStep: null,
+    onlyNightOne: false,
+    actionType: 'none',
+    defaultCount: 0,
+    minPlayers: 4,
+    houseRuleNotes: '',
+  },
   villager: {
     id: 'villager',
     name: 'Dân thường',
@@ -136,3 +184,12 @@ export const ROLES: Record<RoleId, RoleDef> = {
 };
 
 export const ROLE_IDS = Object.keys(ROLES) as RoleId[];
+
+export function isWolfRole(role: RoleId): boolean {
+  return ROLES[role].team === 'wolf';
+}
+
+/** The side a player is on now. A bitten Cursed is a wolf before the role changes. */
+export function teamOf(player: Player): Team {
+  return player.turned ? 'wolf' : ROLES[player.role].team;
+}

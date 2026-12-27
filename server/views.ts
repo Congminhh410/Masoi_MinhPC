@@ -42,7 +42,7 @@ function sentAction(room: Room, game: GameState, seat: PlayerId): SeatAction | n
 function packVotes(room: Room, game: GameState): SeatState['packVotes'] {
   return game.players.flatMap(({ id }) => {
     const draft = room.drafts[id];
-    return draft?.type === 'night' && draft.choice.kind === 'wolf' ? [{ by: id, target: draft.choice.target }] : [];
+    return draft?.type === 'night' && draft.choice.kind === 'wolf' ? [{ by: id, targets: draft.choice.targets }] : [];
   });
 }
 

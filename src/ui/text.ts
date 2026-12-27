@@ -109,7 +109,7 @@ export function setupErrorText(error: SetupError): string {
     case 'specialCount':
       return `Số lá ${ROLES[error.role].name} không hợp lệ.`;
     case 'noWolf':
-      return 'Cần ít nhất 1 Ma sói.';
+      return 'Cần ít nhất 1 lá thuộc phe Ma sói.';
     case 'wolvesAlreadyWin':
       return 'Sói đã đủ thắng ngay từ đầu. Hãy giảm Sói.';
     case 'timerRange':
@@ -137,9 +137,17 @@ export function formatLog({ key, params }: LogEntry, names: string[]): string {
     case 'guarded':
       return `Bảo vệ che cho ${name(params.id)}.`;
     case 'wolvesChose':
-      return `Bầy Sói chọn ${name(params.id)}.`;
+      return `Bầy Sói chọn ${list(params.ids)}.`;
     case 'wolvesNone':
       return 'Bầy Sói không cắn ai.';
+    case 'wolvesDouble':
+      return 'Sói con đã chết: đêm nay bầy Sói được cắn 2 người.';
+    case 'wolvesBlocked':
+      return 'Bầy Sói đã cắn Người bệnh: đêm nay không cắn được ai.';
+    case 'cursedTurned':
+      return `${name(params.id)} (Kẻ bị nguyền) bị cắn và thành Ma sói.`;
+    case 'apprenticeRose':
+      return `${name(params.id)} (Tiên tri tập sự) lên thay Tiên tri.`;
     case 'inspected':
       return `Tiên tri soi ${name(params.id)}: ${params.isWolf ? 'là Ma sói' : 'không phải Sói'}.`;
     case 'healed':
@@ -314,18 +322,24 @@ export const T = {
     guardHint: 'Người được che không chết vì Sói cắn đêm nay.',
     guardNone: 'Không chọn thì đêm nay không che ai.',
     lastNight: 'Đêm trước',
-    wolf: 'Ma sói: chọn nạn nhân.',
+    /** By the number of bites this night. */
+    wolf: ['Ma sói: đêm nay không cắn được.', 'Ma sói: chọn nạn nhân.', 'Ma sói: chọn tối đa 2 nạn nhân.'] as const,
+    wolfNews: ['Bầy đã cắn Người bệnh nên đêm nay không cắn được ai.', '', 'Sói con đã chết nên đêm nay được cắn 2 người.'] as const,
+    newWolf: 'Bạn đã thành Ma sói.',
     pack: (names: string) => `Đồng bọn: ${names || 'không có'}.`,
-    packChose: (name: string) => `Bầy đang chọn ${name}. Giữ nguyên hoặc đổi.`,
+    packChose: (names: string) => `Bầy đang chọn ${names}. Giữ nguyên hoặc đổi.`,
     packNone: 'Bầy chưa chọn ai.',
     wolfTag: 'Sói',
     seer: 'Tiên tri: soi 1 người.',
+    newSeer: 'Bạn đã thành Tiên tri.',
     seerHint: 'Chạm vào một người để xem kết quả.',
     seerOnce: 'Mỗi đêm chỉ soi được 1 người.',
     seerWolf: (name: string) => `${name} LÀ MA SÓI.`,
     seerSafe: (name: string) => `${name} không phải Sói.`,
     witch: 'Phù thủy',
-    witchVictim: (name: string) => `Đêm nay Sói cắn ${name}.`,
+    witchVictims: (names: string) => `Đêm nay Sói cắn ${names}.`,
+    witchHealOne: 'Bấm "Bình cứu" lần nữa để đổi người.',
+    healedTag: 'Được cứu',
     witchNoVictim: 'Đêm nay không có ai bị Sói cắn.',
     witchHidden: 'Bạn đã hết bình cứu nên không được biết nạn nhân.',
     witchPotions: (heal: boolean, poison: boolean) =>
@@ -422,7 +436,7 @@ export const T = {
       'Cupid (chỉ đêm 1)',
       'Cặp đôi nhận mặt (chỉ đêm 1)',
       'Bảo vệ',
-      'Ma sói (cả bầy tối đa 1 nạn nhân)',
+      'Ma sói (cả bầy tối đa 1 nạn nhân, 2 ở đêm ngay sau khi Sói con chết)',
       'Tiên tri',
       'Phù thủy',
       'Thợ săn (chỉ khi bị loại)',
@@ -552,11 +566,15 @@ export const T = {
       } satisfies Record<NightRound, string>,
       idle: ['Đêm yên tĩnh.', 'Bạn không có việc ở bước này.', 'Cứ chạm một ô bất kỳ (không có tác dụng) rồi bấm Xác nhận.'],
       cupidTimeout: 'Có thể chọn chính mình. Hết giờ app ghép ngẫu nhiên.',
-      mateVote: (name: string, target: string | null) => (target === null ? `${name} không chọn ai.` : `${name} chọn ${target}.`),
+      mateVote: (name: string, targets: string) => (targets === '' ? `${name} không chọn ai.` : `${name} chọn ${targets}.`),
       noVotes: 'Bầy chưa ai bỏ phiếu.',
-      leading: (name: string, votes: number) => `Đang dẫn: ${name} (${votes} phiếu).`,
-      tied: (names: string, tie: WolfTie) =>
-        `Đang hòa: ${names}. ${tie === 'random' ? 'Hết giờ sẽ cắn ngẫu nhiên 1 người.' : 'Hết giờ sẽ không cắn ai.'}`,
+      leading: (leaders: { name: string; votes: number }[]) =>
+        `Đang dẫn: ${leaders.map(({ name, votes }) => `${name} (${votes} phiếu)`).join(', ')}.`,
+      /** `free`: bites that are left for the tied players. */
+      tied: (names: string, free: number, tie: WolfTie) =>
+        `Đang hòa: ${names}. ${
+          tie === 'random' ? `Hết giờ sẽ cắn ngẫu nhiên ${free} người trong nhóm hòa.` : 'Hết giờ sẽ không cắn ai trong nhóm hòa.'
+        }`,
       votes: (count: number) => `${count} phiếu`,
       deadTitle: 'Bạn đã bị loại',
       dead: 'Cả làng đang ngủ. Bạn chỉ xem, không thao tác.',

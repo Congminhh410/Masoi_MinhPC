@@ -112,7 +112,7 @@ function NightTurn({ view, seat, mine, dispatch, title, initialError, onSubmit }
         <p>{second}</p>
       </div>
       {(round.kind === 'thief' || round.kind === 'witch') && (
-        <div className="grid">
+        <div className="grid options">
           {([0, 1] as const).map((index) => (
             <button
               key={index}

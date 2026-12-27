@@ -67,7 +67,28 @@ describe('role schema', () => {
   it('has the 10 fields for every role and no Mayor or Little Girl card', () => {
     const fields = ['id', 'name', 'team', 'description', 'nightStep', 'onlyNightOne', 'actionType', 'defaultCount', 'minPlayers', 'houseRuleNotes'];
     for (const role of Object.values(ROLES)) expect(Object.keys(role)).toEqual(fields);
-    expect(ROLE_IDS).toHaveLength(11);
+    expect(ROLE_IDS).toHaveLength(15);
+  });
+});
+
+describe('roles for manual adding', () => {
+  const ADDED = ['wolfCub', 'apprentice', 'cursed', 'diseased'] as const;
+
+  it('are never suggested, exist once at most and fit on the card', () => {
+    for (let players = 4; players <= 30; players++) {
+      expect(ADDED.map((role) => suggestRoles(players)[role])).toEqual([0, 0, 0, 0]);
+    }
+    for (const role of ADDED) {
+      expect(codes(config(12, { [role]: 1, villager: 2 }))).toEqual([]);
+      expect(validateSetup(config(12, { [role]: 2, villager: 1 }))).toEqual([{ code: 'specialCount', role }]);
+      expect(ROLES[role].description.length).toBeLessThanOrEqual(76);
+    }
+    expect(ADDED.map((role) => ROLES[role].team)).toEqual(['wolf', 'village', 'village', 'village']);
+  });
+
+  it('counts the Wolf Cub as a wolf, also as the only one', () => {
+    expect(codes(config(4, { werewolf: 0, wolfCub: 1 }))).toEqual([]);
+    expect(codes(config(4, { werewolf: 1, wolfCub: 1, villager: 1 }))).toEqual(['wolvesAlreadyWin']);
   });
 });
 
@@ -195,6 +216,22 @@ describe('Thief deal', () => {
     expect(deals.some((deal) => deal.spares.every((role) => role === 'werewolf'))).toBe(true);
     for (const { hands, spares } of deals) {
       expect(hands.includes('werewolf') || spares.every((role) => role === 'werewolf')).toBe(true);
+    }
+  });
+
+  it.each([
+    ['only wolf', { werewolf: 0, wolfCub: 1, seer: 1, guard: 1, thief: 1, villager: 1 }],
+    ['second wolf', { werewolf: 1, wolfCub: 1, seer: 1, guard: 0, thief: 1, villager: 1 }],
+  ])('keeps a wolf in play with the Wolf Cub as %s', (_label, patch) => {
+    const { counts } = config(5, patch);
+    const isWolf = (role: RoleId) => role === 'werewolf' || role === 'wolfCub';
+    const rng = seededRng(11);
+    const deals = Array.from({ length: 500 }, () => dealRoles(counts, rng));
+    for (const { hands, spares } of deals) expect(hands.some(isWolf) || spares.every(isWolf)).toBe(true);
+    // The Cub alone in the hands is enough, and a pair of spares may be one wolf of each kind.
+    if (patch.werewolf === 1) {
+      expect(deals.some(({ hands }) => hands.includes('wolfCub') && !hands.includes('werewolf'))).toBe(true);
+      expect(deals.some(({ spares }) => spares.every(isWolf))).toBe(true);
     }
   });
 

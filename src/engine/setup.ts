@@ -1,4 +1,4 @@
-import { ROLES, ROLE_IDS } from './roles';
+import { ROLES, ROLE_IDS, isWolfRole } from './roles';
 import type { GameConfig, HouseRules, RoleCounts, RoleId, Rng, SetupError, Timers } from './types';
 
 export const MIN_PLAYERS = 4;
@@ -31,7 +31,7 @@ export function defaultTimers(): Timers {
   return { night: 30, discussion: 180, vote: 60, fakeWait: 3 };
 }
 
-/** Only wolves and villagers may appear more than once. */
+/** Only plain wolves and villagers may appear more than once. */
 export function isUnique(role: RoleId): boolean {
   return role !== 'werewolf' && role !== 'villager';
 }
@@ -78,7 +78,7 @@ export function validateSetup(config: GameConfig): SetupError[] {
     }
   }
 
-  const wolves = counts.werewolf;
+  const wolves = ROLE_IDS.reduce((sum, role) => sum + (isWolfRole(role) ? counts[role] : 0), 0);
   const villageTeam = ROLE_IDS.reduce((sum, role) => sum + (ROLES[role].team === 'village' ? counts[role] : 0), 0);
   if (wolves < 1) errors.push({ code: 'noWolf' });
   else if (rules.wolfWin === 'parity' ? wolves >= players - wolves : villageTeam === 0) {
@@ -112,7 +112,7 @@ export function dealRoles(counts: RoleCounts, rng: Rng): { hands: RoleId[]; spar
     const spares = mixed.slice(0, 2);
     const hands = mixed.slice(2);
     // The Thief may decline a single spare wolf, which would leave a game without wolves.
-    const wolfGuaranteed = hands.includes('werewolf') || spares.every((role) => role === 'werewolf');
+    const wolfGuaranteed = hands.some(isWolfRole) || spares.every(isWolfRole);
     if (wolfGuaranteed) return { hands: shuffled([...hands, 'thief'], rng), spares };
   }
 }

@@ -1,6 +1,6 @@
 import { startPoll, submitBallot } from './day';
 import { announceDeaths, submitLastWords } from './deaths';
-import { emptyNightData, inspect, startNight, submitNight } from './night';
+import { emptyNightData, inspect, noPending, startNight, submitNight } from './night';
 import { dealRoles, validateSetup } from './setup';
 import { addLog } from './state';
 import type { Action, ActionError, ActionResult, GameConfig, GameState, Rng, SetupError } from './types';
@@ -33,6 +33,8 @@ export function createGame(
       loverId: null,
       armour: config.rules.elderArmour,
       revealed: false,
+      turned: false,
+      changedNight: null,
     })),
     spares,
     mayorId: null,
@@ -42,6 +44,8 @@ export function createGame(
     rounds: [],
     roundIndex: 0,
     nightData: emptyNightData(),
+    biteLimit: 1,
+    pending: noPending(),
     submitted: [],
     queue: [],
     unannounced: [],

@@ -4,7 +4,7 @@ import { parseRequest } from '../server/parse';
 import { createRoom } from '../server/room';
 import type { Room } from '../server/room';
 import { firebaseStore } from '../server/store';
-import { ROLE_IDS, applyAction, defaultRules, defaultTimers } from '../src/engine';
+import { ROLE_IDS, applyAction, defaultRules, defaultTimers, isWolfRole } from '../src/engine';
 import type { GameState, NightChoice, NightTask, PlayerId, RoleCounts, RoleId } from '../src/engine';
 import { GRACE_MS, HOST_AWAY_MS } from '../src/online/protocol';
 import type { RoomRequest, RoomSettings, RoomView, SeatAction, SeatState, SeatView } from '../src/online/protocol';
@@ -217,8 +217,11 @@ describe('request format', () => {
       night({ kind: 'thief', card: 1 }),
       night({ kind: 'cupid', pair: [0, 1] }),
       night({ kind: 'guard', target: null }),
-      night({ kind: 'wolf', target: 2 }),
-      night({ kind: 'witch', heal: true, poison: null }),
+      night({ kind: 'wolf', targets: [2] }),
+      night({ kind: 'wolf', targets: [] }),
+      night({ kind: 'wolf', targets: [0, 29] }),
+      night({ kind: 'witch', heal: 3, poison: null }),
+      night({ kind: 'witch', heal: null, poison: 1 }),
     ];
     for (const body of valid) expect(parseRequest(body)).toEqual(body);
   });
@@ -254,6 +257,13 @@ describe('request format', () => {
       night({ kind: 'cupid', pair: [1] }),
       night({ kind: 'cupid', pair: [1, 2, 3] }),
       night({ kind: 'witch', heal: 'yes', poison: null }),
+      night({ kind: 'witch', heal: true, poison: null }),
+      night({ kind: 'wolf', target: 2 }),
+      night({ kind: 'wolf', targets: 2 }),
+      night({ kind: 'wolf', targets: [1, 2, 3] }),
+      night({ kind: 'wolf', targets: [null] }),
+      night({ kind: 'wolf', targets: [30] }),
+      night({ kind: 'wolf', targets: [1], target: 1 }),
       withSettings({ counts: { werewolf: 1 } }),
       withSettings({ counts: { ...counts({}), extra: 1 } }),
       withSettings({ counts: counts({ werewolf: -1 }) }),
@@ -281,15 +291,15 @@ describe('who may do what, and when', () => {
     const code = await started(VILLAGE);
     const { step } = viewOf(code);
     expect(await errorOf('outsider', { op: 'tick', code, step })).toBe('notFound');
-    expect(await choose(code, 4, { kind: 'wolf', target: 1 })).toBe('wrongAction');
+    expect(await choose(code, 4, { kind: 'wolf', targets: [1] })).toBe('wrongAction');
     expect(await act(code, 4, { type: 'inspect', target: 0 })).toBe('wrongAction');
-    expect(await choose(code, 0, { kind: 'wolf', target: 0 })).toBe('badTarget');
+    expect(await choose(code, 0, { kind: 'wolf', targets: [0] })).toBe('badTarget');
     expect(await act(code, 0, { type: 'ballot', target: 1 })).toBe('wrongPhase');
     expect(await act(code, 0, { type: 'lastWords', shot: 1, heir: null })).toBe('wrongPhase');
     expect(await next(code)).toBe('wrongPhase');
     expect(await next(code, 1)).toBe('notHost');
-    expect(await act(code, 0, { type: 'night', choice: { kind: 'wolf', target: 1 } }, step - 1)).toBe('staleStep');
-    expect(await act(code, 0, { type: 'night', choice: { kind: 'wolf', target: 1 } }, step + 1)).toBe('staleStep');
+    expect(await act(code, 0, { type: 'night', choice: { kind: 'wolf', targets: [1] } }, step - 1)).toBe('staleStep');
+    expect(await act(code, 0, { type: 'night', choice: { kind: 'wolf', targets: [1] } }, step + 1)).toBe('staleStep');
     for (const op of ['pause', 'skip'] as const) {
       const body = { op, code, step, ...(op === 'pause' && { paused: true }) };
       expect(await errorOf(uid(1), body)).toBe('notHost');
@@ -308,26 +318,26 @@ describe('who may do what, and when', () => {
       return errorOf(uid(2), { op: 'tick', code, step });
     };
     for (let seat = 0; seat < VILLAGE.length; seat++) {
-      const kind = ['wolf', 'seer', 'guard'][seat] ?? 'idle';
-      expect(await choose(code, seat, (kind === 'wolf' || kind === 'guard' ? { kind, target: 4 } : { kind }) as NightChoice)).toBeNull();
+      const choices: NightChoice[] = [{ kind: 'wolf', targets: [4] }, { kind: 'seer' }, { kind: 'guard', target: 4 }];
+      expect(await choose(code, seat, choices[seat] ?? { kind: 'idle' })).toBeNull();
     }
     expect(viewOf(code).step).toBe(step);
     expect(await tick(deadline! - 1)).toBe('tooEarly');
     expect(await tick(deadline! + GRACE_MS)).toBe('tooEarly');
-    expect(await choose(code, 0, { kind: 'wolf', target: 5 })).toBeNull();
+    expect(await choose(code, 0, { kind: 'wolf', targets: [5] })).toBeNull();
     clock += 1;
-    expect(await choose(code, 0, { kind: 'wolf', target: 4 })).toBe('staleStep');
+    expect(await choose(code, 0, { kind: 'wolf', targets: [4] })).toBe('staleStep');
     expect(await tick(clock)).toBeNull();
     expect(viewOf(code).step).toBe(step + 1);
     expect(await tick(clock)).toBe('staleStep');
     expect(viewOf(code).step).toBe(step + 1);
     // The last choice counts, not the first one.
-    expect(seatOf(code, 3).view).toMatchObject({ task: { kind: 'witch', victim: 5 } });
+    expect(seatOf(code, 3).view).toMatchObject({ task: { kind: 'witch', victims: [5] } });
   });
 
   it('lets the dead watch the night only', async () => {
     const code = await started(VILLAGE);
-    await choose(code, 0, { kind: 'wolf', target: 4 });
+    await choose(code, 0, { kind: 'wolf', targets: [4] });
     await sleep(code);
     for (let i = 0; viewOf(code).game!.phase !== 'night'; i++) {
       expect(i).toBeLessThan(20);
@@ -347,12 +357,12 @@ describe('night', () => {
       const victims = new Set<PlayerId | null>();
       for (let game = 0; game < 12; game++) {
         const code = await started(roles, { wolfTie });
-        expect(await choose(code, 0, { kind: 'wolf', target: 3 })).toBeNull();
-        expect(seatOf(code, 1).packVotes).toEqual([{ by: 0, target: 3 }]);
-        expect(await choose(code, 1, { kind: 'wolf', target: 4 })).toBeNull();
+        expect(await choose(code, 0, { kind: 'wolf', targets: [3] })).toBeNull();
+        expect(seatOf(code, 1).packVotes).toEqual([{ by: 0, targets: [3] }]);
+        expect(await choose(code, 1, { kind: 'wolf', targets: [4] })).toBeNull();
         expect(seatOf(code, 0).packVotes).toEqual([
-          { by: 0, target: 3 },
-          { by: 1, target: 4 },
+          { by: 0, targets: [3] },
+          { by: 1, targets: [4] },
         ]);
         for (const seat of [2, 3, 4, 5, 6]) expect(seatOf(code, seat).packVotes).toBeNull();
         await expire(code);
@@ -366,7 +376,7 @@ describe('night', () => {
 
   it('counts the votes that were sent when a wolf stays silent', async () => {
     const code = await started(['werewolf', 'werewolf', 'seer', 'villager', 'villager', 'villager'], { wolfTie: 'none' });
-    expect(await choose(code, 1, { kind: 'wolf', target: 3 })).toBeNull();
+    expect(await choose(code, 1, { kind: 'wolf', targets: [3] })).toBeNull();
     await expire(code);
     expect(viewOf(code).game!.announcement!.deaths).toEqual([3]);
   });
@@ -403,16 +413,110 @@ describe('night', () => {
 
   it('shows the potions to the Witch only and keeps her choice after a reload', async () => {
     const code = await started(VILLAGE);
-    await choose(code, 0, { kind: 'wolf', target: 4 });
+    await choose(code, 0, { kind: 'wolf', targets: [4] });
     await expire(code);
-    expect(await choose(code, 3, { kind: 'witch', heal: true, poison: 0 })).toBeNull();
+    expect(await choose(code, 3, { kind: 'witch', heal: 4, poison: 0 })).toBeNull();
     await ok(uid(3), { op: 'join', code, name: 'anything' });
     expect(seatOf(code, 3)).toMatchObject({
       seat: 3,
       potions: { heal: true, poison: true },
-      sent: { type: 'night', choice: { kind: 'witch', heal: true, poison: 0 } },
+      sent: { type: 'night', choice: { kind: 'witch', heal: 4, poison: 0 } },
     });
     for (const seat of [0, 1, 2, 4, 5]) expect(seatOf(code, seat)).toMatchObject({ potions: null, sent: null });
+  });
+});
+
+describe('nights changed by a death', () => {
+  const PACK: RoleId[] = ['werewolf', 'werewolf', 'werewolf', 'witch', 'cursed', 'apprentice', ...Array<RoleId>(6).fill('villager')];
+  const WOLVES = [0, 1, 2];
+  const OTHERS = PACK.map((_, seat) => seat).filter((seat) => !WOLVES.includes(seat));
+  const setLimit = (code: string, limit: 0 | 1 | 2) => patchRoom(code, (_, game) => void (game.biteLimit = limit));
+
+  it.each(['random', 'none'] as const)('bites the two most voted; a tie for the second bite follows the room rule (%s)', async (wolfTie) => {
+    const results = new Set<string>();
+    for (let game = 0; game < 12; game++) {
+      const code = await started(PACK, { wolfTie });
+      expect(await choose(code, 0, { kind: 'wolf', targets: [6, 7] })).toBe('badTarget');
+      await setLimit(code, 2);
+      expect(await choose(code, 0, { kind: 'wolf', targets: [6, 7] })).toBeNull();
+      expect(await choose(code, 1, { kind: 'wolf', targets: [6, 8] })).toBeNull();
+      expect(await choose(code, 2, { kind: 'wolf', targets: [6] })).toBeNull();
+      expect(seatOf(code, 2).packVotes).toEqual([
+        { by: 0, targets: [6, 7] },
+        { by: 1, targets: [6, 8] },
+        { by: 2, targets: [6] },
+      ]);
+      for (const seat of OTHERS) expect(seatOf(code, seat).packVotes).toBeNull();
+      await sleep(code);
+      results.add(viewOf(code).game!.announcement!.deaths.join());
+    }
+    expect([...results].sort()).toEqual(wolfTie === 'random' ? ['6,7', '6,8'] : ['6']);
+  });
+
+  it('lets the Witch heal one of two victims', async () => {
+    const code = await started(PACK);
+    await setLimit(code, 2);
+    for (const seat of WOLVES) await choose(code, seat, { kind: 'wolf', targets: [6, 7] });
+    await expire(code);
+    expect(seatOf(code, 3).view).toMatchObject({ task: { victims: [6, 7], healable: [6, 7] } });
+    expect(await choose(code, 3, { kind: 'witch', heal: 8, poison: null })).toBe('noVictim');
+    expect(await choose(code, 3, { kind: 'witch', heal: 7, poison: null })).toBeNull();
+    await expire(code);
+    expect(viewOf(code).game!.announcement!.deaths).toEqual([6]);
+  });
+
+  it('accepts no bite in a blocked night', async () => {
+    const code = await started(PACK);
+    await setLimit(code, 0);
+    expect(await choose(code, 0, { kind: 'wolf', targets: [6] })).toBe('badTarget');
+    expect(await choose(code, 0, { kind: 'wolf', targets: [] })).toBeNull();
+    await expire(code);
+    expect(seatOf(code, 3).view).toMatchObject({ task: { victims: [], victimHidden: false } });
+    await expire(code);
+    expect(viewOf(code).game!.announcement!.deaths).toEqual([]);
+  });
+
+  it('tells only the pack how many bites there are', async () => {
+    const code = await started(PACK);
+    const seenByOthers = async (limit: 0 | 1 | 2) => {
+      await setLimit(code, limit);
+      for (const seat of WOLVES) expect(seatOf(code, seat).view).toMatchObject({ task: { limit } });
+      const { public: open, secrets } = store.node(code)!;
+      return [open, ...OTHERS.map((seat) => secrets[uid(seat)])];
+    };
+    const normal = await seenByOthers(1);
+    expect(await seenByOthers(0)).toEqual(normal);
+    expect(await seenByOthers(2)).toEqual(normal);
+  });
+
+  it('hides a bitten Cursed from everybody, the player included, until the next night', async () => {
+    async function dawnAfter(target: PlayerId | null): Promise<string> {
+      const code = await started(PACK);
+      if (target !== null) for (const seat of WOLVES) await choose(code, seat, { kind: 'wolf', targets: [target] });
+      await sleep(code);
+      return code;
+    }
+    const quiet = await dawnAfter(null);
+    const code = await dawnAfter(4);
+    expect(roomOf(code).game!.players[4]!.turned).toBe(true);
+    expect(viewOf(code).game).toEqual(viewOf(quiet).game);
+    PACK.forEach((role, seat) => {
+      expect(seatOf(code, seat)).toEqual(seatOf(quiet, seat));
+      expect(seatOf(code, seat).role).toBe(role);
+    });
+
+    while (viewOf(code).game!.phase !== 'night') {
+      expectNoLeak(code);
+      expect(seatOf(code, 4).role).toBe('cursed');
+      if (viewOf(code).deadline === null) expect(await next(code)).toBeNull();
+      else await expire(code);
+    }
+    expectNoLeak(code);
+    expect(seatOf(code, 4)).toMatchObject({ role: 'werewolf', view: { task: { kind: 'wolf', pack: WOLVES, isNew: true } } });
+    for (const seat of WOLVES) expect(seatOf(code, seat).view).toMatchObject({ task: { pack: expect.arrayContaining([4]), isNew: false } });
+    for (const seat of OTHERS.filter((id) => id !== 4)) {
+      expect(seatOf(code, seat)).toMatchObject({ role: PACK[seat], view: { task: { kind: 'idle' } } });
+    }
   });
 });
 
@@ -535,7 +639,7 @@ describe('last words', () => {
   /** The wolf bites `victim` in night 1 and the dawn is over. */
   async function speaking(roles: RoleId[], victim: PlayerId): Promise<string> {
     const code = await started(roles);
-    expect(await choose(code, roles.indexOf('werewolf'), { kind: 'wolf', target: victim })).toBeNull();
+    expect(await choose(code, roles.indexOf('werewolf'), { kind: 'wolf', targets: [victim] })).toBeNull();
     await sleep(code);
     expect(await next(code)).toBeNull();
     expect(viewOf(code).game!.phase).toBe('lastWords');
@@ -625,7 +729,7 @@ describe('concurrent writes', () => {
     const code = await started(VILLAGE);
     store.forcedConflicts = 2;
     const replies = await Promise.all([
-      choose(code, 0, { kind: 'wolf', target: 4 }),
+      choose(code, 0, { kind: 'wolf', targets: [4] }),
       choose(code, 1, { kind: 'seer' }),
       choose(code, 2, { kind: 'guard', target: 5 }),
       act(code, 1, { type: 'inspect', target: 0 }),
@@ -696,8 +800,12 @@ describe('database requests', () => {
 
 const SECRET_KEYS = [
   'spareCards', 'thiefTook', 'thiefKept', 'lovers', 'guarded', 'wolvesChose', 'wolvesNone', 'inspected', 'healed',
-  'poisoned', 'armourUsed', 'died', 'hunterShot', 'tannerSideWin',
+  'poisoned', 'armourUsed', 'died', 'hunterShot', 'tannerSideWin', 'wolvesDouble', 'wolvesBlocked', 'cursedTurned',
+  'apprenticeRose',
 ];
+
+/** Engine state that no client may receive, not even about the own seat. */
+const STATE_KEYS = ['biteLimit', 'pending', 'turned', 'changedNight'];
 
 /** Every string value and key in `value`, with the path that leads to it. */
 function strings(value: unknown, path = ''): { path: string; text: string }[] {
@@ -722,7 +830,7 @@ function expectNoLeak(code: string): void {
   // The step name depends on the deck only, and a Fool may have shown the card.
   const allowed = ['.game.nightRound.kind', '.game.players[].shownRole'];
   expect(publicTexts.filter(isRole).filter(({ path }) => !allowed.includes(path))).toEqual([]);
-  expect(publicTexts.filter(({ text }) => SECRET_KEYS.includes(text))).toEqual([]);
+  expect(publicTexts.filter(({ text }) => [...SECRET_KEYS, ...STATE_KEYS].includes(text))).toEqual([]);
   expect(view.game!.ending).toBeNull();
   view.game!.players.forEach(({ shownRole, alive }, id) => {
     const player = game!.players[id]!;
@@ -735,24 +843,30 @@ function expectNoLeak(code: string): void {
     expect(text).not.toContain('uid');
     const seat = JSON.parse(text) as SeatState;
     expect(seat).toMatchObject({ seat: id, role: player.role, loverId: player.loverId });
+    expect(strings(seat).filter((entry) => STATE_KEYS.includes(entry.text))).toEqual([]);
+    if (player.turned) expect(seat.role).toBe('cursed');
     const task: NightTask | null = seat.view.kind === 'night' ? seat.view.task : null;
     const { role: _role, ...others } = seat;
     const mayName = ['.view.card', '.view.task.kind', '.sent.choice.kind', ...(player.role === 'thief' ? ['.view.task.cards[]'] : [])];
     expect(strings(others).filter(isRole).filter(({ path }) => !mayName.includes(path))).toEqual([]);
     if (seat.view.kind === 'night' && seat.view.card !== null) expect(seat.view.card).toBe(player.role);
-    if (task && task.kind !== 'idle') expect(player.role).toBe(task.kind === 'wolf' ? 'werewolf' : task.kind);
-    if (seat.packVotes) expect(player.role).toBe('werewolf');
+    if (task?.kind === 'wolf') expect(isWolfRole(player.role)).toBe(true);
+    else if (task && task.kind !== 'idle') expect(player.role).toBe(task.kind);
+    if (task && 'isNew' in task) expect(task.isNew).toBe(player.changedNight === game!.night);
+    if (task?.kind === 'wolf') for (const mate of task.pack) expect(isWolfRole(game!.players[mate]!.role)).toBe(true);
+    if (seat.packVotes) expect(isWolfRole(player.role)).toBe(true);
     if (seat.potions) expect(player.role).toBe('witch');
     // The secretly dead must not learn it before the announcement.
     if (game!.unannounced.includes(id)) expect(seat.view.kind).toBe('none');
   });
 }
 
-describe('full games with all 11 roles', { timeout: 30_000 }, () => {
+describe('full games with all 15 roles', { timeout: 30_000 }, () => {
   const DECK = counts({
-    werewolf: 3, seer: 1, guard: 1, witch: 1, hunter: 1, cupid: 1, elder: 1, fool: 1, thief: 1, tanner: 1, villager: 2,
+    werewolf: 3, wolfCub: 1, seer: 1, apprentice: 1, guard: 1, witch: 1, hunter: 1, cupid: 1, elder: 1, fool: 1, thief: 1,
+    tanner: 1, cursed: 1, diseased: 1, villager: 2,
   });
-  const PLAYERS = 14;
+  const PLAYERS = 18;
 
   const pick = <T>(items: T[]): T => items[Math.floor(rng() * items.length)]!;
   const maybe = <T>(items: T[]): T | null => (items.length === 0 || rng() < 0.2 ? null : pick(items));
@@ -783,13 +897,16 @@ describe('full games with all 11 roles', { timeout: 30_000 }, () => {
             return night({ kind: 'cupid', pair: [first, pick(task.targets.filter((id) => id !== first))] });
           }
           case 'guard':
-          case 'wolf':
-            return night({ kind: task.kind, target: maybe(task.targets) });
+            return night({ kind: 'guard', target: maybe(task.targets) });
+          case 'wolf': {
+            const picks = Array.from({ length: task.limit }, () => maybe(task.targets)).filter((id) => id !== null);
+            return night({ kind: 'wolf', targets: [...new Set(picks)] });
+          }
           case 'seer':
             return task.inspected ? night({ kind: 'seer' }) : { type: 'inspect', target: pick(task.targets) };
           case 'witch': {
-            const heal = task.canHeal && rng() < 0.5;
-            const poison = task.poisonLeft && !(heal && !task.bothAllowed) && rng() < 0.4 ? pick(task.targets) : null;
+            const heal = task.healable.length > 0 && rng() < 0.5 ? pick(task.healable) : null;
+            const poison = task.poisonLeft && !(heal !== null && !task.bothAllowed) && rng() < 0.4 ? pick(task.targets) : null;
             return night({ kind: 'witch', heal, poison });
           }
         }
@@ -824,7 +941,9 @@ describe('full games with all 11 roles', { timeout: 30_000 }, () => {
     }
 
     const { ending } = viewOf(code).game!;
-    expect(ending!.players.map((p) => p.role)).toEqual(roomOf(code).game!.players.map((p) => p.role));
+    expect(ending!.players.map((p) => p.role)).toEqual(
+      roomOf(code).game!.players.map((p) => (p.turned ? 'werewolf' : p.role)),
+    );
     expect(viewOf(code).deadline).toBeNull();
     expect(await next(code)).toBe('wrongPhase');
     // The engine agrees that nothing can be done any more.

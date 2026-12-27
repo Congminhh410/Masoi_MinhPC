@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { rankWolfVotes } from '../../engine';
 import type { NightTask, PlayerId } from '../../engine';
 import type { SeatAction, SeatState } from '../../online/protocol';
 import { Heading, Notice, PlayerGrid } from '../components';
@@ -33,9 +34,7 @@ function NightTitle({ room, now }: GameProps) {
 
 function countVotes(votes: NonNullable<SeatState['packVotes']>): Map<PlayerId, number> {
   const counts = new Map<PlayerId, number>();
-  for (const { target } of votes) {
-    if (target !== null) counts.set(target, (counts.get(target) ?? 0) + 1);
-  }
+  for (const target of votes.flatMap(({ targets }) => targets)) counts.set(target, (counts.get(target) ?? 0) + 1);
   return counts;
 }
 
@@ -66,18 +65,16 @@ function Turn(props: GameProps & { task: NightTask }) {
     if (task.kind === 'idle') return text.idle;
     if (task.kind === 'cupid') return [common[0]!, common[1]!, text.cupidTimeout];
     if (task.kind !== 'wolf') return common;
+    if (task.limit === 0) return [common[0]!, common[1]!, text.idle[2]!];
     const mates = votes
       .filter(({ by }) => by !== me)
-      .map(({ by, target }) => text.mateVote(name(by), target === null ? null : name(target)));
-    const top = Math.max(0, ...counts.values());
-    const leaders = [...counts.keys()].filter((id) => counts.get(id) === top).map(name);
-    const state =
-      leaders.length === 0
-        ? text.noVotes
-        : leaders.length === 1
-          ? text.leading(leaders[0]!, top)
-          : text.tied(leaders.join(', '), room.settings.wolfTie);
-    return [common[0]!, [common[1]!, ...mates].join(' '), state];
+      .map(({ by, targets }) => text.mateVote(name(by), targets.map(name).join(', ')));
+    const { sure, tied } = rankWolfVotes(votes.map(({ targets }) => targets), task.limit);
+    const state = [
+      sure.length > 0 && text.leading(sure.map((id) => ({ name: name(id), votes: counts.get(id)! }))),
+      tied.length > 0 && text.tied(tied.map(name).join(', '), task.limit - sure.length, room.settings.wolfTie),
+    ].filter(Boolean);
+    return [common[0]!, [common[1]!, ...mates].join(' '), state.join(' ') || text.noVotes];
   }
 
   const tag = (id: PlayerId) => (counts.has(id) ? text.votes(counts.get(id)!) : night.tag(id));
@@ -123,7 +120,7 @@ function Turn(props: GameProps & { task: NightTask }) {
       </div>
       <Live>
         {(round.kind === 'thief' || round.kind === 'witch') && (
-          <div className="grid">
+          <div className="grid options">
             {([0, 1] as const).map((index) => (
               <button
                 key={index}
