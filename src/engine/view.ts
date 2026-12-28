@@ -68,7 +68,7 @@ export type PrivateView =
   | { kind: 'ballot'; options: { id: PlayerId; isLover: boolean }[]; weight: 1 | 2 }
   | {
       kind: 'verdict';
-      /** False for the lover of the accused. */
+      /** False for the lover of the accused, whose vote counts as no vote. */
       canDie: boolean;
       weight: 1 | 2;
     };

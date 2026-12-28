@@ -1186,7 +1186,7 @@ describe('gallows and verdict', () => {
     expect(viewOf(silent).game).toMatchObject({ phase: 'night', night: 2 });
   });
 
-  it('refuses the vote of the dead and of a lover against the other one', async () => {
+  it('refuses the vote of the dead, and counts that of a lover of the accused as no vote', async () => {
     const code = await verdict(4);
     await patchRoom(code, (_, game) => {
       Object.assign(game.players[5]!, { alive: false });
@@ -1197,9 +1197,12 @@ describe('gallows and verdict', () => {
     expect(seatOf(code, 5).view).toEqual({ kind: 'none' });
     expect(await judge(code, 5, 'die')).toBe('wrongActor');
     expect(seatOf(code, 1).view).toEqual({ kind: 'verdict', canDie: false, weight: 1 });
-    expect(await judge(code, 1, 'die')).toBe('loverVote');
-    expect(await judge(code, 1, 'live')).toBeNull();
+    expect(await judge(code, 1, 'die')).toBeNull();
+    // The own phone keeps what was tapped, the others learn only the count.
+    expect(seatOf(code, 1).sent).toEqual({ type: 'judge', vote: 'die' });
     expectNoLeak(code);
+    for (const seat of [0, 2, 3, 4]) expect(await judge(code, seat, 'skip')).toBeNull();
+    expect(viewOf(code).game!.result!.verdict).toMatchObject({ die: [], skip: [0, 1, 2, 3, 4], dieVotes: 0 });
   });
 });
 

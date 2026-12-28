@@ -121,7 +121,7 @@ export function startVerdict(state: GameState): void {
   state.trial!.voters = state.players.filter((p) => p.alive && p.canVote).map((p) => p.id);
 }
 
-/** A lover of the accused may not vote for the death. */
+/** The vote of a lover of the accused is taken like any other, but counts as no vote. */
 export function canCondemn(state: GameState, voter: PlayerId): boolean {
   return playerOf(state, voter).loverId !== state.trial!.id;
 }
@@ -130,7 +130,6 @@ export function submitJudgement(state: GameState, actorId: PlayerId, vote: Judge
   const { voters, votes } = state.trial!;
   if (!voters.includes(actorId)) return 'wrongActor';
   if (votes.some((entry) => entry.by === actorId)) return 'alreadySubmitted';
-  if (vote === 'die' && !canCondemn(state, actorId)) return 'loverVote';
   votes.push({ by: actorId, vote });
   if (votes.length === voters.length) closeVerdict(state);
   return null;
@@ -138,7 +137,9 @@ export function submitJudgement(state: GameState, actorId: PlayerId, vote: Judge
 
 function closeVerdict(state: GameState): void {
   // By seat: the order of the votes is nobody's business.
-  const votes = [...state.trial!.votes].sort((a, b) => a.by - b.by);
+  const votes = state.trial!.votes
+    .map(({ by, vote }): { by: PlayerId; vote: JudgeVote } => ({ by, vote: canCondemn(state, by) ? vote : 'skip' }))
+    .sort((a, b) => a.by - b.by);
   const group = (vote: JudgeVote) => votes.filter((entry) => entry.vote === vote).map((entry) => entry.by);
   const weigh = (ids: PlayerId[]) => ids.reduce((sum, id) => sum + voteWeight(state, id), 0);
   const live = group('live');

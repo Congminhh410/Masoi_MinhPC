@@ -537,7 +537,6 @@ export const T = {
     liveHint: (name: string) => `Tha cho ${name}`,
     die: 'Chết',
     dieHint: (name: string) => `Treo cổ ${name}`,
-    dieLover: 'Không được treo người trong Cặp đôi của mình',
     skip: 'Không vote',
     skipHint: 'Không bỏ phiếu cho ai',
     rule: 'Chỉ bị treo khi phiếu Chết nhiều hơn phiếu Sống.',
@@ -754,6 +753,7 @@ export const T = {
       leaveHint: (code: string) => `Ghế vẫn được giữ: vào lại bằng mã phòng ${code}.`,
       card: (name: string) => `Lá bài của ${name}`,
       lover: (name: string) => `Cặp đôi với ${name}.`,
+      loverTrial: 'Người trên giàn là Cặp đôi của bạn: chọn gì cũng tính là Không vote.',
       potions: (heal: boolean, poison: boolean) =>
         `Bình cứu: ${heal ? 'còn' : 'đã dùng'} · Bình độc: ${poison ? 'còn' : 'đã dùng'}.`,
       lastCheck: (name: string, isWolf: boolean) => `Đêm qua soi: ${name} ${isWolf ? 'LÀ MA SÓI' : 'không phải Sói'}.`,

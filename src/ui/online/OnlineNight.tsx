@@ -122,8 +122,11 @@ function Turn(props: GameProps & { task: NightTask }) {
   const isStored = stored !== undefined;
   const [confirmed, setConfirmed] = useState(isStored);
   // A changed pick of a mate takes back the confirmations of the whole pack.
+  const revoked = useRef(0);
   useEffect(() => {
-    if (!isStored) setConfirmed(false);
+    if (isStored) return;
+    revoked.current += 1;
+    setConfirmed(false);
   }, [isStored]);
   // Null after a reload: lighting the stored names would tell a neighbour which taps count.
   const [touched, setTouched] = useState<Taps | null>(null);
@@ -166,7 +169,10 @@ function Turn(props: GameProps & { task: NightTask }) {
       if (!(await act({ type: 'inspect', target: reading.inspect }))) return;
       setInspected(true);
     }
-    if (await act({ type: 'night', choice: reading.choice ?? drawChoice(task, Math.random) })) setConfirmed(true);
+    const before = revoked.current;
+    const ok = await act({ type: 'night', choice: reading.choice ?? drawChoice(task, Math.random) });
+    // A mate may have changed the pick while the reply was still on its way.
+    if (ok && revoked.current === before) setConfirmed(true);
   };
 
   const paused = isPaused(room);

@@ -264,9 +264,11 @@ function GameMenu(props: GameProps) {
 export function SecretCard({ room, seat, check }: Pick<GameProps, 'room' | 'seat' | 'check'>) {
   const { name, team, description } = ROLES[seat.role!];
   const { players } = gameOf(room);
+  const abstains = seat.view.kind === 'verdict' && !seat.view.canDie;
   const extras = [
     seat.potions && text.potions(seat.potions.heal, seat.potions.poison),
     seat.loverId !== null && text.lover(players[seat.loverId]!.name),
+    abstains && text.loverTrial,
   ].filter(Boolean);
   const title = (
     <span>
@@ -289,12 +291,12 @@ export function SecretCard({ room, seat, check }: Pick<GameProps, 'room' | 'seat
       }
     >
       <span className={`minicard ${team}`}>
-        {check ? (
+        {check || abstains ? (
           <Fit>
             <span className="lines">
               {title}
               {extras.length > 0 && <span className="muted">{extras.join(' ')}</span>}
-              <b>{text.lastCheck(players[check.id]!.name, check.isWolf)}</b>
+              {check && <b>{text.lastCheck(players[check.id]!.name, check.isWolf)}</b>}
             </span>
           </Fit>
         ) : (

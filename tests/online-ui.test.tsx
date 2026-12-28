@@ -920,20 +920,25 @@ describe('gallows and verdict', () => {
     expect(pageText()).toContain('P2 bị treo cổ.');
   });
 
-  it('tells a lover why the death of the other one cannot be chosen', async () => {
+  it.each([/^Sống/, /^Chết/])('lets a lover of the accused tap %s like anybody, and counts no vote', async (name) => {
     const code = await gallows(({ game }) => {
       game!.players[0]!.loverId = 1;
       game!.players[1]!.loverId = 0;
     });
     await patchRoom(code, ({ game }) => (game!.trial!.id = 1));
     await stepEnds();
-    expect(button(/^Chết/).disabled).toBe(true);
-    expect(button(/^Chết/).textContent).toContain('Không được treo người trong Cặp đôi của mình');
-    tap(/^Không vote/);
+    expect([button(/^Sống/).disabled, button(/^Chết/).disabled]).toEqual([false, false]);
+    expect(button(/^Chết/).textContent).toBe('ChếtTreo cổ P1');
+    expect(pageText()).not.toContain('Cặp đôi');
+    expect(held()).toContain('chọn gì cũng tính là Không vote');
+    tap(name);
+    const tapped = lit();
     await press('Xác nhận phiếu');
-    expect(seatOf(code, 0).sent).toEqual({ type: 'judge', vote: 'skip' });
-    await reopen(3, code);
-    expect(button(/^Chết/).disabled).toBe(false);
+    expect(pageText()).toContain('Phiếu của bạn đã gửi.');
+    await reopen(0, code);
+    expect(lit()).toEqual(tapped);
+    for (const seat of [1, 2, 3, 4]) await sendAs(seat, code, { type: 'judge', vote: 'skip' });
+    expect(groups()[2]).toBe('Không vote5 ngườiP0P1P2P3P4');
   });
 });
 
@@ -1318,6 +1323,28 @@ describe('night turns', () => {
     expect(lit()).toEqual(['P0']);
     await press('Xác nhận');
     expect(sentChoice(code, 1)).toEqual({ kind: 'wolf', targets: [0] });
+  });
+
+  it('of a pack: a reply that arrives after a mate changed the pick does not confirm', async () => {
+    const code = await startGame(undefined, PACK);
+    await patchRoom(code, (room) => void (room.game!.players[5]!.alive = false));
+    await sendAs(3, code, { type: 'wolfPick', targets: [0] });
+    const { client } = await reopen(1, code);
+    tap(/^P0/);
+    await wait(0);
+    const send = client.send.bind(client);
+    vi.spyOn(client, 'send').mockImplementation(async (request) => {
+      const reply = await send(request);
+      await new Promise((resolve) => setTimeout(resolve, 1200));
+      return reply;
+    });
+    await press('Xác nhận');
+    expect(sentChoice(code, 1)).toEqual({ kind: 'wolf', targets: [0] });
+    await sendAs(3, code, { type: 'wolfPick', targets: [2] });
+    await wait(1200);
+    expect(sentChoice(code, 1)).toBeNull();
+    expect(pageText()).not.toContain('Đã ghi nhận.');
+    expect(button('Xác nhận').disabled).toBe(false);
   });
 
   it('of a pack: sends one pick at a time, the newest wins, and confirming waits for it', async () => {

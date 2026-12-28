@@ -308,7 +308,7 @@ export function Verdict(props: GameProps) {
       type="button"
       className={vote}
       aria-pressed={picked === vote}
-      disabled={sent !== null || busy || (vote === 'die' && !view.canDie)}
+      disabled={sent !== null || busy}
       onClick={() => setPicked(picked === vote ? null : vote)}
     >
       <Icon name={icon} />
@@ -356,7 +356,7 @@ export function Verdict(props: GameProps) {
       <Choices paused={paused}>
         <div className="verdict" role="group" aria-label={T.trial.own}>
           {choice('live', 'heart', T.trial.live, T.trial.liveHint(name))}
-          {choice('die', 'skull', T.trial.die, view.canDie ? T.trial.dieHint(name) : T.trial.dieLover)}
+          {choice('die', 'skull', T.trial.die, T.trial.dieHint(name))}
           {choice('skip', 'skip', T.trial.skip, T.trial.skipHint)}
         </div>
       </Choices>
