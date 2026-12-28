@@ -472,6 +472,8 @@ describe('game screens', () => {
   it('plays a night with two bites, a turned Cursed and a new Seer', { timeout: 30_000 }, async () => {
     const deal: RoleId[] = ['villager', 'werewolf', 'seer', 'apprentice', 'witch', 'cursed', 'wolfCub', 'villager'];
     const code = await startGame(undefined, deal);
+    // The deal is patched in after the start: the public deck must name the Cub too.
+    await patchRoom(code, ({ game }) => (game!.config.counts.wolfCub = 1));
     for (const seat of [1, 6]) await sendAs(seat, code, { type: 'wolfPick', targets: [5] });
     for (const seat of [1, 6]) await sendAs(seat, code, { type: 'night', choice: { kind: 'wolf', targets: [5] } });
     await stepEnds();
@@ -953,7 +955,7 @@ describe('private turns', () => {
       Object.assign(game!, {
         rounds: ['thief', 'cupid', 'main', 'witch'],
         spares: ['villager', 'cursed'],
-        config: { ...game!.config, counts: { ...game!.config.counts, thief: 1, cupid: 1 } },
+        config: { ...game!.config, counts: { ...game!.config.counts, thief: 1, cupid: 1, wolfCub: 1 } },
       }),
     );
     return code;
@@ -1439,6 +1441,20 @@ describe('night turns', () => {
     ]);
   });
 
+  it('of the Witch: refuses both potions on one player, with a neutral message', async () => {
+    const code = await witchStep(true);
+    await reopen(4, code);
+    tap(/^① Trăng/, /^② Sao/, /^P5/);
+    await press('Xác nhận');
+    expect(pageText()).toContain('Không chọn cùng một người cho cả hai. Hãy chọn lại.');
+    expect(sentChoice(code, 4)).toBeNull();
+    // Without the Cub in the deck the moon is plain on and off.
+    tap(/^① Trăng/);
+    expect(lit()).toEqual(['② Sao', 'P5']);
+    await press('Xác nhận');
+    expect(sentChoice(code, 4)).toEqual({ kind: 'witch', heal: null, poison: 5 });
+  });
+
   it('of the Witch who may not heal herself', async () => {
     const code = await witchStep(true, 4);
     await patchRoom(code, ({ game }) => (game!.config.rules.witchSelfHeal = 'off'));
@@ -1567,10 +1583,21 @@ describe('night turn logic', () => {
     expect(two.picks).toEqual([2, 3]);
     expect(tapName(two, 2, 2).picks).toEqual([3]);
     expect(tapName(two, 4, 1).picks).toEqual([4]);
-    expect([1, 2, 3].map((n) => Array.from({ length: n }).reduce<typeof NO_TAPS>((taps) => tapMoon(taps, true), NO_TAPS).moon)).toEqual([1, 2, 0]);
-    expect(tapMoon(tapStar(NO_TAPS, true), true)).toMatchObject({ moon: 1, star: true });
-    expect(tapMoon(tapStar(NO_TAPS, false), false)).toMatchObject({ moon: 1, star: false });
-    expect(tapStar(tapMoon(two, false), false)).toEqual({ ...two, moon: 0, star: true });
+    const moons = (cub: boolean) =>
+      [1, 2, 3].map((n) => Array.from({ length: n }).reduce<typeof NO_TAPS>((taps) => tapMoon(taps, true, cub), NO_TAPS).moon);
+    expect([moons(true), moons(false)]).toEqual([
+      [1, 2, 0],
+      [1, 0, 1],
+    ]);
+    expect(tapMoon(tapStar(NO_TAPS, true), true, false)).toMatchObject({ moon: 1, star: true });
+    expect(tapMoon(tapStar(NO_TAPS, false), false, false)).toMatchObject({ moon: 1, star: false });
+    expect(tapStar(tapMoon(two, false, false), false)).toEqual({ ...two, moon: 0, star: true });
+    // Two bites tonight or one: the second step heals the second victim, or nobody.
+    const witch = { kind: 'witch', targets: [0, 1], healLeft: true, poisonLeft: true, victimHidden: false, bothAllowed: true } as const;
+    const healed = (healable: number[]) =>
+      readTurn({ ...witch, targets: [0, 1], victims: healable, healable }, { ...NO_TAPS, moon: 2 }).choice;
+    expect(healed([0, 1])).toMatchObject({ heal: 1 });
+    expect(healed([0])).toMatchObject({ heal: null });
     expect(tapCard(tapCard(NO_TAPS, 0), 1).card).toBe(1);
     expect(tapCard(tapCard(NO_TAPS, 1), 1).card).toBeNull();
   });

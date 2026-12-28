@@ -199,6 +199,7 @@ function applyChoice(state: GameState, actorId: PlayerId, choice: NightChoice): 
         if (!state.poisonLeft) return 'noPoison';
         if (!targets.includes(choice.poison)) return 'badTarget';
         if (choice.heal !== null && !state.config.rules.witchBothPotions) return 'onePotion';
+        if (choice.heal === choice.poison) return 'samePlayer';
       }
       data.heal = choice.heal;
       data.poison = choice.poison;

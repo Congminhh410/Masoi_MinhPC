@@ -315,6 +315,7 @@ export type ActionError =
   | 'noVictim'
   | 'selfHeal'
   | 'onePotion'
+  | 'samePlayer'
   | 'loverVote';
 
 export type ActionResult = { ok: true; state: GameState } | { ok: false; error: ActionError };

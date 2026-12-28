@@ -31,7 +31,7 @@ function nightChoice(task: NightTask, rng: Rng): NightChoice {
     case 'witch': {
       const heal = maybeOne(task.healable, rng);
       const canPoison = task.poisonLeft && (heal === null || task.bothAllowed);
-      return { kind: 'witch', heal, poison: canPoison ? maybeOne(task.targets, rng) : null };
+      return { kind: 'witch', heal, poison: canPoison ? maybeOne(task.targets.filter((id) => id !== heal), rng) : null };
     }
   }
 }

@@ -415,6 +415,12 @@ describe('GĐ-3 Witch', () => {
     expect(witch(strict, V1, W1)).toBe('onePotion');
   });
 
+  it('cannot heal and poison the same player in one night', () => {
+    const state = toRound(started(BASE), 'witch', { wolf: V1 });
+    expect(witch(state, V1, V1)).toBe('samePlayer');
+    expect(witch(state, V1, W1)).toBeNull();
+  });
+
   it.each([
     ['always', null, null],
     ['first', null, 'selfHeal'],

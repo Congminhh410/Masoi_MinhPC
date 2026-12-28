@@ -80,6 +80,7 @@ const ERRORS: Record<ActionError, string> = {
   selfHeal: 'Luật nhóm không cho tự cứu lúc này.',
   onePotion: 'Mỗi đêm chỉ được dùng 1 bình.',
   selfTarget: 'Không chọn được chính mình.',
+  samePlayer: 'Không chọn cùng một người cho cả hai. Hãy chọn lại.',
   loverVote: 'Không được bỏ phiếu treo người trong Cặp đôi của mình.',
 };
 

@@ -4,7 +4,7 @@ import type { RoomClient } from '../../online/client';
 import type { RoomView, SeatAction } from '../../online/protocol';
 import { isWaitingNight } from '../../online/useRoom';
 import { Heading, PlayerGrid, ScrollList } from '../components';
-import { T, privateErrorText } from '../text';
+import { T, errorText, privateErrorText } from '../text';
 import { Choices, useRequest } from './Frame';
 import { HostControls, useCanContinue, useHostAway } from './HostControls';
 import { NightCard } from './NightCard';
@@ -111,10 +111,12 @@ function Turn(props: GameProps & { task: NightTask }) {
   const game = gameOf(room);
   const { kind } = game.nightRound!;
   const both = game.rules.witchBothPotions;
+  const cub = game.roles.includes('wolfCub');
   const { toast, show } = useToast();
   const { busy, notice, send } = useRequest(client, privateErrorText, (error) => {
     if (error === 'packDisagrees') show(privateErrorText(error));
-    return error === 'packDisagrees';
+    if (error === 'samePlayer') show(errorText(error));
+    return error === 'packDisagrees' || error === 'samePlayer';
   });
   const pack = usePackPick(client, room);
   const act = (action: SeatAction) => send({ op: 'act', code: room.code, step: room.step, action });
@@ -214,7 +216,7 @@ function Turn(props: GameProps & { task: NightTask }) {
       <Choices paused={paused}>
         {kind === 'witch' && (
           <div className="nightpick footrow">
-            <button type="button" aria-pressed={taps.moon > 0} disabled={confirmed} onClick={() => change(tapMoon(taps, both))}>
+            <button type="button" aria-pressed={taps.moon > 0} disabled={confirmed} onClick={() => change(tapMoon(taps, both, cub))}>
               {text.moon} <Icon name="moon" />
               {taps.moon > 0 && <span className="dots"> {'•'.repeat(taps.moon)}</span>}
             </button>

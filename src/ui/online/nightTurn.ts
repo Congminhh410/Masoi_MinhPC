@@ -8,7 +8,7 @@ export interface Taps {
   picks: PlayerId[];
   /** The cell "nobody", for every role. A name switches it off, and it clears the names. */
   none: boolean;
-  /** Each tap on the moon goes to the next victim, then back to nobody. */
+  /** On and off. With the Wolf Cub in the deck: first victim, second victim, off. */
   moon: 0 | 1 | 2;
   star: boolean;
   card: 0 | 1 | null;
@@ -30,9 +30,12 @@ export function tapNone(taps: Taps): Taps {
   return { ...taps, picks: [], none: !taps.none };
 }
 
-/** `both`: the room allows two potions in one night. Otherwise one symbol switches the other off, for every role. */
-export function tapMoon(taps: Taps, both: boolean): Taps {
-  const moon = ((taps.moon + 1) % 3) as Taps['moon'];
+/**
+ * `both`: the room allows two potions in one night. Otherwise one symbol switches the other off, for every role.
+ * `cub`: the deck has the Wolf Cub. The number of steps comes from the public deck only, the same for every seat.
+ */
+export function tapMoon(taps: Taps, both: boolean, cub: boolean): Taps {
+  const moon = ((taps.moon + 1) % (cub ? 3 : 2)) as Taps['moon'];
   return { ...taps, moon, star: taps.star && (both || moon === 0) };
 }
 
@@ -94,7 +97,7 @@ function draft(task: NightTask, { none, moon, star, card }: Taps, valid: PlayerI
       return valid.length > 0 || none ? { kind: 'wolf', targets: valid.slice(-task.limit) } : null;
     case 'witch': {
       const { healable, poisonLeft } = task;
-      const heal = moon === 0 ? null : (healable[Math.min(moon, healable.length) - 1] ?? null);
+      const heal = moon === 0 ? null : (healable[moon - 1] ?? null);
       return { kind: 'witch', heal, poison: star && poisonLeft ? newest : null };
     }
   }

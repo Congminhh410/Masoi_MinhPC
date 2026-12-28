@@ -39141,6 +39141,7 @@ function applyChoice(state, actorId, choice) {
 				if (!state.poisonLeft) return "noPoison";
 				if (!targets.includes(choice.poison)) return "badTarget";
 				if (choice.heal !== null && !state.config.rules.witchBothPotions) return "onePotion";
+				if (choice.heal === choice.poison) return "samePlayer";
 			}
 			data.heal = choice.heal;
 			data.poison = choice.poison;
@@ -40110,7 +40111,7 @@ function nightChoice(task, rng) {
 			return {
 				kind: "witch",
 				heal,
-				poison: task.poisonLeft && (heal === null || task.bothAllowed) ? maybeOne(task.targets, rng) : null
+				poison: task.poisonLeft && (heal === null || task.bothAllowed) ? maybeOne(task.targets.filter((id) => id !== heal), rng) : null
 			};
 		}
 	}
