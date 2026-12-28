@@ -1,13 +1,14 @@
 import type { ReactNode } from 'react';
 import { ROLES } from '../../engine';
 import type { NightChoice, NightTask, PlayerId } from '../../engine';
+import { SeatAvatar } from '../Avatar';
 import { HoldToReveal } from '../components';
 import { T, TEAM_NAMES } from '../text';
 import { Fit } from './Fit';
 import { gameOf } from './OnlineGame';
 import type { Check, GameProps } from './OnlineGame';
-import { Icon, ROLE_ICONS } from './icons';
-import type { IconName } from './icons';
+import { Icon, ROLE_ICONS } from '../icons';
+import type { IconName } from '../icons';
 import { readPack, shortNames } from './nightTurn';
 import type { Taps, TurnReading } from './nightTurn';
 
@@ -31,9 +32,7 @@ export function NightCard(props: NightCardProps) {
       cover={
         <span className="nc-card">
           <span className="nc-cover">
-            <span className="nc-seal">
-              <Icon name="moon" />
-            </span>
+            <SeatAvatar seat={seat.seat!} />
             <b>
               <span className="sr">{T.online.game.card('')}</span>
               {gameOf(room).players[seat.seat!]!.name}
@@ -86,6 +85,8 @@ function Front(props: NightCardProps) {
 }
 
 function Body({ room, seat, check, task, taps, reading, confirmed, stored }: NightCardProps) {
+  // Nobody was chosen on purpose, or it is too late to choose.
+  const isNobody = confirmed || taps.none;
   const { players, nightRound } = gameOf(room);
   const name = (id: PlayerId) => players[id]!.name;
   // The stored choice may differ from the taps: a missing one was drawn.
@@ -135,10 +136,10 @@ function Body({ room, seat, check, task, taps, reading, confirmed, stored }: Nig
 
     case 'guard': {
       const target = choice?.kind === 'guard' ? choice.target : null;
-      const none = confirmed ? text.guardNone : text.guard;
+      const none = isNobody ? text.guardNone : text.guard;
       return (
         <>
-          <Big slot icon="shield" title={target === null ? none : name(target)} hint={text.guardHint} />
+          <Big slot icon="shield" face={target} title={target === null ? none : name(target)} hint={text.guardHint} />
           {task.lastGuarded !== null && (
             <Row label={text.lastNight}>
               <Chip>{name(task.lastGuarded)}</Chip>
@@ -149,15 +150,27 @@ function Body({ room, seat, check, task, taps, reading, confirmed, stored }: Nig
       );
     }
 
+    case 'hunter': {
+      const target = choice?.kind === 'hunter' ? choice.target : null;
+      const none = isNobody ? text.hunterNone : text.hunter;
+      return (
+        <>
+          <Big slot icon="target" face={target} title={target === null ? none : name(target)} hint={text.hunterHint} />
+          {ignored}
+        </>
+      );
+    }
+
     case 'seer': {
       if (task.inspected) return <CheckResult check={task.inspected} name={name} note={text.seerOnce} />;
       const { inspect } = reading;
-      const none = confirmed ? text.seerNone : text.seer;
+      const none = isNobody ? text.seerNone : text.seer;
       return (
         <>
           <Big
             slot
             icon="eye"
+            face={inspect}
             title={inspect === null ? none : name(inspect)}
             hint={inspect === null ? text.seerOnce : text.seerConfirm}
           />
@@ -184,39 +197,41 @@ function Body({ room, seat, check, task, taps, reading, confirmed, stored }: Nig
         );
       }
 
-      const mine = choice?.kind === 'wolf' ? choice.targets : [];
-      const slot = (title: string) => <Big slot icon="target" title={title} hint={text.wolfHint} />;
+      const mine = choice?.kind === 'wolf' ? choice.targets : null;
+      const slot = (title: string, face?: PlayerId) => <Big slot icon="target" face={face} title={title} hint={text.wolfHint} />;
       if (mates.length === 0) {
-        const none = confirmed ? text.wolfNone : text.wolf[task.limit];
+        const names = mine && (mine.map(name).join(', ') || text.wolfNone);
         return (
           <>
-            {slot(mine.length > 0 ? mine.map(name).join(', ') : none)}
+            {slot(names ?? text.wolf[task.limit]!, mine?.[0])}
             {ignored}
           </>
         );
       }
 
       const me = seat.seat!;
-      const { rows, tied, waiting, disagree } = readPack(seat.packVotes ?? [], mates, me, mine, task.limit);
+      const { rows, tied, waiting, agreed, sure } = readPack(seat.packVotes ?? [], mates, me, mine, task.limit);
       return (
         <>
-          {disagree && (
-            <span className="nc-alert">
-              <Icon name="warn" />
-              {text.disagree}
+          {rows.length > 0 && (
+            <span className={agreed ? 'nc-alert ok' : 'nc-alert'}>
+              <Icon name={agreed ? 'check' : 'warn'} />
+              {agreed ? text.agreed : text.disagree}
             </span>
           )}
           {rows.length === 0 && slot(text.wolf[task.limit])}
           {rows.length > 0 && (
             <span className={rows.length > 4 ? 'nc-board two' : 'nc-board'}>
-              {rows.map(({ target, voters, draft, lead }) => (
+              {rows.map(({ target, voters, lead }) => (
                 <span key={target} className={lead ? 'nc-vote lead' : 'nc-vote'}>
-                  <b>{target === null ? text.wolfNone : name(target)}</b>
+                  <b>
+                    {target === null ? <Icon name="skip" /> : <SeatAvatar seat={target} />}
+                    {target === null ? text.wolfNone : name(target)}
+                  </b>
                   <span className="nc-voters">
-                    {draft && <span className="nc-tag me draft">{text.me}</span>}
-                    {voters.map((id) => (
-                      <span key={id} className={id === me ? 'nc-tag me' : 'nc-tag'}>
-                        {id === me ? text.me : short[id]}
+                    {voters.map(({ by, confirmed: isSure }) => (
+                      <span key={by} className={['nc-tag', by === me && 'me', !isSure && 'draft'].filter(Boolean).join(' ')}>
+                        {by === me ? text.me : short[by]}
                       </span>
                     ))}
                   </span>
@@ -224,8 +239,10 @@ function Body({ room, seat, check, task, taps, reading, confirmed, stored }: Nig
               ))}
             </span>
           )}
+          {rows.length > 0 && mine === null && <Chip kind="empty">{text.meWaiting}</Chip>}
           {waiting.length > 0 && <Row label={text.waiting}>{mateChips(waiting, 'empty')}</Row>}
           {tied.length > 0 && <span className="nc-note">{text.tie[room.settings.wolfTie]}</span>}
+          {rows.length > 0 && <span className="nc-note">{sure > 0 ? text.wolvesSure(sure, mates.length + 1) : text.wolfChange}</span>}
           {ignored}
         </>
       );
@@ -296,15 +313,17 @@ interface BigProps {
   icon: IconName;
   title: string;
   hint: string;
+  /** Shown instead of the icon. */
+  face?: PlayerId | null;
   /** Something to fill in. */
   slot?: boolean;
   result?: 'good' | 'bad';
 }
 
-function Big({ icon, title, hint, slot = false, result }: BigProps) {
+function Big({ icon, face = null, title, hint, slot = false, result }: BigProps) {
   return (
     <span className={['nc-big', slot && 'slot', result].filter(Boolean).join(' ')}>
-      <Icon name={icon} />
+      {face === null ? <Icon name={icon} /> : <SeatAvatar seat={face} />}
       <span>
         <b>{title}</b>
         <small>{hint}</small>

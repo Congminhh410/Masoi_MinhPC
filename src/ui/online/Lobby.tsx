@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { MAX_PLAYERS, rolesInGame, suggestRoles, validateSetup } from '../../engine';
+import { MAX_PLAYERS, MIN_PLAYERS, rolesInGame, suggestRoles, validateSetup } from '../../engine';
 import type { WolfTie } from '../../engine';
 import type { Presence, RoomClient } from '../../online/client';
 import type { RoomSettings, RoomView } from '../../online/protocol';
+import { Avatar } from '../Avatar';
 import { WikiButton } from '../InfoSheets';
 import { RolesButton } from '../RolesSheet';
 import { RolesStep, RulesStep } from '../SetupScreen';
@@ -69,22 +70,27 @@ function PlayerList({ room, pid, presence, onKick, children }: PlayerListProps) 
       <ul className="plist">
         {room.players.map((player) => (
           <li key={player.pid}>
-            <span className="fill">{player.name}</span>
-            {player.pid === room.hostPid && <span className="badge warn">{T.online.host}</span>}
-            {player.pid === pid && <span className="badge ok">{T.online.you}</span>}
-            {player.bot && <span className="badge info">{T.online.bot}</span>}
-            {!player.bot && presence && player.pid !== pid && presence[player.pid] !== true && (
-              <span className="badge dead">{T.online.offline}</span>
-            )}
+            <Avatar id={player.avatarId} />
+            <div className="who">
+              {player.name}
+              <div className="tags">
+                {player.pid === room.hostPid && <span className="badge warn">{T.online.host}</span>}
+                {player.pid === pid && <span className="badge ok">{T.online.you}</span>}
+                {player.bot && <span className="badge info">{T.online.bot}</span>}
+                {!player.bot && presence && player.pid !== pid && presence[player.pid] !== true && (
+                  <span className="badge dead">{T.online.offline}</span>
+                )}
+              </div>
+            </div>
             {onKick && !player.bot && player.pid !== room.hostPid && (
               <Live>
                 <button
                   type="button"
-                  className="small ghost"
+                  className="ghost"
                   aria-label={text.kickName(player.name)}
                   onClick={() => onKick(player)}
                 >
-                  {text.kick}
+                  ✕
                 </button>
               </Live>
             )}
@@ -142,17 +148,20 @@ function Invitation({ code }: { code: string }) {
   }
 
   return (
-    <div className="grow center">
-      <p className="muted">{text.scan}</p>
-      <Qr text={link} label={text.qr(code)} />
-      <p className="muted">{T.online.form.code}</p>
-      <div className="code">{code}</div>
-      <p className="link">{link}</p>
-      <button type="button" className="small" onClick={copy}>
-        {copied === 'ok' ? text.copied : text.copy}
-      </button>
+    <>
+      <div className="invite">
+        <Qr text={link} label={text.qr(code)} />
+        <div>
+          <p className="muted">{T.online.form.code}</p>
+          <div className="code">{code}</div>
+          <button type="button" className="small" onClick={copy}>
+            {copied === 'ok' ? text.copied : text.copy}
+          </button>
+        </div>
+      </div>
+      <p className="link center">{link}</p>
       <div role="alert">{copied === 'failed' && <Notice kind="err">{text.copyFailed}</Notice>}</div>
-    </div>
+    </>
   );
 }
 
@@ -226,14 +235,19 @@ export function HostLobby({ client, room, pid, presence, restarted, onLeave }: L
 
   const counts = settings.counts ?? suggestRoles(players.length);
   const { rules, timers } = settings;
-  const errors = validateSetup({ names: players.map((player) => player.name), counts, rules, timers }).map(setupErrorText);
-  const draft: SetupDraft = { names: [], manualCounts: settings.counts, rules, timers };
+  const errors = validateSetup({ names: players.map((player) => player.name), counts, rules, timers });
+  // The summary of the roles already tells this one.
+  const shown = errors.filter((error) => tab !== 'roles' || error.code !== 'cardSum').map(setupErrorText);
+  const missing = MIN_PLAYERS - players.length;
+  const draft: SetupDraft = { names: [], avatars: [], manualCounts: settings.counts, rules, timers };
   const onDraft = (next: SetupDraft) =>
     change({ ...settings, counts: next.manualCounts, rules: next.rules, timers: next.timers });
   const tabs = { players: text.players(players.length), roles: text.roles, rules: text.rules };
 
   return (
+    // A new key per tab: it starts at the top, and a double tap on "Tiếp" does not start the game.
     <Frame
+      key={tab}
       title={text.title(code)}
       menu={
         <>
@@ -242,27 +256,37 @@ export function HostLobby({ client, room, pid, presence, restarted, onLeave }: L
         </>
       }
       footer={
-        <>
-          <div role="alert">
-            {errors.length > 0 && (
-              <Notice kind="err">
-                {errors.map((message) => (
-                  <p key={message}>{message}</p>
-                ))}
-              </Notice>
-            )}
-          </div>
-          {notice}
-          <button type="button" className="primary" disabled={errors.length > 0 || busy} onClick={start}>
-            {busy ? text.starting : text.start}
-          </button>
-        </>
+        tab === 'players' ? (
+          <>
+            {notice}
+            <button type="button" className="primary" disabled={missing > 0} onClick={() => setTab('roles')}>
+              {text.toRoles}
+            </button>
+            {missing > 0 && <p className="muted center">{text.missing(missing)}</p>}
+          </>
+        ) : (
+          <>
+            <div role="alert">
+              {shown.length > 0 && (
+                <Notice kind="err">
+                  {shown.map((message) => (
+                    <p key={message}>{message}</p>
+                  ))}
+                </Notice>
+              )}
+            </div>
+            {notice}
+            <button type="button" className="primary" disabled={errors.length > 0 || busy} onClick={start}>
+              {busy ? text.starting : text.start}
+            </button>
+          </>
+        )
       }
     >
       {restarted && <RestartedNotice />}
-      <div className="row" role="group" aria-label={text.tabs}>
+      <div className="tabs" role="group" aria-label={text.tabs}>
         {(Object.keys(tabs) as (keyof typeof tabs)[]).map((id) => (
-          <button key={id} type="button" className="small fill" aria-pressed={tab === id} onClick={() => setTab(id)}>
+          <button key={id} type="button" className="small" aria-pressed={tab === id} onClick={() => setTab(id)}>
             {tabs[id]}
           </button>
         ))}

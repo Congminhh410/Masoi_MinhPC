@@ -46,7 +46,6 @@ export function Live({ children }: { children: ReactNode }) {
 interface FrameProps {
   title: ReactNode;
   menu?: ReactNode;
-  wrap?: boolean;
   /** Shown below the message about the connection. */
   banner?: ReactNode;
   /** Shown above `footer` and not locked without a connection. */
@@ -56,13 +55,12 @@ interface FrameProps {
 }
 
 /** Screen inside a room: tells when the connection is lost. */
-export function Frame({ title, menu, wrap, banner, ownFooter, footer, children }: FrameProps) {
+export function Frame({ title, menu, banner, ownFooter, footer, children }: FrameProps) {
   const connection = useContext(ConnectionContext);
   return (
     <Shell
       title={title}
       menu={menu}
-      wrap={wrap}
       banner={
         <>
           {connection !== 'ok' && (
@@ -87,10 +85,15 @@ export function Frame({ title, menu, wrap, banner, ownFooter, footer, children }
   );
 }
 
-/** Sends one request at a time and keeps the last refusal to show, in the words of `toText`. */
-export function useRequest(client: RoomClient, toText = requestErrorText) {
+type Refusal = Extract<ClientReply, { ok: false }>;
+
+/**
+ * Sends one request at a time and keeps the last refusal to show, in the words of `toText`.
+ * `isHandled` may show a refusal in another way.
+ */
+export function useRequest(client: RoomClient, toText = requestErrorText, isHandled?: (error: Refusal['error']) => boolean) {
   const [busy, setBusy] = useState(false);
-  const [refusal, setRefusal] = useState<Extract<ClientReply, { ok: false }> | null>(null);
+  const [refusal, setRefusal] = useState<Refusal | null>(null);
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -107,7 +110,7 @@ export function useRequest(client: RoomClient, toText = requestErrorText) {
     // The next step may already have replaced this screen.
     if (!mounted.current) return reply.ok;
     setBusy(false);
-    if (!reply.ok) setRefusal(reply);
+    if (!reply.ok && !isHandled?.(reply.error)) setRefusal(reply);
     return reply.ok;
   }
 

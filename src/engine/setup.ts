@@ -27,6 +27,9 @@ export function defaultRules(): HouseRules {
     tanner: 'end',
     elderArmour: 1,
     hunterAlwaysShoots: true,
+    hunterLynch: false,
+    nightLastWords: false,
+    mayorSuccessor: false,
     wolfWin: 'parity',
   };
 }

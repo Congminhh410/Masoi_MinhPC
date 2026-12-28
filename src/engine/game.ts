@@ -1,5 +1,5 @@
-import { decidePoll, startPoll, submitBallot } from './day';
-import { announceDeaths, submitLastWords } from './deaths';
+import { decidePoll, sentence, startPoll, startVerdict, submitBallot, submitJudgement } from './day';
+import { eligibleHeirs, submitHeir } from './deaths';
 import { emptyNightData, inspect, noPending, startNight, submitNight } from './night';
 import { dealRoles, validateSetup } from './setup';
 import { addLog } from './state';
@@ -38,20 +38,23 @@ export function createGame(
     })),
     spares,
     mayorId: null,
+    mayorSince: 0,
+    heirFrom: null,
     healLeft: true,
     poisonLeft: true,
     lastGuarded: null,
     rounds: [],
     roundIndex: 0,
     nightData: emptyNightData(),
+    hunterPick: null,
     biteLimit: 1,
     pending: noPending(),
     submitted: [],
     queue: [],
-    unannounced: [],
     announcement: null,
     afterQueue: 'day',
     poll: null,
+    trial: null,
     result: null,
     instantWinner: null,
     sideWinners: [],
@@ -64,16 +67,10 @@ export function createGame(
   return { ok: true, state };
 }
 
-/** Next step after an announcement, a result or a last-words turn. */
+/** Next step after an announcement, a result or last words. */
 function settle(state: GameState): void {
-  // Everybody already announced speaks first: an announcement in between would expose the Hunter.
-  const speaker = state.queue[0];
-  if (speaker && !state.unannounced.includes(speaker.id)) {
+  if (state.queue.length > 0) {
     state.phase = 'lastWords';
-    return;
-  }
-  if (state.unannounced.length > 0) {
-    announceDeaths(state, 'extra');
     return;
   }
 
@@ -82,7 +79,14 @@ function settle(state: GameState): void {
     state.winner = winner;
     state.phase = 'end';
     addLog(state, 'gameEnded', { winner });
-  } else if (state.afterQueue === 'night') {
+    return;
+  }
+  if (state.heirFrom !== null && eligibleHeirs(state).length > 0) {
+    state.phase = 'successor';
+    return;
+  }
+  state.heirFrom = null;
+  if (state.afterQueue === 'night') {
     startNight(state);
   } else if (state.night === 1 && state.config.rules.mayor) {
     startPoll(state, 'election');
@@ -101,10 +105,13 @@ function startDiscussion(state: GameState): void {
 function leavePublicScreen(state: GameState): void {
   if (state.phase === 'discussion') {
     startPoll(state, 'lynch');
+  } else if (state.phase === 'gallows') {
+    startVerdict(state);
   } else if (state.phase === 'result' && state.result!.kind === 'election') {
     if (state.result!.outcome.type === 'revote') startPoll(state, 'election', state.poll!.candidates);
     else startDiscussion(state);
   } else {
+    if (state.phase === 'lastWords') state.queue.shift();
     settle(state);
   }
 }
@@ -118,18 +125,21 @@ function reduce(state: GameState, action: Action, rng: Rng): ActionError | null 
     case 'night':
       if (state.phase !== 'night') return 'wrongPhase';
       return submitNight(state, action.actorId, action.choice);
-    case 'lastWords': {
-      if (state.phase !== 'lastWords') return 'wrongPhase';
-      const error = submitLastWords(state, action.actorId, action.shot, action.heir, rng);
-      if (!error) settle(state);
-      return error;
-    }
+    case 'heir':
+      if (state.phase !== 'successor') return 'wrongPhase';
+      return submitHeir(state, action.actorId, action.target, rng);
     case 'ballot':
       if (state.phase !== 'election' && state.phase !== 'vote') return 'wrongPhase';
       return submitBallot(state, action.actorId, action.target, rng);
     case 'decide':
       if (state.phase !== 'election' && state.phase !== 'vote') return 'wrongPhase';
       return decidePoll(state, action.target, rng);
+    case 'judge':
+      if (state.phase !== 'verdict') return 'wrongPhase';
+      return submitJudgement(state, action.actorId, action.vote);
+    case 'sentence':
+      if (state.phase !== 'verdict') return 'wrongPhase';
+      return sentence(state, action.hang);
     case 'reopen':
       if (state.phase !== 'vote') return 'wrongPhase';
       if (state.poll!.ballots.length > 0) return 'alreadySubmitted';

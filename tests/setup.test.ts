@@ -153,6 +153,9 @@ describe('house rules and timers', () => {
   it('has the approved defaults', () => {
     expect(defaultRules()).toEqual({
       mayor: false,
+      hunterLynch: false,
+      nightLastWords: false,
+      mayorSuccessor: false,
       guardSelf: true,
       guardNoRepeat: true,
       witchHideVictim: false,

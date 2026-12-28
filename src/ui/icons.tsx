@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import type { RoleId } from '../../engine';
+import type { RoleId } from '../engine';
 
 /** Line icons on a 24x24 grid. */
 const ICONS = {
@@ -31,6 +31,20 @@ const ICONS = {
   touch: (
     <path d="M6 19c-1.5-3-2-5-2-7a8 8 0 0 1 16 0v2M8 21c-1.5-3-2-6-2-9a6 6 0 0 1 12 0c0 3 0 4 .5 6M11 21c-1.5-3-2-6-2-9a3 3 0 0 1 6 0c0 4 .3 6 1 8M12 12c0 3 .5 6 1.5 9" />
   ),
+  skip: (
+    <>
+      <circle cx="12" cy="12" r="8" />
+      <path d="M8 12h8" />
+    </>
+  ),
+  dice: (
+    <>
+      <rect x="4" y="4" width="16" height="16" rx="3" />
+      <path d="M9 9h.01M15 9h.01M12 12h.01M9 15h.01M15 15h.01" />
+    </>
+  ),
+  soundOn: <path d="M4 9h4l5-4v14l-5-4H4zM16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11" />,
+  soundOff: <path d="M4 9h4l5-4v14l-5-4H4zM16 9.5l5 5M21 9.5l-5 5" />,
 } satisfies Record<string, ReactNode>;
 
 export type IconName = keyof typeof ICONS;
@@ -55,7 +69,7 @@ export const ROLE_ICONS: Record<RoleId, IconName> = {
 
 export function Icon({ name }: { name: IconName }) {
   return (
-    <svg className="nc-ic" viewBox="0 0 24 24" aria-hidden="true">
+    <svg className="ic" viewBox="0 0 24 24" aria-hidden="true">
       {ICONS[name]}
     </svg>
   );

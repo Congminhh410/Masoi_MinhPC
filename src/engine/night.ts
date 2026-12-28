@@ -14,7 +14,7 @@ import type {
   WolfTie,
 } from './types';
 
-const MAIN_JOBS: Partial<Record<string, NightJob>> = { seer: 'seer', guard: 'guard' };
+const MAIN_JOBS: Partial<Record<string, NightJob>> = { seer: 'seer', guard: 'guard', hunter: 'hunter' };
 
 /** Depends on the configured deck only: a missing or dead role must not change the flow. */
 export function nightRounds(counts: RoleCounts, night: number): NightRound[] {
@@ -27,7 +27,7 @@ export function nightRounds(counts: RoleCounts, night: number): NightRound[] {
 }
 
 export function emptyNightData(): NightData {
-  return { guard: null, bites: [], inspected: null, heal: null, poison: null };
+  return { guard: null, bites: [], inspected: null, hunter: null, heal: null, poison: null };
 }
 
 export function noPending(): GameState['pending'] {
@@ -64,6 +64,7 @@ export function startNight(state: GameState): void {
   state.nightData = emptyNightData();
   state.submitted = [];
   state.poll = null;
+  state.trial = null;
   state.result = null;
   state.announcement = null;
   addLog(state, 'nightStarted', { night: state.night });
@@ -103,6 +104,7 @@ export function nightTargets(state: GameState, id: PlayerId, job: NightJob): Pla
     case 'wolf':
       return alive.filter((p) => teamOf(p) !== 'wolf').map((p) => p.id);
     case 'seer':
+    case 'hunter':
     case 'witch':
       return alive.filter((p) => p.id !== id).map((p) => p.id);
     default:
@@ -127,6 +129,7 @@ export function inspect(state: GameState, actorId: PlayerId, target: PlayerId): 
   if (state.submitted.includes(actorId)) return 'alreadySubmitted';
   if (jobOf(state, actorId) !== 'seer') return 'wrongAction';
   if (state.nightData.inspected !== null) return 'alreadyInspected';
+  if (target === actorId) return 'selfTarget';
   if (!nightTargets(state, actorId, 'seer').includes(target)) return 'badTarget';
   state.nightData.inspected = target;
   addLog(state, 'inspected', { id: target, isWolf: teamOf(playerOf(state, target)) === 'wolf' }, 'secret');
@@ -178,6 +181,13 @@ function applyChoice(state: GameState, actorId: PlayerId, choice: NightChoice): 
       if (!bites.every((id) => targets.includes(id))) return 'badTarget';
       // Shared by the pack: the last wolf's choice counts.
       data.bites = bites;
+      return null;
+    }
+    case 'hunter': {
+      const { target } = choice;
+      if (target === actorId) return 'selfTarget';
+      if (target !== null && !targets.includes(target)) return 'badTarget';
+      data.hunter = target;
       return null;
     }
     case 'witch': {
@@ -241,7 +251,9 @@ export function resolveWolfVotes(votes: PlayerId[][], limit: number, tie: WolfTi
 }
 
 export function resolveNight(state: GameState): void {
-  const { guard, bites, heal, poison } = state.nightData;
+  const { guard, bites, hunter, heal, poison } = state.nightData;
+  // Before the deaths: a Hunter who dies tonight takes tonight's pick along.
+  state.hunterPick = hunter;
   if (guard !== null) addLog(state, 'guarded', { id: guard }, 'secret');
   if (bites.length > 0) addLog(state, 'wolvesChose', { ids: bites }, 'secret');
   else if (state.biteLimit > 0) addLog(state, 'wolvesNone', {}, 'secret');
@@ -269,9 +281,9 @@ export function resolveNight(state: GameState): void {
       killed.push(id);
     }
   }
-  killPlayers(state, killed, 'wolf');
-  if (poison !== null) killPlayers(state, [poison], 'poison');
-  // Poison or a dying lover still kills a bitten Cursed.
+  const deaths = killPlayers(state, killed, 'wolf');
+  if (poison !== null) deaths.push(...killPlayers(state, [poison], 'poison'));
+  // Poison, a dying lover or the Hunter still kills a bitten Cursed.
   for (const id of cursed) {
     if (!isAlive(state, id)) continue;
     playerOf(state, id).turned = true;
@@ -283,5 +295,5 @@ export function resolveNight(state: GameState): void {
   state.roundIndex = 0;
   state.rounds = [];
   state.afterQueue = 'day';
-  announceDeaths(state, 'dawn');
+  announceDeaths(state, deaths);
 }

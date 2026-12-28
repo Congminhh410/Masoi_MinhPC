@@ -16,6 +16,8 @@ export function taskText(task: NightTask, name: (id: PlayerId) => string, picked
       return [text.cupid, text.cupidPicked(pickedCount), text.cupidSelf];
     case 'guard':
       return [text.guard, text.guardHint, text.guardNone];
+    case 'hunter':
+      return text.hunter;
     case 'wolf': {
       const { current, limit } = task;
       const news = [task.isNew && text.newWolf, text.pack(task.pack.map(name).join(', ')), text.wolfNews[limit]];
@@ -88,7 +90,8 @@ export function useNightPick({ task, round, seat, players, onInspect }: NightPic
       case 'cupid':
         return { kind: 'cupid', pair: [picked[0]!, picked[1]!] };
       case 'guard':
-        return { kind: 'guard', target };
+      case 'hunter':
+        return { kind: task.kind, target };
       case 'wolf':
         return { kind: 'wolf', targets: task.limit === 0 ? [] : picked };
       case 'witch':

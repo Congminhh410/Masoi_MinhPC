@@ -7,13 +7,14 @@ import { saveRoom, savedRoom } from './online/savedRoom';
 import { useGame } from './passplay/useGame';
 import type { GameApi } from './passplay/useGame';
 import { useOfflineStatus } from './pwa';
-import { DayScreen, TableVote } from './ui/DayScreen';
+import { AvatarContext } from './ui/Avatar';
+import { DayScreen, SpeakerScreen, TableGallows, TableVerdict, TableVote } from './ui/DayScreen';
 import { HomeScreen } from './ui/HomeScreen';
-import { LastWordsScreen } from './ui/LastWordsScreen';
 import { NightScreen } from './ui/NightScreen';
 import { Dawn, EndScreen, PollResult, RoundIntro } from './ui/PublicScreens';
 import type { LeaveGame } from './ui/PublicScreens';
 import { SetupScreen, draftOf, initialSetup, toConfig } from './ui/SetupScreen';
+import { SuccessorScreen } from './ui/SuccessorScreen';
 import { Landing } from './ui/online/Landing';
 import type { OnlineAppProps, OnlineStart } from './ui/online/OnlineApp';
 import { LoadFailed, Loading } from './ui/online/StatusScreen';
@@ -48,11 +49,11 @@ export function App({ rng = Math.random }: { rng?: Rng }) {
   const game = useGame(rng);
   const [online, setOnline] = useState(onlineStart);
   const [screen, setScreen] = useState<'landing' | 'home' | 'setup'>(hasOnline ? 'landing' : 'home');
-  const [draft, setDraft] = useState(() => (game.restored ? draftOf(game.restored.config) : initialSetup()));
+  const [draft, setDraft] = useState(() => (game.restored ? draftOf(game.restored.config, game.avatars) : initialSetup()));
   const [restarted, setRestarted] = useState(false);
   function start() {
     // A reload must reopen the game that was played last.
-    if (game.start(toConfig(draft)).length === 0) saveRoom(null);
+    if (game.start(toConfig(draft), draft.avatars).length === 0) saveRoom(null);
   }
 
   // Before a reopened game: the players of the room are waiting.
@@ -69,7 +70,11 @@ export function App({ rng = Math.random }: { rng?: Rng }) {
       setRestarted(next === 'setup');
       game.quit();
     };
-    return <GameScreen game={game} onReplay={start} onQuit={leaveTo('home')} onRestart={leaveTo('setup')} />;
+    return (
+      <AvatarContext value={game.avatars}>
+        <GameScreen game={game} onReplay={start} onQuit={leaveTo('home')} onRestart={leaveTo('setup')} />
+      </AvatarContext>
+    );
   }
   if (screen === 'setup') {
     const back = () => {
@@ -134,8 +139,10 @@ function GameScreen({ game, onReplay, onQuit, onRestart }: LeaveGame & { game: G
     case 'dawn':
       return <Dawn view={view} onNext={leave('dawn')} {...exits} />;
     case 'lastWords':
-      return mine.kind === 'lastWords' ? (
-        <LastWordsScreen key={seat} view={view} seat={seat} mine={mine} reopened={reopened} dispatch={dispatch} {...exits} />
+      return <SpeakerScreen key={seat} view={view} dispatch={dispatch} {...exits} />;
+    case 'successor':
+      return mine.kind === 'successor' ? (
+        <SuccessorScreen view={view} seat={seat} mine={mine} reopened={reopened} dispatch={dispatch} {...exits} />
       ) : null;
     case 'election':
       return <TableVote view={view} dispatch={dispatch} {...exits} />;
@@ -143,6 +150,10 @@ function GameScreen({ game, onReplay, onQuit, onRestart }: LeaveGame & { game: G
     case 'vote':
       // One element for both phases, so that the clock survives the way to the vote and back.
       return <DayScreen key={view.night} view={view} dispatch={dispatch} restored={restored} {...exits} />;
+    case 'gallows':
+      return <TableGallows view={view} dispatch={dispatch} {...exits} />;
+    case 'verdict':
+      return <TableVerdict view={view} dispatch={dispatch} {...exits} />;
     case 'result':
       return <PollResult view={view} onNext={leave('result')} {...exits} />;
     case 'end':

@@ -6,18 +6,28 @@ import type { SeatState } from '../../online/protocol';
 export interface Taps {
   /** Lit names, the newest last. */
   picks: PlayerId[];
+  /** The cell "nobody", for every role. A name switches it off, and it clears the names. */
+  none: boolean;
   /** Each tap on the moon goes to the next victim, then back to nobody. */
   moon: 0 | 1 | 2;
   star: boolean;
   card: 0 | 1 | null;
 }
 
-export const NO_TAPS: Taps = { picks: [], moon: 0, star: false, card: null };
+export const NO_TAPS: Taps = { picks: [], none: false, moon: 0, star: false, card: null };
 
 /** Above `max` the oldest name goes out. */
 export function tapName(taps: Taps, id: PlayerId, max: number): Taps {
   const { picks } = taps;
-  return { ...taps, picks: picks.includes(id) ? picks.filter((other) => other !== id) : [...picks, id].slice(-max) };
+  return {
+    ...taps,
+    none: false,
+    picks: picks.includes(id) ? picks.filter((other) => other !== id) : [...picks, id].slice(-max),
+  };
+}
+
+export function tapNone(taps: Taps): Taps {
+  return { ...taps, picks: [], none: !taps.none };
 }
 
 /** `both`: the room allows two potions in one night. Otherwise one symbol switches the other off, for every role. */
@@ -36,7 +46,7 @@ export function tapCard(taps: Taps, card: 0 | 1): Taps {
 }
 
 export interface TurnReading {
-  /** Null while something the rules require is missing: see `drawChoice`. */
+  /** Null while something the rules require is missing, or a wolf has not picked: see `drawChoice`. */
   choice: NightChoice | null;
   /** Whom the Seer checks on confirming. */
   inspect: PlayerId | null;
@@ -56,7 +66,15 @@ export function readTurn(task: NightTask, taps: Taps | null, stored?: NightChoic
   };
 }
 
-function draft(task: NightTask, { moon, star, card }: Taps, valid: PlayerId[]): NightChoice | null {
+/** Why the newest name cannot be sent. Other roles learn it from their card only. */
+export function refusedPick(task: NightTask, { picks }: Taps): 'self' | 'repeat' | null {
+  if (task.kind !== 'seer' && task.kind !== 'guard' && task.kind !== 'hunter') return null;
+  const newest = picks.at(-1);
+  if (newest === undefined || task.targets.includes(newest) || (task.kind === 'seer' && task.inspected)) return null;
+  return task.kind === 'guard' && newest === task.lastGuarded ? 'repeat' : 'self';
+}
+
+function draft(task: NightTask, { none, moon, star, card }: Taps, valid: PlayerId[]): NightChoice | null {
   const newest = valid.at(-1) ?? null;
   switch (task.kind) {
     case 'idle':
@@ -69,9 +87,11 @@ function draft(task: NightTask, { moon, star, card }: Taps, valid: PlayerId[]): 
       return first === undefined || second === undefined ? null : { kind: 'cupid', pair: [first, second] };
     }
     case 'guard':
-      return { kind: 'guard', target: newest };
+    case 'hunter':
+      return { kind: task.kind, target: newest };
     case 'wolf':
-      return { kind: 'wolf', targets: task.limit === 0 ? [] : valid.slice(-task.limit) };
+      if (task.limit === 0) return { kind: 'wolf', targets: [] };
+      return valid.length > 0 || none ? { kind: 'wolf', targets: valid.slice(-task.limit) } : null;
     case 'witch': {
       const { healable, poisonLeft } = task;
       const heal = moon === 0 ? null : (healable[Math.min(moon, healable.length) - 1] ?? null);
@@ -80,21 +100,21 @@ function draft(task: NightTask, { moon, star, card }: Taps, valid: PlayerId[]): 
   }
 }
 
-/** For a missing choice of Cupid or of a Thief who must swap: random, like the server does when the time is up. */
+/** For a missing choice, like the server does when the time is up: random for Cupid and a Thief who must swap. */
 export function drawChoice(task: NightTask, rng: Rng): NightChoice {
+  if (task.kind === 'wolf') return { kind: 'wolf', targets: [] };
   if (task.kind !== 'cupid') return { kind: 'thief', card: rng() < 0.5 ? 0 : 1 };
   const drawOne = (ids: PlayerId[]) => ids[Math.floor(rng() * ids.length)]!;
   const first = drawOne(task.targets);
   return { kind: 'cupid', pair: [first, drawOne(task.targets.filter((id) => id !== first))] };
 }
 
+type PackVote = NonNullable<SeatState['packVotes']>[number];
+
 export interface PackRow {
   /** Null: no bite. */
   target: PlayerId | null;
-  /** Wolves whose vote the server has. */
-  voters: PlayerId[];
-  /** Own target that is not confirmed yet, so it does not count. */
-  draft: boolean;
+  voters: PackVote[];
   /** Bitten as it stands, or among the tied ones. */
   lead: boolean;
 }
@@ -102,35 +122,37 @@ export interface PackRow {
 export interface PackBoard {
   rows: PackRow[];
   tied: PlayerId[];
-  /** Living mates without a vote. */
+  /** Living mates who have not picked. */
   waiting: PlayerId[];
-  disagree: boolean;
+  /** Everybody points at the same: the pack can confirm. */
+  agreed: boolean;
+  /** How many have confirmed. */
+  sure: number;
 }
 
-export function readPack(
-  votes: NonNullable<SeatState['packVotes']>,
-  aliveMates: PlayerId[],
-  me: PlayerId,
-  myTargets: PlayerId[],
-  limit: number,
-): PackBoard {
-  const { sure, tied } = rankWolfVotes(votes.map(({ targets }) => targets), limit);
-  const voters = new Map<PlayerId | null, PlayerId[]>();
-  for (const { by, targets } of votes) {
-    for (const target of targets.length > 0 ? targets : [null]) voters.set(target, [...(voters.get(target) ?? []), by]);
+/** `mine` may be newer than what the server has. Null: not picked yet. */
+export function readPack(votes: PackVote[], aliveMates: PlayerId[], me: PlayerId, mine: PlayerId[] | null, limit: number): PackBoard {
+  const own = votes.find(({ by }) => by === me);
+  const all = votes.filter(({ by }) => by !== me);
+  if (mine) all.push({ by: me, targets: mine, confirmed: own?.confirmed ?? false });
+  all.sort((a, b) => a.by - b.by);
+  const { sure, tied } = rankWolfVotes(all.map(({ targets }) => targets), limit);
+  const voters = new Map<PlayerId | null, PackVote[]>();
+  for (const vote of all) {
+    for (const target of vote.targets.length > 0 ? vote.targets : [null]) voters.set(target, [...(voters.get(target) ?? []), vote]);
   }
-  for (const target of myTargets) if (!voters.has(target)) voters.set(target, []);
   const rows = [...voters].map(([target, by]) => ({
     target,
     voters: by,
-    draft: target !== null && myTargets.includes(target) && !by.includes(me),
     lead: target !== null && (sure.includes(target) || tied.includes(target)),
   }));
+  const waiting = aliveMates.filter((id) => !votes.some(({ by }) => by === id));
   return {
     rows: rows.sort((a, b) => b.voters.length - a.voters.length),
     tied,
-    waiting: aliveMates.filter((id) => !votes.some(({ by }) => by === id)),
-    disagree: new Set(votes.map(({ targets }) => [...targets].sort((a, b) => a - b).join())).size > 1,
+    waiting,
+    agreed: mine !== null && waiting.length === 0 && new Set(all.map(({ targets }) => [...targets].sort((a, b) => a - b).join())).size === 1,
+    sure: all.filter(({ confirmed }) => confirmed).length,
   };
 }
 

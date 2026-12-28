@@ -1,12 +1,17 @@
 import { useState } from 'react';
-import type { ReactNode } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 import { EXTRA_SECONDS, ROLES, nightDeaths } from '../engine';
-import type { PollResult as Result, PublicPlayer, PublicView } from '../engine';
+import type { PlayerId, PollResult as Result, PublicPlayer, PublicView, Winner } from '../engine';
 import type { Countdown } from '../passplay/useCountdown';
+import { SeatAvatar } from './Avatar';
 import { LogButton } from './InfoSheets';
+import { Logo } from './Logo';
 import { RolesButton } from './RolesSheet';
-import { Heading, Notice, Shell, TimerBar, clockText } from './components';
-import { T, WINNER_TEXT, resultText } from './text';
+import { Heading, Notice, Person, Portrait, Shell, TimerBar, clockText } from './components';
+import { Icon } from './icons';
+import type { IconName } from './icons';
+import { useCue } from './sound';
+import { T, WINNER_STORY, WINNER_TEXT, causeText, mayorLostText, resultText } from './text';
 
 /** Ways out of a running game on this device. */
 export interface LeaveGame {
@@ -77,44 +82,86 @@ export function RoundIntro({ view, onNext, onQuit, onRestart }: PublicProps) {
   );
 }
 
-export function DawnDetails({ view }: { view: PublicView }) {
-  const { kind, deaths } = view.announcement!;
-  const extra = kind === 'extra';
+/** The title is gone, by death or because a revealed Fool may not keep it. */
+export function MayorLost({ view, lost }: { view: PublicView; lost: boolean }) {
+  if (!lost) return null;
+  return <Notice kind="warn">{mayorLostText(view.rules, view.result?.outcome.type === 'foolRevealed')}</Notice>;
+}
+
+/** Between two stamps, and between two cards at the end. */
+const STAMP_GAP_S = 0.5;
+const FLIP_START_S = 0.3;
+const FLIP_GAP_S = 0.18;
+const delay = (seconds: number) => ({ '--delay': `${seconds.toFixed(2)}s` }) as CSSProperties;
+
+/** Shows an animation again. Hidden where animations are off. */
+export function ReplayButton({ label, onReplay }: { label: string; onReplay(): void }) {
   return (
-    <div className="grow center">
-      <Heading>{extra ? T.dawn.extra : T.dawn.heading}</Heading>
-      {deaths.length > 0 ? (
-        <>
-          {!extra && <p>{T.dawn.died}</p>}
-          {deaths.map((id) => (
-            <div key={id} className="big">
-              {view.players[id]!.name}
-            </div>
-          ))}
-          <p className="muted">{T.dawn.secret}</p>
-        </>
-      ) : (
-        <>
-          <div className="big">{T.dawn.peace}</div>
-          <p>{T.dawn.nobody}</p>
-        </>
-      )}
-    </div>
+    <button type="button" className="ghost small replay" onClick={onReplay}>
+      {label}
+    </button>
   );
 }
 
+/** `run`: a new number stamps the dead again. */
+export function DawnDetails({ view, run }: { view: PublicView; run: number }) {
+  const { deaths, mayorLost } = view.announcement!;
+  useCue(deaths.length > 0 ? 'stamp' : null, run);
+  if (deaths.length === 0) {
+    return (
+      <div className="grow center peace">
+        <Heading>{T.dawn.heading}</Heading>
+        <Icon name="moon" />
+        <div className="big">{T.dawn.peace}</div>
+        <p>{T.dawn.nobody}</p>
+      </div>
+    );
+  }
+  return (
+    <>
+      <div className="center">
+        <Heading>{T.dawn.heading}</Heading>
+      </div>
+      {deaths.map((id, i) => (
+        <div key={`${id}-${run}`} className="card corpse" style={delay(i * STAMP_GAP_S)}>
+          <div className="ink" />
+          <SeatAvatar seat={id} />
+          <b>{T.dawn.dead(view.players[id]!.name)}</b>
+          <span className="stamp" aria-hidden="true">
+            {T.dawn.stamp}
+          </span>
+        </div>
+      ))}
+      <p className="muted center">{T.dawn.secret}</p>
+      <MayorLost view={view} lost={mayorLost} />
+    </>
+  );
+}
+
+/** Caption of the button that leaves the dawn. */
+export function afterDawn({ announcement, rules, night }: PublicView): string {
+  const { deaths, mayorLost } = announcement!;
+  if (rules.nightLastWords && deaths.length > 0) return T.dawn.toLastWords;
+  const hasMayorStep = (rules.mayor && night === 1) || (mayorLost && rules.mayorSuccessor);
+  return hasMayorStep ? T.continue : T.dawn.toDiscussion;
+}
+
 export function Dawn({ view, onNext, onQuit, onRestart }: PublicProps) {
-  const { kind, deaths } = view.announcement!;
-  const extra = kind === 'extra';
+  const [run, setRun] = useState(0);
   return (
     <PublicShell
       view={view}
       onQuit={onQuit}
       onRestart={onRestart}
-      title={extra ? T.dawn.extraTitle : T.dawn.title(view.night)}
-      footer={<NextButton label={deaths.length > 0 ? T.dawn.toLastWords : T.continue} onNext={onNext} />}
+      title={T.dawn.title(view.night)}
+      footer={
+        <>
+          {view.announcement!.deaths.length > 0 && <ReplayButton label={T.dawn.replay} onReplay={() => setRun(run + 1)} />}
+          <NextButton label={afterDawn(view)} onNext={onNext} />
+        </>
+      }
     >
-      <DawnDetails view={view} />
+      <DawnDetails view={view} run={run} />
     </PublicShell>
   );
 }
@@ -136,7 +183,11 @@ export function LastNight({ view }: { view: PublicView }) {
   return (
     <div className="card gone">
       <p className="muted">{T.day.lastNight}</p>
-      <p className="names">{deaths.map((id) => view.players[id]!.name).join(', ')}</p>
+      <div className="people">
+        {deaths.map((id) => (
+          <Person key={id} seat={id} name={view.players[id]!.name} />
+        ))}
+      </div>
     </div>
   );
 }
@@ -149,12 +200,15 @@ export function Roster({ view }: { view: PublicView }) {
       <ul className="roster">
         {alive.map((player) => (
           <li key={player.id}>
-            <span>{player.name}</span>
-            {playerTags(player).map((tag) => (
-              <span key={tag} className={tag === T.day.noVoteTag ? 'badge' : 'badge warn'}>
-                {tag}
-              </span>
-            ))}
+            <SeatAvatar seat={player.id} />
+            <div className="who">
+              <span>{player.name}</span>
+              {playerTags(player).map((tag) => (
+                <span key={tag} className={tag === T.day.noVoteTag ? 'badge' : 'badge warn'}>
+                  {tag}
+                </span>
+              ))}
+            </div>
           </li>
         ))}
       </ul>
@@ -222,7 +276,10 @@ export function Discussion({ view, clock, reopened, onNext, onQuit, onRestart }:
 
 /** `blank` adds a row for blank ballots. */
 export function VoteTable({ totals, names, blank = 0 }: { totals: Result['totals']; names: string[]; blank?: number }) {
-  const rows = totals.map(({ id, votes }) => ({ label: names[id]!, votes }));
+  const rows: { label: ReactNode; votes: number }[] = totals.map(({ id, votes }) => ({
+    label: <Person seat={id} name={names[id]!} />,
+    votes,
+  }));
   if (blank > 0) rows.push({ label: T.poll.blankRow, votes: blank });
   if (rows.length === 0) return <Notice>{T.poll.noVotes}</Notice>;
   return (
@@ -245,9 +302,29 @@ export function VoteTable({ totals, names, blank = 0 }: { totals: Result['totals
   );
 }
 
+/** The accused under the gallows. The heading next to it says who it is. */
+export function GallowsArt({ seat }: { seat: PlayerId }) {
+  return (
+    <div className="gallows">
+      <svg className="frame" viewBox="0 0 220 220" aria-hidden="true">
+        <path d="M20 208h180M45 208V20h95M45 62l40-42M138 20v56" />
+      </svg>
+      <SeatAvatar seat={seat} />
+    </div>
+  );
+}
+
+/** Sounds when the fate of an accused is known, not after an election or a tied nomination. */
+export function useResultCue({ outcome }: Result): void {
+  const isFate = outcome.type === 'lynched' || outcome.type === 'spared' || outcome.type === 'foolRevealed';
+  useCue(isFate ? 'verdict' : null);
+}
+
 /** After a table vote: there are no counts to show. */
 export function PollResult({ view, onNext, onQuit, onRestart }: PublicProps) {
   const names = view.players.map((p) => p.name);
+  const result = view.result!;
+  useResultCue(result);
   return (
     <PublicShell
       view={view}
@@ -258,50 +335,70 @@ export function PollResult({ view, onNext, onQuit, onRestart }: PublicProps) {
     >
       <div className="grow center">
         <Heading>{T.poll.resultTitle}</Heading>
+        {'id' in result.outcome && <Portrait seat={result.outcome.id} />}
         <Notice kind="warn">
-          <b>{resultText(view.result!, names)}</b>
+          <b>{resultText(result, names)}</b>
         </Notice>
+        <MayorLost view={view} lost={result.mayorLost} />
       </div>
     </PublicShell>
   );
 }
 
-export function EndDetails({ view }: { view: PublicView }) {
+const WINNER_ART: Record<Winner, { icon: IconName; team: string }> = {
+  village: { icon: 'house', team: 'village' },
+  wolf: { icon: 'wolf', team: 'wolf' },
+  lovers: { icon: 'heart', team: 'third' },
+  tanner: { icon: 'skull', team: 'third' },
+  fool: { icon: 'star', team: 'third' },
+  draw: { icon: 'moon', team: 'third' },
+};
+
+/** `run`: a new number turns the cards over again. */
+export function EndDetails({ view, run }: { view: PublicView; run: number }) {
   const { winner, sideWinners, players } = view.ending!;
   const names = view.players.map((p) => p.name);
+  const { icon, team } = WINNER_ART[winner];
+  useCue('end', run);
   return (
     <>
-      <Heading>{WINNER_TEXT[winner]}</Heading>
+      <div className={`win ${team}`}>
+        <Icon name={icon} />
+        <Heading>{WINNER_TEXT[winner]}</Heading>
+        <p>{WINNER_STORY[winner]}</p>
+      </div>
       {sideWinners.length > 0 && (
         <Notice kind="warn">{T.end.sideWin(sideWinners.map((id) => names[id]).join(', '))}</Notice>
       )}
-      <Notice kind="ok">{T.end.open}</Notice>
-      <table>
-        <thead>
-          <tr>
-            <th>{T.poll.player}</th>
-            <th>{T.end.role}</th>
-            <th>{T.end.status}</th>
-          </tr>
-        </thead>
-        <tbody>
-          {players.map(({ id, dealtRole, role, loverId }) => (
-            <tr key={id}>
-              <td>{names[id]}</td>
-              <td>
+      <p className="muted center">{T.end.open}</p>
+      <div className="reveal">
+        {players.map(({ id, dealtRole, role, loverId, cause, won }, i) => (
+          <div key={`${id}-${run}`} className="flip" style={delay(FLIP_START_S + i * FLIP_GAP_S)}>
+            <div className={`face ${ROLES[role].team} ${won ? 'won' : 'lost'}`}>
+              <SeatAvatar seat={id} />
+              <b>{names[id]}</b>
+              <span className="is">
                 {dealtRole === role ? ROLES[role].name : T.end.changed(ROLES[dealtRole].name, ROLES[role].name)}
                 {loverId !== null && ` · ${T.end.lover}`}
-              </td>
-              <td>{view.players[id]!.alive ? T.end.alive : T.end.dead}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+              </span>
+              {view.players[id]!.alive ? (
+                <span className="badge ok">{T.end.alive}</span>
+              ) : (
+                <span className="badge dead">{cause ? causeText(cause) : T.end.dead}</span>
+              )}
+            </div>
+            <div className="face back" aria-hidden="true">
+              <Logo className="" />
+            </div>
+          </div>
+        ))}
+      </div>
     </>
   );
 }
 
 export function EndScreen({ view, onReplay, onQuit, onRestart }: LeaveGame & { view: PublicView; onReplay(): void }) {
+  const [run, setRun] = useState(0);
   return (
     <PublicShell
       view={view}
@@ -310,15 +407,18 @@ export function EndScreen({ view, onReplay, onQuit, onRestart }: LeaveGame & { v
       title={T.end.title}
       footer={
         <>
-          <LogButton label={T.end.fullLog} {...logProps(view, onQuit)} />
-          <button type="button" className="ghost" onClick={onQuit}>
-            {T.end.home}
-          </button>
+          <ReplayButton label={T.end.flip} onReplay={() => setRun(run + 1)} />
+          <div className="footrow">
+            <LogButton label={T.end.fullLog} {...logProps(view, onQuit)} />
+            <button type="button" className="ghost" onClick={onQuit}>
+              {T.end.home}
+            </button>
+          </div>
           <NextButton label={T.end.replay} onNext={onReplay} />
         </>
       }
     >
-      <EndDetails view={view} />
+      <EndDetails view={view} run={run} />
     </PublicShell>
   );
 }

@@ -3,7 +3,7 @@ import { getAuth } from 'firebase-admin/auth';
 import type { Rng } from '../src/engine';
 import type { ApiReply, RoomError } from '../src/online/protocol';
 import { parseRequest } from './parse';
-import { applyRequest, cleanName, createRoom, randomCode, upgradeRoom } from './room';
+import { applyRequest, cleanName, createRoom, drawAvatar, randomCode, upgradeRoom } from './room';
 import { DatabaseError, firebaseStore } from './store';
 import type { RoomStore } from './store';
 
@@ -34,7 +34,8 @@ export async function handleRequest({ store, now, rng }: Deps, uid: string, body
       if (name === null) return { ok: false, error: 'badName' };
       const code = randomCode(rng);
       const { room, etag } = await store.load(code);
-      if (room || !(await store.save(createRoom(code, uid, name, arrival), etag))) continue;
+      const avatarId = request.avatarId ?? drawAvatar(rng);
+      if (room || !(await store.save(createRoom(code, uid, name, avatarId, arrival), etag))) continue;
       await store.purge(arrival - ROOM_LIFETIME_MS).catch(() => undefined);
       return { ok: true, code };
     }

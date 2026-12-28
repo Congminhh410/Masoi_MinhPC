@@ -5,7 +5,7 @@ import type { Room } from '../server/room';
 import { MAX_PLAYERS, MIN_PLAYERS, ROLE_IDS, defaultRules, defaultTimers } from '../src/engine';
 import type { NightChoice, NightTask, PrivateView, RoleCounts, RoleId } from '../src/engine';
 import { GRACE_MS } from '../src/online/protocol';
-import type { RoomRequest, RoomSettings, RoomView, SeatState } from '../src/online/protocol';
+import type { RoomRequest, RoomSettings, RoomView, SeatAction, SeatState } from '../src/online/protocol';
 import { MemoryStore, seededRng } from './helpers';
 
 const HOST = 'host-uid';
@@ -64,11 +64,11 @@ describe('bots in the lobby', () => {
     expect(await setBots(code, 3, 'outsider')).toBe('notFound');
     expect(await setBots(code, 3)).toBeNull();
     expect(viewOf(code).players).toEqual([
-      { pid: 'p1', name: 'Minh', bot: false },
-      { pid: 'p2', name: 'Lan', bot: false },
-      { pid: 'p3', name: 'Máy 1', bot: true },
-      { pid: 'p4', name: 'Máy 2', bot: true },
-      { pid: 'p5', name: 'Máy 3', bot: true },
+      { pid: 'p1', name: 'Minh', bot: false, avatarId: expect.any(Number) },
+      { pid: 'p2', name: 'Lan', bot: false, avatarId: expect.any(Number) },
+      { pid: 'p3', name: 'Máy 1', bot: true, avatarId: 3 },
+      { pid: 'p4', name: 'Máy 2', bot: true, avatarId: 4 },
+      { pid: 'p5', name: 'Máy 3', bot: true, avatarId: 5 },
     ]);
     const { writes } = store;
     expect(await setBots(code, 3)).toBeNull();
@@ -140,18 +140,78 @@ describe('one bot move', () => {
     expect(witch({ healable: [] }).every(({ heal }) => heal === null)).toBe(true);
   });
 
-  it('never shoots the heir, never votes for the own lover, and is nothing without a turn', () => {
-    const words: PrivateView = { kind: 'lastWords', canShoot: true, targets: [1, 2], namesHeir: true, heirs: [1, 2] };
+  it('names an heir, never votes for the own lover, and is nothing without a turn', () => {
     const ballot: PrivateView = { kind: 'ballot', options: [{ id: 1, isLover: true }, { id: 2, isLover: false }], weight: 1 };
     for (const _ of draws) {
-      const last = botAction(words, rng);
-      if (last?.type !== 'lastWords') throw new Error('no last words');
-      expect(last.heir).not.toBeNull();
-      expect(last.shot).not.toBe(last.heir);
-      expect(botAction({ ...words, canShoot: false }, rng)).toMatchObject({ shot: null });
+      const heir = botAction({ kind: 'successor', heirs: [1, 2] }, rng);
+      expect(heir?.type === 'heir' && [1, 2].includes(heir.target!)).toBe(true);
       expect(botAction(ballot, rng)).not.toMatchObject({ target: 1 });
     }
     expect(botAction({ kind: 'none' }, rng)).toBeNull();
+  });
+
+  it('of the Hunter is anybody he may take along, or nobody', () => {
+    const picks = choices({ kind: 'hunter', targets: [1, 2] }).map((choice) => choice.kind === 'hunter' && choice.target);
+    expect(new Set(picks)).toEqual(new Set([null, 1, 2]));
+  });
+
+  it('is any vote on life or death, but never the death of the own lover', () => {
+    const votes = (canDie: boolean) =>
+      new Set(draws.map(() => {
+        const action = botAction({ kind: 'verdict', canDie, weight: 1 }, rng);
+        return action?.type === 'judge' && action.vote;
+      }));
+    expect(votes(true)).toEqual(new Set(['live', 'die', 'skip']));
+    expect(votes(false)).toEqual(new Set(['live', 'skip']));
+  });
+});
+
+describe('bot wolves', () => {
+  /** The host and the first bots are wolves as in `roles`; everybody else is a villager. */
+  async function dealt(roles: RoleId[], rules = {}): Promise<string> {
+    const code = await create();
+    await setBots(code, 7);
+    const counts = { ...(Object.fromEntries(ROLE_IDS.map((role) => [role, 0])) as RoleCounts), werewolf: 2, villager: 6 };
+    expect(await errorOf(HOST, { op: 'start', code, settings: settings({ counts, rules: { ...defaultRules(), ...rules } }) })).toBeNull();
+    // Deals again at the end of a day: the bots answer with their new roles when the next night starts.
+    const { room, etag } = await store.load(code);
+    room!.game!.players.forEach((player, i) => (player.role = player.dealtRole = roles[i] ?? 'villager'));
+    Object.assign(room!.game!, { phase: 'dawn', announcement: { deaths: [], mayorLost: false }, afterQueue: 'night' });
+    expect(await store.save(room!, etag)).toBe(true);
+    expect(await errorOf(HOST, { op: 'next', code, step: viewOf(code).step })).toBeNull();
+    return code;
+  }
+  const act = (code: string, action: SeatAction) => errorOf(HOST, { op: 'act', code, step: viewOf(code).step, action });
+  const wolf = (targets: number[]): SeatAction => ({ type: 'night', choice: { kind: 'wolf', targets } });
+
+  it('wait for a person in the pack, copy the pick and confirm with it', async () => {
+    const code = await dealt(['werewolf', 'werewolf', 'wolfCub']);
+    expect(roomOf(code).wolfPicks).toEqual({});
+    expect(Object.keys(roomOf(code).drafts)).toEqual(['3', '4', '5', '6', '7']);
+    expect(await act(code, { type: 'wolfPick', targets: [4] })).toBeNull();
+    expect(roomOf(code).wolfPicks).toEqual({ 0: [4], 1: [4], 2: [4] });
+    expect(seatOf(code).packVotes!.map(({ by, confirmed }) => [by, confirmed])).toEqual([[0, false], [1, true], [2, true]]);
+    expect(await act(code, { type: 'wolfPick', targets: [5] })).toBeNull();
+    expect(roomOf(code).wolfPicks).toEqual({ 0: [5], 1: [5], 2: [5] });
+    expect(await act(code, { type: 'wolfPick', targets: null })).toBeNull();
+    expect(roomOf(code).wolfPicks).toEqual({});
+    expect(roomOf(code).drafts[1]).toBeUndefined();
+    // Confirming alone is enough: the pick comes with it.
+    expect(await act(code, wolf([6]))).toBeNull();
+    clock = viewOf(code).deadline! + GRACE_MS + 1;
+    expect(await errorOf(HOST, { op: 'tick', code, step: viewOf(code).step })).toBeNull();
+    expect(viewOf(code).game!.announcement!.deaths).toEqual([6]);
+  });
+
+  it('without a person agree on one choice', async () => {
+    const bitten = new Set<string>();
+    for (let game = 0; game < 20; game++) {
+      const { drafts } = roomOf(await dealt(['villager', 'werewolf', 'wolfCub', 'werewolf']));
+      const picks = [1, 2, 3].map((seat) => JSON.stringify(drafts[seat]));
+      expect(new Set(picks).size).toBe(1);
+      bitten.add(picks[0]!);
+    }
+    expect(bitten.size).toBeGreaterThan(1);
   });
 });
 
@@ -192,7 +252,7 @@ async function playToEnd(bots: number, patch: Partial<RoomSettings>): Promise<Ro
 describe('full games of one person and bots', { timeout: 60_000 }, () => {
   it('reach the end for every group size with the suggested roles', async () => {
     for (let players = MIN_PLAYERS; players <= MAX_PLAYERS; players++) {
-      const rules = { ...defaultRules(), mayor: players % 2 === 0 };
+      const rules = { ...defaultRules(), mayor: players % 2 === 0, nightLastWords: players % 3 === 0, mayorSuccessor: true };
       const dealt = await playToEnd(players - 1, { rules, nightWaitsForAll: players % 4 < 2 });
       expect(dealt).toHaveLength(players);
     }
@@ -211,6 +271,9 @@ describe('full games of one person and bots', { timeout: 60_000 }, () => {
         ...defaultRules(),
         mayor: seed % 2 === 0,
         witchBothPotions: seed % 3 === 0,
+        nightLastWords: seed % 4 === 0,
+        hunterLynch: seed % 3 === 1,
+        mayorSuccessor: seed % 4 > 1,
         tanner: seed % 5 === 0 ? 'end' : 'side',
         wolfWin: seed % 7 === 0 ? 'wipe' : 'parity',
       } as const;

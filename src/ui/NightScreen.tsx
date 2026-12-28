@@ -5,7 +5,7 @@ import { PublicMenu } from './PublicScreens';
 import type { LeaveGame } from './PublicScreens';
 import { RevealScreen } from './RevealScreen';
 import { RolesButton } from './RolesSheet';
-import { DoneButton, Heading, LockScreen, Notice, PlayerGrid, Shell, TimerBar } from './components';
+import { DoneButton, Heading, LockScreen, Notice, PlayerGrid, ScrollList, Shell, TimerBar } from './components';
 import { taskText, useNightPick } from './nightPick';
 import { T, errorText } from './text';
 
@@ -33,6 +33,7 @@ export function NightScreen(props: NightScreenProps) {
     return (
       <LockScreen
         title={title}
+        seat={seat}
         menu={<PublicMenu view={view} onQuit={props.onQuit} onRestart={props.onRestart} />}
         name={name}
         reopened={props.reopened}
@@ -143,13 +144,16 @@ function NightTurn({ view, seat, mine, dispatch, title, initialError, onSubmit }
         </div>
       )}
       {round.kind !== 'thief' && (
-        <PlayerGrid
-          players={view.players}
-          picked={night.picked}
-          onPick={night.pick}
-          isDisabled={night.isDisabled}
-          tag={night.tag}
-        />
+        <ScrollList>
+          <PlayerGrid
+            players={view.players}
+            picked={night.picked}
+            onPick={night.pick}
+            isDisabled={night.isDisabled}
+            // Always a second line: the tags belong to the role, so no row may be higher because of one.
+            tag={(id) => night.tag(id) || '\u00a0'}
+          />
+        </ScrollList>
       )}
       <p className="muted" role="status">
         {left === 0 ? text.timeUp : ''}

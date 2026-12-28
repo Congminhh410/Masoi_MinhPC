@@ -1,6 +1,6 @@
 import { MAX_PLAYERS, ROLE_IDS, defaultRules, defaultTimers } from '../src/engine';
 import type { HouseRules, NightChoice, PlayerId, RoleCounts, Timers } from '../src/engine';
-import { CODE_LENGTH } from '../src/online/protocol';
+import { AVATAR_COUNT, CODE_LENGTH } from '../src/online/protocol';
 import type { RoomRequest, RoomSettings, SeatAction } from '../src/online/protocol';
 
 class BadRequest extends Error {}
@@ -45,6 +45,11 @@ function parseCode(value: unknown): string {
   return code;
 }
 
+function parseBites(value: unknown): PlayerId[] {
+  if (!Array.isArray(value) || value.length > 2) throw new BadRequest();
+  return value.map(player);
+}
+
 function parseChoice(value: unknown): NightChoice {
   const kind = typeof value === 'object' && value !== null ? (value as Fields).kind : undefined;
   switch (kind) {
@@ -60,12 +65,10 @@ function parseChoice(value: unknown): NightChoice {
       return { kind, pair: [player(pair[0]), player(pair[1])] };
     }
     case 'guard':
+    case 'hunter':
       return { kind, target: playerOrNull(fields(value, ['kind', 'target']).target) };
-    case 'wolf': {
-      const { targets } = fields(value, ['kind', 'targets']);
-      if (!Array.isArray(targets) || targets.length > 2) throw new BadRequest();
-      return { kind, targets: targets.map(player) };
-    }
+    case 'wolf':
+      return { kind, targets: parseBites(fields(value, ['kind', 'targets']).targets) };
     case 'witch': {
       const { heal, poison } = fields(value, ['kind', 'heal', 'poison']);
       return { kind, heal: playerOrNull(heal), poison: playerOrNull(poison) };
@@ -82,12 +85,15 @@ function parseAction(value: unknown): SeatAction {
       return { type, target: player(fields(value, ['type', 'target']).target) };
     case 'night':
       return { type, choice: parseChoice(fields(value, ['type', 'choice']).choice) };
-    case 'lastWords': {
-      const { shot, heir } = fields(value, ['type', 'shot', 'heir']);
-      return { type, shot: playerOrNull(shot), heir: playerOrNull(heir) };
+    case 'wolfPick': {
+      const { targets } = fields(value, ['type', 'targets']);
+      return { type, targets: targets === null ? null : parseBites(targets) };
     }
+    case 'heir':
     case 'ballot':
       return { type, target: playerOrNull(fields(value, ['type', 'target']).target) };
+    case 'judge':
+      return { type, vote: oneOf(fields(value, ['type', 'vote']).vote, ['live', 'die', 'skip'] as const) };
     default:
       throw new BadRequest();
   }
@@ -105,6 +111,9 @@ const RULES: { [K in keyof HouseRules]: readonly HouseRules[K][] } = {
   tanner: ['end', 'side'],
   elderArmour: [1, 2],
   hunterAlwaysShoots: [true, false],
+  hunterLynch: [true, false],
+  nightLastWords: [true, false],
+  mayorSuccessor: [true, false],
   wolfWin: ['parity', 'wipe'],
 };
 
@@ -113,10 +122,12 @@ function withOption(options: unknown, key: string): unknown {
   return typeof options === 'object' && options !== null && !Object.hasOwn(options, key) ? { ...options, [key]: false } : options;
 }
 
+const LATER_RULES: (keyof HouseRules)[] = ['mayor', 'hunterLynch', 'nightLastWords', 'mayorSuccessor'];
+
 function parseSettings(value: unknown): RoomSettings {
   const keys = ['counts', 'rules', 'timers', 'wolfTie', 'continueWithoutHost', 'keepAwake', 'nightWaitsForAll'];
   const all = fields(withOption(value, 'nightWaitsForAll'), keys);
-  const rules = fields(withOption(all.rules, 'mayor'), Object.keys(defaultRules()));
+  const rules = fields(LATER_RULES.reduce(withOption, all.rules), Object.keys(defaultRules()));
   for (const [key, allowed] of Object.entries(RULES)) oneOf<unknown>(rules[key], allowed);
   const timers = fields(all.timers, Object.keys(defaultTimers()));
   // The exact limits are checked by `validateSetup`, which can explain them.
@@ -135,6 +146,11 @@ function parseSettings(value: unknown): RoomSettings {
   };
 }
 
+/** An app of an older version sends no avatar. */
+function parseAvatar(value: object): { avatarId?: number } {
+  return 'avatarId' in value ? { avatarId: integer(value.avatarId, 0, AVATAR_COUNT - 1) } : {};
+}
+
 function parse(value: unknown): RoomRequest {
   const op = typeof value === 'object' && value !== null ? (value as Fields).op : undefined;
   const read = (...keys: string[]) => {
@@ -143,11 +159,15 @@ function parse(value: unknown): RoomRequest {
   };
   const step = (all: Fields) => integer(all.step, 0, Number.MAX_SAFE_INTEGER);
   switch (op) {
-    case 'create':
-      return { op, name: text(fields(value, ['op', 'name']).name, 200) };
+    case 'create': {
+      const avatar = parseAvatar(value as object);
+      const all = fields(value, ['op', 'name', ...Object.keys(avatar)]);
+      return { op, name: text(all.name, 200), ...avatar };
+    }
     case 'join': {
-      const all = read('name');
-      return { op, code: all.code, name: text(all.name, 200) };
+      const avatar = parseAvatar(value as object);
+      const all = read('name', ...Object.keys(avatar));
+      return { op, code: all.code, name: text(all.name, 200), ...avatar };
     }
     case 'leave':
       return { op, code: read().code };

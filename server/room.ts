@@ -5,13 +5,16 @@ import {
   createGame,
   defaultRules,
   defaultTimers,
+  isWolfRole,
   privateView,
   publicView,
   resolveWolfVotes,
   suggestRoles,
+  upgradeState,
 } from '../src/engine';
 import type { Action, GameState, NightChoice, NightTask, PlayerId, Rng, SetupError } from '../src/engine';
 import {
+  AVATAR_COUNT,
   CODE_LENGTH,
   GRACE_MS,
   HOST_AWAY_MS,
@@ -20,9 +23,10 @@ import {
   NIGHT_MIN_MS,
   NIGHT_MIN_SPREAD_MS,
   botName,
+  pidAvatar,
 } from '../src/online/protocol';
 import type { ApiError, RoomRequest, RoomSettings, SeatAction } from '../src/online/protocol';
-import { upgradeRules, upgradeSettings } from '../src/online/upgrade';
+import { upgradeSettings } from '../src/online/upgrade';
 import { botAction, drawOne } from './bots';
 
 /** Plain JSON. The whole room is only ever read by the server. */
@@ -30,7 +34,7 @@ export interface Room {
   code: string;
   createdAt: number;
   /** The first one is the host. The order becomes the seat order. The server plays for a `bot`. */
-  players: { uid: string; pid: string; name: string; bot: boolean }[];
+  players: { uid: string; pid: string; name: string; bot: boolean; avatarId: number }[];
   nextPid: number;
   kicked: string[];
   settings: RoomSettings;
@@ -42,8 +46,10 @@ export interface Room {
   pausedAt: number | null;
   /** Night only: the step may not end early before. No client may see it before everybody has confirmed. */
   advanceFrom: number | null;
-  /** Night and last-words choices by seat. The engine gets them at the deadline. */
+  /** Confirmed night choices by seat. The engine gets them at the deadline. */
   drafts: Record<PlayerId, SeatAction>;
+  /** What the living wolves point at in this step, confirmed or not. A wolf who has not picked is missing. */
+  wolfPicks: Record<PlayerId, PlayerId[]>;
 }
 
 export interface RoomContext {
@@ -67,6 +73,8 @@ export function randomCode(rng: Rng): string {
   return Array.from({ length: CODE_LENGTH }, () => CODE_CHARS[Math.floor(rng() * CODE_CHARS.length)]).join('');
 }
 
+export const drawAvatar = (rng: Rng): number => Math.floor(rng() * AVATAR_COUNT);
+
 function defaultSettings(): RoomSettings {
   return {
     counts: null,
@@ -88,11 +96,11 @@ export function cleanName(raw: string): string | null {
 /** Same comparison as `validateSetup`. */
 const nameKey = (name: string) => name.normalize('NFC').toLowerCase();
 
-export function createRoom(code: string, uid: string, name: string, now: number): Room {
+export function createRoom(code: string, uid: string, name: string, avatarId: number, now: number): Room {
   return {
     code,
     createdAt: now,
-    players: [{ uid, pid: 'p1', name, bot: false }],
+    players: [{ uid, pid: 'p1', name, bot: false, avatarId }],
     nextPid: 2,
     kicked: [],
     settings: defaultSettings(),
@@ -104,25 +112,53 @@ export function createRoom(code: string, uid: string, name: string, now: number)
     pausedAt: null,
     advanceFrom: null,
     drafts: {},
+    wolfPicks: {},
   };
+}
+
+/** Last words used to be a private turn, and the Hunter idle at night. */
+function upgradeDrafts(drafts: Room['drafts'], game: GameState | null): Room['drafts'] {
+  const kept = Object.entries(drafts).filter(([, draft]) => (draft.type as string) !== 'lastWords');
+  return Object.fromEntries(
+    kept.map(([seat, draft]): [string, SeatAction] => {
+      const view = draft.type === 'night' && draft.choice.kind === 'idle' ? privateView(game!, Number(seat)) : null;
+      const missed = view?.kind === 'night' && view.task.kind === 'hunter';
+      return [seat, missed ? { type: 'night', choice: { kind: 'hunter', target: null } } : draft];
+    }),
+  );
+}
+
+function confirmedPicks(drafts: Room['drafts']): Room['wolfPicks'] {
+  return Object.fromEntries(
+    Object.entries(drafts).flatMap(([seat, draft]) =>
+      draft.type === 'night' && draft.choice.kind === 'wolf' ? [[seat, draft.choice.targets]] : [],
+    ),
+  );
 }
 
 /** Rooms live for a day: fills what a room stored by an older version lacks. */
 export function upgradeRoom(room: Room): Room {
-  const { settings, game, stepStartedAt, pausedLeft } = room;
-  const running = game !== null;
+  const { settings, stepStartedAt, pausedLeft } = room;
+  const game = room.game && upgradeState(room.game);
+  const drafts = upgradeDrafts(room.drafts, game);
   return {
     ...room,
-    players: room.players.map((player) => ({ ...player, bot: player.bot ?? false })),
-    settings: upgradeSettings(settings, running),
-    game: game && { ...game, config: { ...game.config, rules: upgradeRules(game.config.rules, running) } },
+    players: room.players.map((player) => ({
+      ...player,
+      bot: player.bot ?? false,
+      avatarId: player.avatarId ?? pidAvatar(player.pid),
+    })),
+    settings: upgradeSettings(settings, game !== null),
+    game,
+    drafts,
+    wolfPicks: room.wolfPicks ?? confirmedPicks(drafts),
     pausedAt: room.pausedAt ?? (pausedLeft === null ? null : stepStartedAt),
     advanceFrom:
       room.advanceFrom ?? (game?.phase === 'night' ? stepStartedAt + NIGHT_MIN_MAX_MS : null),
   };
 }
 
-function join(room: Room, uid: string, rawName: string): RoomResult {
+function join(room: Room, uid: string, rawName: string, avatarId: number): RoomResult {
   if (room.players.some((player) => player.uid === uid)) return done(room);
   if (room.game) return fail('started');
   const name = cleanName(rawName);
@@ -131,7 +167,7 @@ function join(room: Room, uid: string, rawName: string): RoomResult {
   if (room.players.some((player) => nameKey(player.name) === nameKey(name))) return fail('nameTaken');
   return done({
     ...room,
-    players: [...room.players, { uid, pid: `p${room.nextPid}`, name, bot: false }],
+    players: [...room.players, { uid, pid: `p${room.nextPid}`, name, bot: false, avatarId }],
     nextPid: room.nextPid + 1,
     kicked: room.kicked.filter((other) => other !== uid),
   });
@@ -149,7 +185,7 @@ function setBots(room: Room, count: number): RoomResult {
     const name = botName(n);
     if (players.some((player) => nameKey(player.name) === nameKey(name))) continue;
     const pid = `p${nextPid++}`;
-    players.push({ uid: `bot:${pid}`, pid, name, bot: true });
+    players.push({ uid: `bot:${pid}`, pid, name, bot: true, avatarId: pidAvatar(pid) });
   }
   return done({ ...room, players, nextPid });
 }
@@ -160,9 +196,12 @@ function stepSeconds(game: GameState): number | null {
   switch (game.phase) {
     case 'night':
     case 'lastWords':
+    case 'successor':
+    case 'gallows':
       return night;
     case 'election':
     case 'vote':
+    case 'verdict':
       return vote;
     case 'discussion':
       return discussion;
@@ -176,17 +215,61 @@ function waitsForAll(room: Room, game: GameState): boolean {
   return game.phase === 'night' && room.settings.nightWaitsForAll;
 }
 
-/** The bots answer the moment a step begins, from what their seats may see. Their ballots may close a poll. */
+const livingWolves = (game: GameState): PlayerId[] =>
+  game.players.filter((player) => player.alive && isWolfRole(player.role)).map((player) => player.id);
+
+const samePick = (a: PlayerId[], b: PlayerId[]) => a.length === b.length && a.every((id) => b.includes(id));
+
+/** The whole pack points at `targets`. */
+function packAgrees(room: Room, game: GameState, targets: PlayerId[]): boolean {
+  return livingWolves(game).every((id) => room.wolfPicks[id] !== undefined && samePick(room.wolfPicks[id], targets));
+}
+
+/**
+ * Stores what a wolf points at. A change takes back every confirmation of the pack. The bots follow the last
+ * person who picked, and confirm as soon as the pack agrees.
+ */
+function pickBites(room: Room, game: GameState, seat: PlayerId, targets: PlayerId[] | null): Room {
+  const old = room.wolfPicks[seat];
+  if (targets === null ? old === undefined : old !== undefined && samePick(old, targets)) return room;
+  const pack = livingWolves(game);
+  const bots = pack.filter((id) => room.players[id]!.bot);
+  const wolfPicks = { ...room.wolfPicks };
+  for (const id of [seat, ...bots]) {
+    if (targets === null) delete wolfPicks[id];
+    else wolfPicks[id] = targets;
+  }
+  const drafts = { ...room.drafts };
+  for (const id of pack) delete drafts[id];
+  const picked = { ...room, wolfPicks, drafts };
+  if (targets !== null && packAgrees(picked, game, targets)) {
+    for (const id of bots) drafts[id] = { type: 'night', choice: { kind: 'wolf', targets } };
+  }
+  return picked;
+}
+
+/** The bots answer the moment a step begins, from what their seats may see. Their answer may end the step. */
 function playBots(room: Room, game: GameState, rng: Rng): Pick<Room, 'drafts'> & { game: GameState } {
   const drafts: Room['drafts'] = {};
+  const pack = game.phase === 'night' ? livingWolves(game) : [];
+  // With a person in the pack its bots wait for the pick of that person, see `pickBites`.
+  const packWaits = game.biteLimit > 0 && pack.some((id) => !room.players[id]!.bot);
+  let bites: SeatAction | null = null;
   room.players.forEach(({ bot }, seat) => {
     if (!bot || (game.phase === 'night' && !game.players[seat]!.alive)) return;
+    const view = privateView(game, seat);
+    if (view.kind === 'night' && view.task.kind === 'wolf') {
+      if (packWaits) return;
+      bites ??= botAction(view, rng)!;
+      drafts[seat] = bites;
+      return;
+    }
     let action = botAction(privateView(game, seat), rng);
     if (action?.type === 'inspect') {
       game = must(game, { ...action, actorId: seat }, rng);
       action = botAction(privateView(game, seat), rng);
     }
-    if (action?.type === 'ballot') game = must(game, { ...action, actorId: seat }, rng);
+    if (action?.type === 'ballot' || action?.type === 'judge' || action?.type === 'heir') game = must(game, { ...action, actorId: seat }, rng);
     else if (action) drafts[seat] = action;
   });
   return { game, drafts };
@@ -205,6 +288,7 @@ function advance(room: Room, begun: GameState, { now, rng }: RoomContext): Room 
     pausedAt: null,
     advanceFrom: game.phase === 'night' ? now + NIGHT_MIN_MS + Math.floor(rng() * NIGHT_MIN_SPREAD_MS) : null,
     drafts,
+    wolfPicks: {},
   };
 }
 
@@ -220,6 +304,7 @@ function restart(room: Room, now: number): RoomResult {
     pausedAt: null,
     advanceFrom: null,
     drafts: {},
+    wolfPicks: {},
   });
 }
 
@@ -244,21 +329,37 @@ function submit(room: Room, game: GameState, seat: PlayerId, action: SeatAction,
   if (room.deadline === null ? !waiting : ctx.now > room.deadline + GRACE_MS) return fail('staleStep');
   // The dead only watch the night.
   if (game.phase === 'night' && !game.players[seat]!.alive) return fail('wrongActor');
+  if (action.type === 'wolfPick') {
+    // An empty pick is always legal, so this also checks the phase and the role.
+    const choice: NightChoice = { kind: 'wolf', targets: action.targets ?? [] };
+    const allowed = applyAction(game, { type: 'night', actorId: seat, choice }, ctx.rng);
+    if (!allowed.ok) return fail(allowed.error);
+    // Nothing to agree on when the pack cannot bite.
+    return done(game.biteLimit === 0 ? room : pickBites(room, game, seat, action.targets));
+  }
   const result = applyAction(game, { ...action, actorId: seat }, ctx.rng);
   if (!result.ok) return fail(result.error);
 
   switch (action.type) {
-    case 'night':
-    case 'lastWords': {
+    case 'night': {
+      const { choice } = action;
+      let base = room;
+      if (choice.kind === 'wolf' && game.biteLimit > 0) {
+        base = pickBites(room, game, seat, choice.targets);
+        if (!packAgrees(base, game, choice.targets)) return fail('packDisagrees');
+      }
       // Only a dry run: the choice may change until the step ends.
-      const stored = { ...room, drafts: { ...room.drafts, [seat]: action } };
+      const stored = { ...base, drafts: { ...base.drafts, [seat]: action } };
       return done(waiting && canLeaveNight(stored, game, ctx.now) ? endStep(stored, game, ctx) : stored);
     }
     case 'inspect':
       return done({ ...room, game: result.state });
     case 'ballot':
+    case 'judge':
+    case 'heir':
+      // The last vote closes the step.
       return done(
-        result.state.phase === 'result' ? advance(room, result.state, ctx) : { ...room, game: result.state },
+        result.state.phase !== game.phase ? advance(room, result.state, ctx) : { ...room, game: result.state },
       );
   }
 }
@@ -275,7 +376,8 @@ function defaultChoice(task: NightTask, rng: Rng): NightChoice {
       return { kind: 'cupid', pair: [first, drawOne(task.targets.filter((id) => id !== first), rng)] };
     }
     case 'guard':
-      return { kind: 'guard', target: null };
+    case 'hunter':
+      return { kind: task.kind, target: null };
     case 'wolf':
       return { kind: 'wolf', targets: [] };
     case 'witch':
@@ -299,6 +401,8 @@ function endNightRound(room: Room, game: GameState, rng: Rng): GameState {
     if (draft?.type === 'night') return draft.choice;
     const view = privateView(game, id);
     if (view.kind !== 'night') throw new Error('No night turn');
+    // A pick that was not confirmed counts as a vote.
+    if (view.task.kind === 'wolf') return { kind: 'wolf' as const, targets: room.wolfPicks[id] ?? [] };
     return defaultChoice(view.task, rng);
   });
   const votes = choices.flatMap((choice) => (choice.kind === 'wolf' ? [choice.targets] : []));
@@ -310,33 +414,30 @@ function endNightRound(room: Room, game: GameState, rng: Rng): GameState {
   );
 }
 
-/** Ends the turn of a speaker who sent nothing: no shot, and a random heir when one is required. */
-function endSilentTurn(game: GameState, rng: Rng): GameState {
-  const actorId = game.queue[0]!.id;
-  const view = privateView(game, actorId);
-  if (view.kind !== 'lastWords') throw new Error('No last-words turn');
-  const heir = view.heirs.length > 0 ? drawOne(view.heirs, rng) : null;
-  return must(game, { type: 'lastWords', actorId, shot: null, heir }, rng);
-}
-
 /** What happens when the time is up, or when the host ends the step. */
 function timeUp(room: Room, game: GameState, rng: Rng): GameState {
   switch (game.phase) {
     case 'night':
       return endNightRound(room, game, rng);
-    case 'lastWords': {
-      const actorId = game.queue[0]!.id;
-      const draft = room.drafts[actorId];
-      return draft ? must(game, { ...draft, actorId }, rng) : endSilentTurn(game, rng);
-    }
+    case 'successor':
+      return must(game, { type: 'heir', actorId: game.heirFrom!, target: null }, rng);
     case 'election':
     case 'vote':
       return publicView(game).waitingFor.reduce(
         (state, actorId) => must(state, { type: 'ballot', actorId, target: null }, rng),
         game,
       );
+    case 'verdict':
+      return publicView(game).waitingFor.reduce(
+        (state, actorId) => must(state, { type: 'judge', actorId, vote: 'skip' }, rng),
+        game,
+      );
+    case 'lastWords':
+    case 'discussion':
+    case 'gallows':
+      return must(game, { type: 'continue', actorId: 0, from: game.phase }, rng);
     default:
-      return must(game, { type: 'continue', actorId: 0, from: 'discussion' }, rng);
+      throw new Error(`No end of time in ${game.phase}`);
   }
 }
 
@@ -420,8 +521,11 @@ function skip(room: Room, game: GameState, isHost: boolean, ctx: RoomContext): R
       if (waiting ? ctx.now < room.advanceFrom! : !canLeaveNight(room, game, ctx.now)) return fail('tooEarly');
       break;
     case 'lastWords':
+    case 'successor':
     case 'election':
     case 'vote':
+    case 'gallows':
+    case 'verdict':
       break;
     default:
       return fail('wrongPhase');
@@ -436,7 +540,7 @@ export function applyRequest(
   request: Exclude<RoomRequest, { op: 'create' }>,
   ctx: RoomContext,
 ): RoomResult {
-  if (request.op === 'join') return join(room, uid, request.name);
+  if (request.op === 'join') return join(room, uid, request.name, request.avatarId ?? drawAvatar(ctx.rng));
 
   const seat = room.players.findIndex((player) => player.uid === uid);
   // Outsiders learn nothing about the room.

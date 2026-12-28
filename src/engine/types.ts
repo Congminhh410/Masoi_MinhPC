@@ -23,7 +23,7 @@ export type RoleId =
 
 export type Team = 'village' | 'wolf' | 'third' | 'special';
 
-export type ActionType = 'none' | 'pickOne' | 'pickTwo' | 'pickCard' | 'potions' | 'onDeath';
+export type ActionType = 'none' | 'pickOne' | 'pickTwo' | 'pickCard' | 'potions';
 
 export interface RoleDef {
   id: RoleId;
@@ -56,8 +56,14 @@ export interface HouseRules {
   fool: 'noVote' | 'noMayor' | 'win';
   tanner: 'end' | 'side';
   elderArmour: 1 | 2;
-  /** The Hunter also shoots when killed by poison or by following a lover. */
+  /** The Hunter also takes the picked player along when killed by poison or by following a lover. */
   hunterAlwaysShoots: boolean;
+  /** The Hunter also takes the player picked last night along when he dies by day. */
+  hunterLynch: boolean;
+  /** Players who died at night speak before the day starts. */
+  nightLastWords: boolean;
+  /** A Mayor who loses the title names the next one. Off: the title is gone. */
+  mayorSuccessor: boolean;
   /** parity: wolves >= everyone else. wipe: no village-team player left. */
   wolfWin: 'parity' | 'wipe';
 }
@@ -92,17 +98,25 @@ export type SetupError =
 
 export type Phase =
   | 'night'
-  /** Public death announcement: at dawn, and again for deaths caused by last words. */
+  /** Public death announcement. */
   | 'dawn'
+  /** A player who died at night speaks. */
   | 'lastWords'
+  /** The former Mayor names the next one. */
+  | 'successor'
   | 'election'
   | 'discussion'
+  /** Nominates one player for the gallows. */
   | 'vote'
+  /** The accused speaks. */
+  | 'gallows'
+  /** Live or die for the accused. */
+  | 'verdict'
   | 'result'
   | 'end';
 
 export type NightRound = 'thief' | 'cupid' | 'main' | 'witch';
-export type NightJob = 'idle' | 'thief' | 'cupid' | 'guard' | 'wolf' | 'seer' | 'witch';
+export type NightJob = 'idle' | 'thief' | 'cupid' | 'guard' | 'wolf' | 'seer' | 'hunter' | 'witch';
 export type DeathCause = 'wolf' | 'poison' | 'lover' | 'shot' | 'lynch';
 export type Winner = 'tanner' | 'fool' | 'lovers' | 'village' | 'wolf' | 'draw';
 
@@ -127,14 +141,9 @@ export interface NightData {
   guard: PlayerId | null;
   bites: PlayerId[];
   inspected: PlayerId | null;
+  hunter: PlayerId | null;
   heal: PlayerId | null;
   poison: PlayerId | null;
-}
-
-export interface LastWordsTurn {
-  id: PlayerId;
-  /** demoted: a living Fool who must hand over the Mayor title. */
-  cause: DeathCause | 'demoted';
 }
 
 export interface Poll {
@@ -144,17 +153,34 @@ export interface Poll {
   ballots: { by: PlayerId; to: PlayerId | null }[];
 }
 
+export type JudgeVote = 'live' | 'die' | 'skip';
+
+/** The nominated player, until the village decided on life or death. */
+export interface Trial {
+  id: PlayerId;
+  /** Of the nomination. */
+  totals: PollResult['totals'];
+  voters: PlayerId[];
+  votes: { by: PlayerId; vote: JudgeVote }[];
+}
+
 export type PollOutcome =
   | { type: 'revote' }
   | { type: 'mayor'; id: PlayerId; random: boolean }
+  | { type: 'heir'; id: PlayerId; random: boolean }
   | { type: 'nobody'; reason: 'tie' | 'blank' | 'agreed' }
   | { type: 'lynched'; id: PlayerId; deaths: PlayerId[] }
+  | { type: 'spared'; id: PlayerId }
   | { type: 'foolRevealed'; id: PlayerId; losesVote: boolean };
 
 export interface PollResult {
-  kind: 'election' | 'lynch';
+  kind: 'election' | 'lynch' | 'succession';
   totals: { id: PlayerId; votes: number }[];
   outcome: PollOutcome;
+  /** Who voted what on life or death. null: no such vote, or the table decided by hand. */
+  verdict: { live: PlayerId[]; die: PlayerId[]; skip: PlayerId[]; liveVotes: number; dieVotes: number } | null;
+  /** The Mayor died, or is a Fool who lost the vote. */
+  mayorLost: boolean;
 }
 
 export type LogKey =
@@ -184,6 +210,8 @@ export type LogKey =
   | 'mayorRevote'
   | 'mayorNamed'
   | 'mayorNone'
+  | 'accused'
+  | 'spared'
   | 'lynched'
   | 'nobodyLynched'
   | 'foolRevealed'
@@ -197,8 +225,9 @@ export interface LogEntry {
 }
 
 export interface Announcement {
-  kind: 'dawn' | 'extra';
   deaths: PlayerId[];
+  /** The Mayor is among them. */
+  mayorLost: boolean;
 }
 
 /** Plain JSON data only, so that it can be cloned and later sent or stored. */
@@ -210,25 +239,31 @@ export interface GameState {
   players: Player[];
   spares: RoleId[];
   mayorId: PlayerId | null;
+  /** First day on which the vote of the Mayor counts twice. */
+  mayorSince: number;
+  /** The former Mayor who still has to name the next one. */
+  heirFrom: PlayerId | null;
   healLeft: boolean;
   poisonLeft: boolean;
   lastGuarded: PlayerId | null;
   rounds: NightRound[];
   roundIndex: number;
   nightData: NightData;
+  /** Whom the Hunter takes along: picked in the last finished night, valid until the next one ends. */
+  hunterPick: PlayerId | null;
   /** How many players the wolves may bite this night. */
   biteLimit: 0 | 1 | 2;
   /** Deaths since the last night started that change the next one: Wolf Cub, Diseased, Seer. */
   pending: { double: boolean; blocked: boolean; seerDied: boolean };
   /** Players who finished the current night round. */
   submitted: PlayerId[];
-  queue: LastWordsTurn[];
-  /** Dead players whose death was not announced yet. */
-  unannounced: PlayerId[];
+  /** Players who still have to say their last words, by seat. */
+  queue: PlayerId[];
   announcement: Announcement | null;
-  /** What follows once the last-words queue is empty. */
+  /** What follows once nobody has to speak or to name a Mayor. */
   afterQueue: 'day' | 'night';
   poll: Poll | null;
+  trial: Trial | null;
   result: PollResult | null;
   instantWinner: 'tanner' | 'fool' | null;
   sideWinners: PlayerId[];
@@ -243,20 +278,25 @@ export type NightChoice =
   | { kind: 'guard'; target: PlayerId | null }
   | { kind: 'wolf'; targets: PlayerId[] }
   | { kind: 'seer' }
+  | { kind: 'hunter'; target: PlayerId | null }
   | { kind: 'witch'; heal: PlayerId | null; poison: PlayerId | null };
 
 export type Action =
   /** Seer check: the answer appears in the private view before the turn is submitted. */
   | { type: 'inspect'; actorId: PlayerId; target: PlayerId }
   | { type: 'night'; actorId: PlayerId; choice: NightChoice }
-  | { type: 'lastWords'; actorId: PlayerId; shot: PlayerId | null; heir: PlayerId | null }
+  /** The former Mayor names the next one. null: the app draws. */
+  | { type: 'heir'; actorId: PlayerId; target: PlayerId | null }
   | { type: 'ballot'; actorId: PlayerId; target: PlayerId | null }
   /** Closes the open poll with the choice of the whole table. null: nobody is lynched. */
   | { type: 'decide'; actorId: PlayerId; target: PlayerId | null }
+  | { type: 'judge'; actorId: PlayerId; vote: JudgeVote }
+  /** Closes the verdict with the choice of the whole table. */
+  | { type: 'sentence'; actorId: PlayerId; hang: boolean }
   /** Goes back from an untouched lynch vote to the discussion. */
   | { type: 'reopen'; actorId: PlayerId }
   /** Leaves a public screen. `from` makes a double tap or a late timer harmless. */
-  | { type: 'continue'; actorId: PlayerId; from: 'dawn' | 'discussion' | 'result' };
+  | { type: 'continue'; actorId: PlayerId; from: 'dawn' | 'lastWords' | 'discussion' | 'gallows' | 'result' };
 
 export type ActionError =
   | 'wrongPhase'
@@ -264,6 +304,7 @@ export type ActionError =
   | 'alreadySubmitted'
   | 'wrongAction'
   | 'badTarget'
+  | 'selfTarget'
   | 'guardSelf'
   | 'guardRepeat'
   | 'alreadyInspected'
@@ -274,8 +315,6 @@ export type ActionError =
   | 'noVictim'
   | 'selfHeal'
   | 'onePotion'
-  | 'cannotShoot'
-  | 'heirRequired'
   | 'loverVote';
 
 export type ActionResult = { ok: true; state: GameState } | { ok: false; error: ActionError };

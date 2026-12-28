@@ -1,4 +1,5 @@
 import type { OfflineStatus } from '../pwa';
+import { Logo } from './Logo';
 import { WikiButton } from './InfoSheets';
 import { Heading, Notice, Shell } from './components';
 import { T } from './text';
@@ -32,7 +33,10 @@ export function HomeScreen({ offline, onNewGame, onBack }: HomeScreenProps) {
       }
     >
       <div className="grow center">
-        <Heading>{T.appName}</Heading>
+        <Logo className="hero" />
+        <Heading>
+          <span className="wordmark">{T.appName}</span>
+        </Heading>
         <p className="muted">{T.home.intro}</p>
         {!onBack && <Notice kind="warn">{T.online.notConfigured}</Notice>}
         <div role="status">

@@ -1,6 +1,6 @@
-import { killPlayers, publishDeaths } from './deaths';
+import { bySeat, killPlayers, loseTitle } from './deaths';
 import { addLog, playerOf } from './state';
-import type { ActionError, GameState, PlayerId, PollOutcome, PollResult, Rng } from './types';
+import type { ActionError, GameState, JudgeVote, PlayerId, PollOutcome, PollResult, Rng } from './types';
 
 export function startPoll(state: GameState, kind: 'election' | 'lynch', candidates?: PlayerId[]): void {
   const alive = state.players.filter((p) => p.alive);
@@ -13,6 +13,11 @@ export function startPoll(state: GameState, kind: 'election' | 'lynch', candidat
     voters: alive.filter((p) => kind === 'election' || p.canVote).map((p) => p.id),
     ballots: [],
   };
+}
+
+/** A new Mayor who was named by the last one has the double vote from the next round on. */
+export function voteWeight(state: GameState, id: PlayerId): 1 | 2 {
+  return id === state.mayorId && state.night >= state.mayorSince ? 2 : 1;
 }
 
 /** Lovers may not lynch each other, but may vote for each other as Mayor. */
@@ -51,7 +56,7 @@ function closePoll(state: GameState, rng: Rng): void {
   const votes = new Map<PlayerId, number>();
   for (const { by, to } of state.poll!.ballots) {
     if (to === null) continue;
-    const weight = state.phase === 'vote' && by === state.mayorId ? 2 : 1;
+    const weight = state.phase === 'vote' ? voteWeight(state, by) : 1;
     votes.set(to, (votes.get(to) ?? 0) + weight);
   }
   const totals = [...votes].map(([id, count]) => ({ id, votes: count })).sort((a, b) => b.votes - a.votes || a.id - b.id);
@@ -67,10 +72,17 @@ function endPoll(
   none: 'blank' | 'agreed',
   rng: Rng,
 ): void {
-  const kind = state.phase === 'election' ? 'election' : 'lynch';
-  const outcome = kind === 'election' ? electMayor(state, leaders, rng) : lynch(state, leaders, none);
+  if (state.phase === 'election') {
+    const outcome = electMayor(state, leaders, rng);
+    showResult(state, { kind: 'election', totals, outcome, verdict: null, mayorLost: false });
+  } else {
+    nominate(state, totals, leaders, none);
+  }
+}
+
+function showResult(state: GameState, result: PollResult): void {
   state.phase = 'result';
-  state.result = { kind, totals, outcome };
+  state.result = result;
 }
 
 function electMayor(state: GameState, leaders: PlayerId[], rng: Rng): PollOutcome {
@@ -84,36 +96,92 @@ function electMayor(state: GameState, leaders: PlayerId[], rng: Rng): PollOutcom
   const random = leaders.length !== 1;
   const id = tied[random ? Math.floor(rng() * tied.length) : 0]!;
   state.mayorId = id;
+  state.mayorSince = state.night;
   addLog(state, 'mayorElected', { id, random });
   return { type: 'mayor', id, random };
 }
 
-function lynch(state: GameState, leaders: PlayerId[], none: 'blank' | 'agreed'): PollOutcome {
-  const { rules } = state.config;
-  const day = state.night;
+/** One leader goes to the gallows. Without one the day ends here. */
+function nominate(state: GameState, totals: PollResult['totals'], leaders: PlayerId[], none: 'blank' | 'agreed'): void {
   state.afterQueue = 'night';
   if (leaders.length !== 1) {
     const reason = leaders.length > 1 ? 'tie' : none;
-    addLog(state, 'nobodyLynched', { day, reason });
-    return { type: 'nobody', reason };
+    addLog(state, 'nobodyLynched', { day: state.night, reason });
+    showResult(state, { kind: 'lynch', totals, outcome: { type: 'nobody', reason }, verdict: null, mayorLost: false });
+    return;
   }
+  const id = leaders[0]!;
+  state.phase = 'gallows';
+  state.trial = { id, totals, voters: [], votes: [] };
+  addLog(state, 'accused', { day: state.night, id });
+}
 
-  const player = playerOf(state, leaders[0]!);
-  const { id } = player;
+export function startVerdict(state: GameState): void {
+  state.phase = 'verdict';
+  state.trial!.voters = state.players.filter((p) => p.alive && p.canVote).map((p) => p.id);
+}
+
+/** A lover of the accused may not vote for the death. */
+export function canCondemn(state: GameState, voter: PlayerId): boolean {
+  return playerOf(state, voter).loverId !== state.trial!.id;
+}
+
+export function submitJudgement(state: GameState, actorId: PlayerId, vote: JudgeVote): ActionError | null {
+  const { voters, votes } = state.trial!;
+  if (!voters.includes(actorId)) return 'wrongActor';
+  if (votes.some((entry) => entry.by === actorId)) return 'alreadySubmitted';
+  if (vote === 'die' && !canCondemn(state, actorId)) return 'loverVote';
+  votes.push({ by: actorId, vote });
+  if (votes.length === voters.length) closeVerdict(state);
+  return null;
+}
+
+function closeVerdict(state: GameState): void {
+  // By seat: the order of the votes is nobody's business.
+  const votes = [...state.trial!.votes].sort((a, b) => a.by - b.by);
+  const group = (vote: JudgeVote) => votes.filter((entry) => entry.vote === vote).map((entry) => entry.by);
+  const weigh = (ids: PlayerId[]) => ids.reduce((sum, id) => sum + voteWeight(state, id), 0);
+  const live = group('live');
+  const die = group('die');
+  const liveVotes = weigh(live);
+  const dieVotes = weigh(die);
+  endTrial(state, dieVotes > liveVotes, { live, die, skip: group('skip'), liveVotes, dieVotes });
+}
+
+/** The table voted by hand: only the decision, so nobody's vote is known. */
+export function sentence(state: GameState, hang: boolean): ActionError | null {
+  if (state.trial!.votes.length > 0) return 'alreadySubmitted';
+  endTrial(state, hang, null);
+  return null;
+}
+
+function endTrial(state: GameState, hang: boolean, verdict: PollResult['verdict']): void {
+  const { id, totals } = state.trial!;
+  const outcome = hang ? execute(state, id) : spare(state, id);
+  showResult(state, { kind: 'lynch', totals, outcome, verdict, mayorLost: loseTitle(state) });
+}
+
+function spare(state: GameState, id: PlayerId): PollOutcome {
+  addLog(state, 'spared', { day: state.night, id });
+  return { type: 'spared', id };
+}
+
+function execute(state: GameState, id: PlayerId): PollOutcome {
+  const { rules } = state.config;
+  const day = state.night;
+  const player = playerOf(state, id);
   if (player.role === 'fool' && !player.revealed && rules.fool !== 'win') {
     const losesVote = rules.fool === 'noVote';
     player.revealed = true;
-    if (losesVote) {
-      player.canVote = false;
-      if (state.mayorId === id) state.queue.push({ id, cause: 'demoted' });
-    }
+    if (losesVote) player.canVote = false;
     addLog(state, 'foolRevealed', { id, losesVote });
     return { type: 'foolRevealed', id, losesVote };
   }
 
   if ((player.role === 'fool' && rules.fool === 'win') || (player.role === 'tanner' && rules.tanner === 'end')) {
-    // The game is over: no lover follows and nobody gets last words.
+    // The game is over: nobody follows.
     player.alive = false;
+    addLog(state, 'died', { id, cause: 'lynch' }, 'secret');
     state.instantWinner = player.role;
     addLog(state, 'lynched', { day, id, ids: [id] });
     return { type: 'lynched', id, deaths: [id] };
@@ -123,8 +191,7 @@ function lynch(state: GameState, leaders: PlayerId[], none: 'blank' | 'agreed'):
     state.sideWinners.push(id);
     addLog(state, 'tannerSideWin', { id }, 'secret');
   }
-  killPlayers(state, [id], 'lynch');
-  const deaths = publishDeaths(state);
+  const deaths = bySeat(killPlayers(state, [id], 'lynch'));
   addLog(state, 'lynched', { day, id, ids: deaths });
   return { type: 'lynched', id, deaths };
 }

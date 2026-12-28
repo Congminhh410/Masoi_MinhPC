@@ -7,17 +7,34 @@ import type { Room } from './room';
 function gameView(game: GameState): PublicView {
   const view = publicView(game);
   // Elsewhere it would show who has not voted yet.
-  return game.phase === 'lastWords' ? view : { ...view, waitingFor: [] };
+  return game.phase === 'lastWords' || game.phase === 'successor' ? view : { ...view, waitingFor: [] };
+}
+
+function votedCount(game: GameState): number {
+  switch (game.phase) {
+    case 'election':
+    case 'vote':
+      return game.poll!.ballots.length;
+    case 'verdict':
+      return game.trial!.votes.length;
+    default:
+      return 0;
+  }
+}
+
+/** Belongs to the totals of an election or a nomination, so not to the votes on life or death. */
+function blankCount(game: GameState): number {
+  const result = game.phase === 'result' && game.result!.kind !== 'succession' ? game.result : null;
+  return game.phase === 'gallows' || result?.verdict === null ? game.poll!.ballots.filter((ballot) => ballot.to === null).length : 0;
 }
 
 export function roomView(room: Room): RoomView {
   const { code, settings, step, stepStartedAt, deadline, pausedLeft, pausedAt, game } = room;
-  const polling = game?.phase === 'election' || game?.phase === 'vote';
   return {
     code,
     stage: game ? 'game' : 'lobby',
     hostPid: room.players[0]!.pid,
-    players: room.players.map(({ pid, name, bot }) => ({ pid, name, bot })),
+    players: room.players.map(({ pid, name, bot, avatarId }) => ({ pid, name, bot, avatarId })),
     settings,
     step,
     stepStartedAt,
@@ -25,11 +42,9 @@ export function roomView(room: Room): RoomView {
     pausedLeft,
     pausedAt,
     game: game && gameView(game),
-    votedCount: polling ? game.poll!.ballots.length : 0,
-    blankCount: game?.phase === 'result' ? game.poll!.ballots.filter((ballot) => ballot.to === null).length : 0,
-    // Counting the unannounced dead would expose the Hunter.
-    speakersLeft:
-      game?.phase === 'lastWords' ? game.queue.filter((turn) => !game.unannounced.includes(turn.id)).length : 0,
+    votedCount: game ? votedCount(game) : 0,
+    blankCount: game ? blankCount(game) : 0,
+    speakersLeft: game?.phase === 'lastWords' ? game.queue.length : 0,
   };
 }
 
@@ -38,13 +53,17 @@ function sentAction(room: Room, game: GameState, seat: PlayerId): SeatAction | n
     const ballot = game.poll!.ballots.find(({ by }) => by === seat);
     return ballot ? { type: 'ballot', target: ballot.to } : null;
   }
+  if (game.phase === 'verdict') {
+    const vote = game.trial!.votes.find(({ by }) => by === seat);
+    return vote ? { type: 'judge', vote: vote.vote } : null;
+  }
   return room.drafts[seat] ?? null;
 }
 
 function packVotes(room: Room, game: GameState): SeatState['packVotes'] {
   return game.players.flatMap(({ id }) => {
-    const draft = room.drafts[id];
-    return draft?.type === 'night' && draft.choice.kind === 'wolf' ? [{ by: id, targets: draft.choice.targets }] : [];
+    const targets = room.wolfPicks[id];
+    return targets ? [{ by: id, targets, confirmed: room.drafts[id] !== undefined }] : [];
   });
 }
 
@@ -54,11 +73,14 @@ function hostControl(room: Room, game: GameState): SeatState['control'] {
       const sent = allConfirmed(room, game);
       return { from: sent ? room.advanceFrom : null, sent };
     }
-    case 'lastWords':
-      return { from: room.stepStartedAt, sent: room.drafts[game.queue[0]!.id] !== undefined };
     case 'election':
     case 'vote':
-      return { from: room.stepStartedAt, sent: game.poll!.ballots.length > 0 };
+    case 'verdict':
+      return { from: room.stepStartedAt, sent: votedCount(game) > 0 };
+    case 'lastWords':
+    case 'successor':
+    case 'gallows':
+      return { from: room.stepStartedAt, sent: false };
     default:
       return null;
   }

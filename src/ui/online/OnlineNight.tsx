@@ -1,8 +1,9 @@
-import { useState } from 'react';
-import type { NightTask } from '../../engine';
-import type { SeatAction } from '../../online/protocol';
+import { useEffect, useRef, useState } from 'react';
+import type { NightChoice, NightTask, PlayerId } from '../../engine';
+import type { RoomClient } from '../../online/client';
+import type { RoomView, SeatAction } from '../../online/protocol';
 import { isWaitingNight } from '../../online/useRoom';
-import { Heading, PlayerGrid } from '../components';
+import { Heading, PlayerGrid, ScrollList } from '../components';
 import { T, privateErrorText } from '../text';
 import { Choices, useRequest } from './Frame';
 import { HostControls, useCanContinue, useHostAway } from './HostControls';
@@ -10,11 +11,12 @@ import { NightCard } from './NightCard';
 import { GameFrame, StepBar, Waiting, gameOf, isPaused } from './OnlineGame';
 import type { GameProps } from './OnlineGame';
 import { TurnFooter } from './TurnCover';
-import { Icon } from './icons';
-import { NO_TAPS, drawChoice, readTurn, tapCard, tapMoon, tapName, tapStar } from './nightTurn';
+import { Icon } from '../icons';
+import { NO_TAPS, drawChoice, readTurn, refusedPick, tapCard, tapMoon, tapName, tapNone, tapStar } from './nightTurn';
 import type { Taps } from './nightTurn';
 
 const text = T.online.night;
+const TOAST_MS = 3500;
 
 export function OnlineNight(props: GameProps) {
   const { room, seat } = props;
@@ -49,10 +51,59 @@ function SentText(props: GameProps) {
   let sent = canContinue ? text.allSent : text.sent;
   if (isWaitingNight(props.room)) sent = text.sentWaiting;
   return (
-    <p className="center" role="status">
+    <p role="status">
       {sent}
     </p>
   );
+}
+
+/** A short message that goes away by itself. */
+function useToast() {
+  const [toast, setToast] = useState<{ message: string } | null>(null);
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(null), TOAST_MS);
+    return () => clearTimeout(timer);
+  }, [toast]);
+  return {
+    toast: (
+      <div className="toast" role="status">
+        {toast?.message}
+      </div>
+    ),
+    show: (message: string | null) => setToast(message === null ? null : { message }),
+  };
+}
+
+type Pick = PlayerId[] | null;
+
+/** Tells the pack what this wolf points at: one request at a time, the newest pick wins, nothing shows on the screen. */
+function usePackPick(client: RoomClient, { code, step }: RoomView) {
+  const wanted = useRef<Pick | undefined>(undefined);
+  const known = useRef<Pick | undefined>(undefined);
+  const running = useRef<Promise<void> | null>(null);
+
+  async function sendNewest() {
+    while (wanted.current !== known.current) {
+      const targets = wanted.current!;
+      const reply = await client.send({ op: 'act', code, step, action: { type: 'wolfPick', targets } });
+      // `settle` tries again.
+      if (!reply.ok) return;
+      known.current = targets;
+    }
+  }
+  /** Ends when the server has the newest pick, or refuses it. */
+  function settle(): Promise<void> {
+    running.current ??= sendNewest().finally(() => (running.current = null));
+    return running.current;
+  }
+  return {
+    settle,
+    tell(targets: Pick) {
+      wanted.current = targets;
+      void settle();
+    },
+  };
 }
 
 function Turn(props: GameProps & { task: NightTask }) {
@@ -60,17 +111,57 @@ function Turn(props: GameProps & { task: NightTask }) {
   const game = gameOf(room);
   const { kind } = game.nightRound!;
   const both = game.rules.witchBothPotions;
-  const { busy, notice, send } = useRequest(client, privateErrorText);
+  const { toast, show } = useToast();
+  const { busy, notice, send } = useRequest(client, privateErrorText, (error) => {
+    if (error === 'packDisagrees') show(privateErrorText(error));
+    return error === 'packDisagrees';
+  });
+  const pack = usePackPick(client, room);
   const act = (action: SeatAction) => send({ op: 'act', code: room.code, step: room.step, action });
   const stored = seat.sent?.type === 'night' ? seat.sent.choice : undefined;
-  const [confirmed, setConfirmed] = useState(stored !== undefined);
+  const isStored = stored !== undefined;
+  const [confirmed, setConfirmed] = useState(isStored);
+  // A changed pick of a mate takes back the confirmations of the whole pack.
+  useEffect(() => {
+    if (!isStored) setConfirmed(false);
+  }, [isStored]);
   // Null after a reload: lighting the stored names would tell a neighbour which taps count.
   const [touched, setTouched] = useState<Taps | null>(null);
   const [inspected, setInspected] = useState(false);
   const taps = touched ?? NO_TAPS;
-  const reading = readTurn(task, touched, stored);
+  const own = seat.packVotes?.find(({ by }) => by === seat.seat);
+  const picked: NightChoice | undefined = own && { kind: 'wolf', targets: own.targets };
+  const reading = readTurn(task, touched, stored ?? picked);
 
+  const change = (next: Taps) => {
+    setTouched(next);
+    if (task.kind !== 'wolf' || task.limit === 0) return;
+    const { choice } = readTurn(task, next);
+    pack.tell(choice?.kind === 'wolf' ? choice.targets : null);
+  };
+  const isConfirming = useRef(false);
   const confirm = async () => {
+    if (isConfirming.current) return;
+    isConfirming.current = true;
+    await sendTurn();
+    isConfirming.current = false;
+  };
+  const sendTurn = async () => {
+    show(null);
+    const reason = refusedPick(task, taps);
+    if (reason) {
+      show(text.refused[reason]);
+      setTouched({ ...taps, picks: [] });
+      return;
+    }
+    if (task.kind === 'wolf') {
+      const hasMates = task.pack.some((id) => game.players[id]!.alive);
+      if (reading.choice === null && (hasMates || taps.picks.length > 0)) {
+        show(privateErrorText('packDisagrees'));
+        return;
+      }
+      await pack.settle();
+    }
     if (reading.inspect !== null && !inspected) {
       if (!(await act({ type: 'inspect', target: reading.inspect }))) return;
       setInspected(true);
@@ -89,10 +180,14 @@ function Turn(props: GameProps & { task: NightTask }) {
           paused={paused}
           busy={busy}
           confirmed={confirmed}
-          stored={stored !== undefined}
+          stored={isStored}
           status={<SentText {...props} />}
-          notice={notice}
-          confirmLabel={T.online.game.confirm}
+          notice={
+            <>
+              {toast}
+              {notice}
+            </>
+          }
           onConfirm={() => void confirm()}
           onChange={() => setConfirmed(false)}
         />
@@ -111,42 +206,52 @@ function Turn(props: GameProps & { task: NightTask }) {
         stored={stored}
       />
       <Choices paused={paused}>
-        <div className="nightpick">
-          {kind === 'witch' && (
-            <div className="footrow">
-              <button type="button" aria-pressed={taps.moon > 0} disabled={confirmed} onClick={() => setTouched(tapMoon(taps, both))}>
-                {text.moon} <Icon name="moon" />
-                {taps.moon > 0 && <span className="dots"> {'•'.repeat(taps.moon)}</span>}
+        {kind === 'witch' && (
+          <div className="nightpick footrow">
+            <button type="button" aria-pressed={taps.moon > 0} disabled={confirmed} onClick={() => change(tapMoon(taps, both))}>
+              {text.moon} <Icon name="moon" />
+              {taps.moon > 0 && <span className="dots"> {'•'.repeat(taps.moon)}</span>}
+            </button>
+            <button type="button" aria-pressed={taps.star} disabled={confirmed} onClick={() => change(tapStar(taps, both))}>
+              {text.star} <Icon name="star" />
+            </button>
+          </div>
+        )}
+        {kind === 'thief' ? (
+          <div className="nightpick footrow">
+            {([0, 1] as const).map((card) => (
+              <button
+                key={card}
+                type="button"
+                aria-pressed={taps.card === card}
+                disabled={confirmed}
+                onClick={() => change(tapCard(taps, card))}
+              >
+                {text.spare(card)}
               </button>
-              <button type="button" aria-pressed={taps.star} disabled={confirmed} onClick={() => setTouched(tapStar(taps, both))}>
-                {text.star} <Icon name="star" />
-              </button>
-            </div>
-          )}
-          {kind === 'thief' ? (
-            <div className="footrow">
-              {([0, 1] as const).map((card) => (
-                <button
-                  key={card}
-                  type="button"
-                  aria-pressed={taps.card === card}
-                  disabled={confirmed}
-                  onClick={() => setTouched(tapCard(taps, card))}
-                >
-                  {text.spare(card)}
-                </button>
-              ))}
-            </div>
-          ) : (
+            ))}
+          </div>
+        ) : (
+          <ScrollList className="nightpick">
             <PlayerGrid
               players={game.players}
               picked={taps.picks}
-              onPick={(id) => setTouched(tapName(taps, id, kind === 'witch' ? 1 : 2))}
+              onPick={(id) => change(tapName(taps, id, kind === 'witch' ? 1 : 2))}
               isDisabled={(id) => confirmed || !game.players[id]!.alive}
               tag={(id) => (game.players[id]!.alive ? '' : T.online.game.out)}
-            />
-          )}
-        </div>
+            >
+              <button
+                type="button"
+                className="last"
+                aria-pressed={taps.none}
+                disabled={confirmed}
+                onClick={() => change(tapNone(taps))}
+              >
+                {text.none}
+              </button>
+            </PlayerGrid>
+          </ScrollList>
+        )}
       </Choices>
     </GameFrame>
   );

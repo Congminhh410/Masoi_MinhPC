@@ -1,4 +1,4 @@
-import type { NightChoice, NightTask, PrivateView, Rng } from '../src/engine';
+import type { JudgeVote, NightChoice, NightTask, PrivateView, Rng } from '../src/engine';
 import type { SeatAction } from '../src/online/protocol';
 
 export function drawOne<T>(items: T[], rng: Rng): T {
@@ -22,7 +22,8 @@ function nightChoice(task: NightTask, rng: Rng): NightChoice {
       return { kind: 'cupid', pair: [first, drawOne(task.targets.filter((id) => id !== first), rng)] };
     }
     case 'guard':
-      return { kind: 'guard', target: drawOne([null, ...task.targets], rng) };
+    case 'hunter':
+      return { kind: task.kind, target: drawOne([null, ...task.targets], rng) };
     case 'wolf': {
       const targets = Array.from({ length: task.limit }, () => drawOne([null, ...task.targets], rng));
       return { kind: 'wolf', targets: [...new Set(targets)].filter((id) => id !== null) };
@@ -47,14 +48,13 @@ export function botAction(view: PrivateView, rng: Rng): SeatAction | null {
       }
       return { type: 'night', choice: nightChoice(task, rng) };
     }
-    case 'lastWords': {
-      const heir = view.heirs.length > 0 ? drawOne(view.heirs, rng) : null;
-      const targets = view.targets.filter((id) => id !== heir);
-      return { type: 'lastWords', shot: view.canShoot ? drawOne([null, ...targets], rng) : null, heir };
-    }
+    case 'successor':
+      return { type: 'heir', target: drawOne(view.heirs, rng) };
     case 'ballot': {
       const options = view.options.filter((option) => !option.isLover).map((option) => option.id);
       return { type: 'ballot', target: drawOne([null, ...options], rng) };
     }
+    case 'verdict':
+      return { type: 'judge', vote: drawOne<JudgeVote>(view.canDie ? ['live', 'die', 'skip'] : ['live', 'skip'], rng) };
   }
 }

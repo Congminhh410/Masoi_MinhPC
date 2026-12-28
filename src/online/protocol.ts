@@ -1,6 +1,7 @@
 import type {
   ActionError,
   HouseRules,
+  JudgeVote,
   NightChoice,
   PlayerId,
   PrivateView,
@@ -23,6 +24,10 @@ export const NIGHT_MIN_SPREAD_MS = 5_000;
 export const NIGHT_MIN_MAX_MS = NIGHT_MIN_MS + NIGHT_MIN_SPREAD_MS;
 export const NAME_LENGTH = 16;
 export const CODE_LENGTH = 4;
+export const AVATAR_COUNT = 12;
+
+/** For bots and for players of an older version, who never chose an avatar. */
+export const pidAvatar = (pid: string) => Number(pid.slice(1)) % AVATAR_COUNT;
 
 export interface RoomSettings {
   /** null: follow the suggestion for the current number of players. */
@@ -43,13 +48,17 @@ export const botName = (n: number) => `Máy ${n}`;
 export type SeatAction =
   | { type: 'inspect'; target: PlayerId }
   | { type: 'night'; choice: NightChoice }
-  | { type: 'lastWords'; shot: PlayerId | null; heir: PlayerId | null }
-  | { type: 'ballot'; target: PlayerId | null };
+  /** What a wolf points at before the confirmation. The pack sees it at once. []: nobody. null: nothing yet. */
+  | { type: 'wolfPick'; targets: PlayerId[] | null }
+  | { type: 'heir'; target: PlayerId | null }
+  | { type: 'ballot'; target: PlayerId | null }
+  | { type: 'judge'; vote: JudgeVote };
 
 /** Body of `POST /api/room`. `step` makes late and double requests harmless. */
 export type RoomRequest =
-  | { op: 'create'; name: string }
-  | { op: 'join'; code: string; name: string }
+  /** Without `avatarId` the server draws one. */
+  | { op: 'create'; name: string; avatarId?: number }
+  | { op: 'join'; code: string; name: string; avatarId?: number }
   | { op: 'leave'; code: string }
   | { op: 'kick'; code: string; pid: string }
   | { op: 'settings'; code: string; settings: RoomSettings }
@@ -80,6 +89,8 @@ export type RoomError =
   | 'staleStep'
   | 'tooEarly'
   | 'paused'
+  /** A wolf can confirm only what the whole pack has picked. */
+  | 'packDisagrees'
   | 'badSetup';
 
 export type ApiError = RoomError | ActionError;
@@ -92,7 +103,7 @@ export interface RoomView {
   stage: 'lobby' | 'game';
   hostPid: string;
   /** In seat order once the game runs. */
-  players: { pid: string; name: string; bot: boolean }[];
+  players: { pid: string; name: string; bot: boolean; avatarId: number }[];
   settings: RoomSettings;
   step: number;
   /** Server clock, like `deadline`. */
@@ -102,13 +113,13 @@ export interface RoomView {
   pausedLeft: number | null;
   /** When the pause began. */
   pausedAt: number | null;
-  /** `waitingFor` is filled for last words only. */
+  /** `waitingFor` is filled for last words and for the choice of a successor only. */
   game: PublicView | null;
-  /** Ballots cast in the open poll. */
+  /** Votes cast in the open poll or verdict. */
   votedCount: number;
-  /** Blank ballots of the shown result. */
+  /** Blank ballots of the shown totals. */
   blankCount: number;
-  /** Announced players who still have a last-words turn, the speaker included. */
+  /** Players who still say their last words, the speaker included. */
   speakersLeft: number;
 }
 
@@ -126,8 +137,8 @@ export interface SeatState {
   view: PrivateView;
   /** The choice of this step the server has stored. */
   sent: SeatAction | null;
-  /** Confirmed votes of the pack, for living wolves in their round only. */
-  packVotes: { by: PlayerId; targets: PlayerId[] }[] | null;
+  /** What the pack has picked, for living wolves in their round only. */
+  packVotes: { by: PlayerId; targets: PlayerId[]; confirmed: boolean }[] | null;
   /**
    * Ending the step early, for the host only: it tells whether the others have chosen.
    * `from`: server time from which it is possible. Null at night until every living player has confirmed.

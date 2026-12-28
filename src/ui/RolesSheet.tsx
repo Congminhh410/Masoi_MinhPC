@@ -7,7 +7,7 @@ import { T, TEAM_NAMES } from './text';
 
 const text = T.roleSheet;
 
-const TEAM_BADGES: Record<Team, string> = { wolf: 'dead', village: 'ok', third: 'info', special: '' };
+const TEAM_BADGES: Record<Team, string> = { wolf: 'dead', village: 'warn', third: 'third', special: '' };
 
 /** Only what everybody knows. A seat never comes in here, so the sheet cannot point at the reader's role. */
 type GameRules = Pick<PublicView, 'roles' | 'rules'>;
@@ -22,7 +22,7 @@ function Steps({ items }: { items: string[] }) {
   );
 }
 
-function RolesSheet({ game: { roles, rules }, onClose }: { game: GameRules; onClose(): void }) {
+export function RolesSheet({ game: { roles, rules }, onClose }: { game: GameRules; onClose(): void }) {
   const guide = roleGuide(rules);
   return (
     <Sheet label={text.title} onClose={onClose}>
@@ -39,7 +39,7 @@ function RolesSheet({ game: { roles, rules }, onClose }: { game: GameRules; onCl
           <b>{text.night}</b>
           <Steps items={nightFlow(roles)} />
           <b>{text.day}</b>
-          <Steps items={dayFlow(roles, rules)} />
+          <Steps items={dayFlow(rules)} />
           <b>{text.winning}</b>
           <p>{winText(rules)}</p>
         </div>

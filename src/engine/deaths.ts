@@ -1,98 +1,85 @@
-import { addLog, isAlive, playerOf } from './state';
-import type { ActionError, Announcement, DeathCause, GameState, PlayerId, Rng } from './types';
+import { addLog, playerOf } from './state';
+import type { ActionError, DeathCause, GameState, PlayerId, Rng } from './types';
 
-/** Alive as far as the table knows: a death caused by last words stays private until it is announced. */
-export function isPubliclyAlive(state: GameState, id: PlayerId): boolean {
-  return isAlive(state, id) || state.unannounced.includes(id);
+/** Whether a dying Hunter takes the picked player along. */
+function takesAlong(state: GameState, cause: DeathCause): boolean {
+  const { hunterAlwaysShoots, hunterLynch } = state.config.rules;
+  if ((cause === 'poison' || cause === 'lover') && !hunterAlwaysShoots) return false;
+  return state.phase === 'night' || hunterLynch;
 }
 
 /**
- * Kills the living among `ids` (all different) at once, then the lovers who follow: two bitten lovers both
- * die from the bite. Each death gets a last-words turn.
+ * Kills the living among `ids` (all different) at once, then those who follow: two bitten lovers both
+ * die from the bite. Returns all new deaths.
  */
-export function killPlayers(state: GameState, ids: PlayerId[], cause: DeathCause): void {
+export function killPlayers(state: GameState, ids: PlayerId[], cause: DeathCause): PlayerId[] {
   const dying = ids.map((id) => playerOf(state, id)).filter((player) => player.alive);
+  const deaths = dying.map((player) => player.id);
   for (const player of dying) {
     const { id, role } = player;
     player.alive = false;
-    state.queue.push({ id, cause });
-    state.unannounced.push(id);
     addLog(state, 'died', { id, cause }, 'secret');
     if (role === 'wolfCub') state.pending.double = true;
     if (role === 'diseased' && cause === 'wolf') state.pending.blocked = true;
     if (role === 'seer') state.pending.seerDied = true;
   }
-  for (const { loverId } of dying) {
-    if (loverId !== null) killPlayers(state, [loverId], 'lover');
+  for (const { id, role, loverId } of dying) {
+    if (loverId !== null) deaths.push(...killPlayers(state, [loverId], 'lover'));
+    const pick = state.hunterPick;
+    if (role === 'hunter' && pick !== null && playerOf(state, pick).alive && takesAlong(state, cause)) {
+      addLog(state, 'hunterShot', { by: id, id: pick }, 'secret');
+      deaths.push(...killPlayers(state, [pick], 'shot'));
+    }
   }
-}
-
-/** Returns the new deaths by seat, so that neither the order nor the turns hint at the cause. */
-export function publishDeaths(state: GameState): PlayerId[] {
-  const deaths = [...state.unannounced].sort((a, b) => a - b);
-  state.unannounced = [];
-  state.queue.sort((a, b) => a.id - b.id);
   return deaths;
 }
 
-export function announceDeaths(state: GameState, kind: Announcement['kind']): void {
-  const deaths = publishDeaths(state);
+/** By seat, so that the order does not hint at the cause. */
+export function bySeat(ids: PlayerId[]): PlayerId[] {
+  return [...ids].sort((a, b) => a - b);
+}
+
+export function announceDeaths(state: GameState, ids: PlayerId[]): void {
+  const deaths = bySeat(ids);
   state.phase = 'dawn';
-  state.announcement = { kind, deaths };
-  if (kind === 'extra') addLog(state, 'extraDeaths', { ids: deaths });
-  else if (deaths.length > 0) addLog(state, 'dawnDeaths', { day: state.night, ids: deaths });
+  state.queue = state.config.rules.nightLastWords ? [...deaths] : [];
+  if (deaths.length > 0) addLog(state, 'dawnDeaths', { day: state.night, ids: deaths });
   else addLog(state, 'dawnPeace', { day: state.night });
+  state.announcement = { deaths, mayorLost: loseTitle(state) };
 }
 
-export function canShoot(state: GameState, id: PlayerId): boolean {
-  const turn = state.queue.find((entry) => entry.id === id);
-  if (!turn || turn.cause === 'demoted' || playerOf(state, id).role !== 'hunter') return false;
-  return state.config.rules.hunterAlwaysShoots || (turn.cause !== 'poison' && turn.cause !== 'lover');
+/** Takes the title from a Mayor who died or lost the vote. Call it after the announcement in the log. */
+export function loseTitle(state: GameState): boolean {
+  const mayor = state.mayorId === null ? null : playerOf(state, state.mayorId);
+  if (!mayor || (mayor.alive && mayor.canVote)) return false;
+  state.mayorId = null;
+  if (state.config.rules.mayorSuccessor) state.heirFrom = mayor.id;
+  addLog(state, 'mayorNone', {});
+  return true;
 }
 
-/** Includes the secretly dead: leaving them out would tell the speaker who was just shot. */
-export function shotTargets(state: GameState): PlayerId[] {
-  return state.players.filter((p) => isPubliclyAlive(state, p.id)).map((p) => p.id);
+/** A revealed Fool can never become Mayor. */
+export function eligibleHeirs(state: GameState): PlayerId[] {
+  return state.players.filter((p) => p.alive && !p.revealed).map((p) => p.id);
 }
 
-/** Includes the secretly dead, like `shotTargets`. A revealed Fool can never become Mayor. */
-export function eligibleHeirs(state: GameState, id: PlayerId): PlayerId[] {
-  return state.players.filter((p) => isPubliclyAlive(state, p.id) && !p.revealed && p.id !== id).map((p) => p.id);
-}
-
-export function submitLastWords(
-  state: GameState,
-  actorId: PlayerId,
-  shot: PlayerId | null,
-  heir: PlayerId | null,
-  rng: Rng,
-): ActionError | null {
-  if (state.queue[0]?.id !== actorId) return 'wrongActor';
-  if (shot !== null) {
-    if (!canShoot(state, actorId)) return 'cannotShoot';
-    if (!shotTargets(state).includes(shot)) return 'badTarget';
-  }
-
-  if (state.mayorId === actorId) {
-    const heirs = eligibleHeirs(state, actorId).filter((id) => id !== shot);
-    if (heir === null && heirs.length > 0) return 'heirRequired';
-    if (heir !== null && !heirs.includes(heir)) return 'badTarget';
-    state.mayorId = heir;
-    if (heir !== null && !isAlive(state, heir)) {
-      // The Mayor could not know that this player is dead, so there is no error: the app draws instead.
-      const living = heirs.filter((id) => isAlive(state, id));
-      state.mayorId = living.length > 0 ? living[Math.floor(rng() * living.length)]! : null;
-    }
-    if (state.mayorId === null) addLog(state, 'mayorNone', {});
-    else addLog(state, 'mayorNamed', { id: state.mayorId });
-  } else if (heir !== null) {
-    return 'wrongAction';
-  }
-
-  state.queue.shift();
-  if (shot !== null) {
-    addLog(state, 'hunterShot', { by: actorId, id: shot }, 'secret');
-    killPlayers(state, [shot], 'shot');
-  }
+/** The vote of the heir counts twice from the next round on. */
+export function submitHeir(state: GameState, actorId: PlayerId, target: PlayerId | null, rng: Rng): ActionError | null {
+  if (state.heirFrom !== actorId) return 'wrongActor';
+  const heirs = eligibleHeirs(state);
+  if (target !== null && !heirs.includes(target)) return 'badTarget';
+  const id = target ?? heirs[Math.floor(rng() * heirs.length)]!;
+  state.mayorId = id;
+  state.mayorSince = state.night + 1;
+  state.heirFrom = null;
+  addLog(state, 'mayorNamed', { id });
+  state.phase = 'result';
+  state.result = {
+    kind: 'succession',
+    totals: [],
+    outcome: { type: 'heir', id, random: target === null },
+    verdict: null,
+    mayorLost: false,
+  };
   return null;
 }

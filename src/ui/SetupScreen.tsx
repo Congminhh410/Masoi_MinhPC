@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { ReactNode } from 'react';
 import {
   MAX_PLAYERS,
+  MIN_PLAYERS,
   ROLES,
   ROLE_IDS,
   TIMER_LIMITS,
@@ -12,12 +13,16 @@ import {
   validateSetup,
 } from '../engine';
 import type { GameConfig, HouseRules, RoleCounts, RoleId, Timers } from '../engine';
+import { AVATARS, Avatar, AvatarPicker } from './Avatar';
 import { WikiButton } from './InfoSheets';
-import { Heading, Notice, Shell } from './components';
+import { Heading, Notice, Sheet, Shell } from './components';
+import { Icon } from './icons';
 import { T, TEAM_NAMES, setupErrorText } from './text';
 
 export interface SetupDraft {
   names: string[];
+  /** By name. */
+  avatars: number[];
   /** null: follow the suggestion for the current number of players. */
   manualCounts: RoleCounts | null;
   rules: HouseRules;
@@ -29,6 +34,7 @@ const text = T.setup;
 export function initialSetup(): SetupDraft {
   return {
     names: Array.from({ length: 8 }, (_, i) => text.defaultName(i + 1)),
+    avatars: Array.from({ length: 8 }, (_, i) => i),
     manualCounts: null,
     rules: defaultRules(),
     timers: defaultTimers(),
@@ -36,10 +42,10 @@ export function initialSetup(): SetupDraft {
 }
 
 /** The setup of a reopened game, for playing again with the same group. */
-export function draftOf({ names, counts, rules, timers }: GameConfig): SetupDraft {
+export function draftOf({ names, counts, rules, timers }: GameConfig, avatars: number[]): SetupDraft {
   const suggested = suggestRoles(names.length);
   const isSuggestion = ROLE_IDS.every((role) => counts[role] === suggested[role]);
-  return { names, manualCounts: isSuggestion ? null : counts, rules, timers };
+  return { names, avatars, manualCounts: isSuggestion ? null : counts, rules, timers };
 }
 
 export function toConfig({ names, manualCounts, rules, timers }: SetupDraft): GameConfig {
@@ -58,7 +64,9 @@ interface SetupScreenProps {
 export function SetupScreen({ draft, restarted, onChange, onStart, onBack }: SetupScreenProps) {
   const [step, setStep] = useState(0);
   const config = toConfig(draft);
-  const errors = validateSetup(config).map(setupErrorText);
+  const errors = validateSetup(config);
+  // The summary of the roles already tells this one.
+  const shown = errors.filter((error) => step !== 1 || error.code !== 'cardSum').map(setupErrorText);
 
   return (
     <Shell
@@ -75,9 +83,9 @@ export function SetupScreen({ draft, restarted, onChange, onStart, onBack }: Set
       footer={
         <>
           <div role="alert">
-            {errors.length > 0 && (
+            {shown.length > 0 && (
               <Notice kind="err">
-                {errors.map((message) => (
+                {shown.map((message) => (
                   <p key={message}>{message}</p>
                 ))}
               </Notice>
@@ -101,9 +109,9 @@ export function SetupScreen({ draft, restarted, onChange, onStart, onBack }: Set
           {text.restarted}
         </div>
       )}
-      <div className="row">
+      <div className="tabs">
         {text.steps.map((label, i) => (
-          <button key={label} type="button" className="small fill" aria-pressed={step === i} onClick={() => setStep(i)}>
+          <button key={label} type="button" className="small" aria-pressed={step === i} onClick={() => setStep(i)}>
             {label}
           </button>
         ))}
@@ -118,13 +126,16 @@ export function SetupScreen({ draft, restarted, onChange, onStart, onBack }: Set
 type StepProps = Pick<SetupScreenProps, 'draft' | 'onChange'>;
 
 function PlayersStep({ draft, onChange }: StepProps) {
-  const { names } = draft;
+  const { names, avatars } = draft;
+  const [picking, setPicking] = useState<number | null>(null);
   const setNames = (next: string[]) => onChange({ ...draft, names: next });
 
   function add() {
     let n = names.length + 1;
     while (names.includes(text.defaultName(n))) n += 1;
-    setNames([...names, text.defaultName(n)]);
+    const unused = AVATARS.findIndex((_, id) => !avatars.includes(id));
+    const avatar = unused >= 0 ? unused : names.length % AVATARS.length;
+    onChange({ ...draft, names: [...names, text.defaultName(n)], avatars: [...avatars, avatar] });
   }
 
   return (
@@ -135,6 +146,9 @@ function PlayersStep({ draft, onChange }: StepProps) {
       {names.map((name, i) => (
         <div key={i} className="row">
           <span className="muted">{i + 1}</span>
+          <button type="button" className="icon ghost" aria-label={text.avatarLabel(i + 1)} onClick={() => setPicking(i)}>
+            <Avatar id={avatars[i]!} />
+          </button>
           <input
             className="fill"
             type="text"
@@ -149,7 +163,7 @@ function PlayersStep({ draft, onChange }: StepProps) {
             type="button"
             className="small ghost"
             aria-label={text.remove(i + 1)}
-            onClick={() => setNames(names.filter((_, k) => k !== i))}
+            onClick={() => onChange({ ...draft, names: names.filter((_, k) => k !== i), avatars: avatars.filter((_, k) => k !== i) })}
           >
             ✕
           </button>
@@ -158,6 +172,14 @@ function PlayersStep({ draft, onChange }: StepProps) {
       <button type="button" disabled={names.length >= MAX_PLAYERS} onClick={add}>
         {text.add}
       </button>
+      {picking !== null && (
+        <Sheet label={text.avatarLabel(picking + 1)} onClose={() => setPicking(null)}>
+          <AvatarPicker
+            value={avatars[picking]!}
+            onPick={(id) => onChange({ ...draft, avatars: avatars.map((old, k) => (k === picking ? id : old)) })}
+          />
+        </Sheet>
+      )}
     </>
   );
 }
@@ -167,18 +189,31 @@ interface RolesStepProps extends StepProps {
   counts: RoleCounts;
 }
 
-/** What is picked so far, pinned above the role cards. */
-function RoleSummary({ playerCount, counts }: Pick<RolesStepProps, 'playerCount' | 'counts'>) {
+interface RoleSummaryProps extends Pick<RolesStepProps, 'playerCount' | 'counts'> {
+  /** Goes back to the suggestion for this number of players. */
+  onBalance(): void;
+}
+
+/** What is picked so far, pinned above the roles. */
+function RoleSummary({ playerCount, counts, onBalance }: RoleSummaryProps) {
   const picked = ROLE_IDS.filter((role) => counts[role] > 0);
   const sum = (roles: readonly RoleId[]) => roles.reduce((total, role) => total + counts[role], 0);
   const cards = sum(picked);
-  const gap = playerCount - cards;
+  const isFull = cards === playerCount;
 
   return (
-    <section className="card rolesum" aria-label={text.summary}>
+    <section className={isFull ? 'card rolesum' : 'card rolesum off'} aria-label={text.summary}>
       <div className="row">
-        <b>{text.cardTotal(cards, playerCount)}</b>
-        <span className={`badge ${gap === 0 ? 'ok' : gap > 0 ? 'warn' : 'dead'}`}>{text.cardGap(gap)}</span>
+        <h2 className="fill">{text.summary}</h2>
+        <span className="count">{text.cardTotal(cards, playerCount)}</span>
+      </div>
+      <div className="pills">
+        {(['wolf', 'village', 'third'] as const).map((team) => (
+          <div key={team} className={`pill ${team}`}>
+            <b>{sum(picked.filter((role) => ROLES[role].team === team))}</b>
+            {TEAM_NAMES[team]}
+          </div>
+        ))}
       </div>
       <div className="picked">
         {picked.length === 0 && <span>{text.noRoles}</span>}
@@ -186,13 +221,12 @@ function RoleSummary({ playerCount, counts }: Pick<RolesStepProps, 'playerCount'
           <span key={role}>{text.roleCount(ROLES[role].name, counts[role])}</span>
         ))}
       </div>
-      <div className="muted teams">
-        {(['wolf', 'village', 'third'] as const).map((team) => (
-          <span key={team}>
-            {TEAM_NAMES[team]}: {sum(picked.filter((role) => ROLES[role].team === team))}
-          </span>
-        ))}
-      </div>
+      <p className="fits" role="status">
+        <Icon name={isFull ? 'check' : 'warn'} /> {text.cardGap(cards, playerCount)}
+      </p>
+      <button type="button" className={isFull ? '' : 'primary'} disabled={playerCount < MIN_PLAYERS} onClick={onBalance}>
+        {text.balance}
+      </button>
     </section>
   );
 }
@@ -207,16 +241,17 @@ export function RolesStep({ draft, playerCount, counts, onChange }: RolesStepPro
       <p className="muted">
         {draft.manualCounts ? text.manual : text.suggested(playerCount)} {draft.rules.mayor && text.mayorHint}
       </p>
-      <RoleSummary playerCount={playerCount} counts={counts} />
-      {ROLE_IDS.map((role) => {
-        const { name, description } = ROLES[role];
-        return (
-          <div key={role} className="card">
-            <div className="row">
-              <div className="fill">
-                <b>{name}</b>
-                <p className="muted">{description}</p>
-              </div>
+      <RoleSummary
+        playerCount={playerCount}
+        counts={counts}
+        onBalance={() => onChange({ ...draft, manualCounts: null })}
+      />
+      <div className="roles">
+        {ROLE_IDS.map((role) => {
+          const { name } = ROLES[role];
+          return (
+            <div key={role}>
+              <span>{name}</span>
               <div className="stepper">
                 <button
                   type="button"
@@ -237,13 +272,10 @@ export function RolesStep({ draft, playerCount, counts, onChange }: RolesStepPro
                 </button>
               </div>
             </div>
-          </div>
-        );
-      })}
+          );
+        })}
+      </div>
       {counts.thief > 0 && <Notice kind="warn">{text.thiefHint}</Notice>}
-      <button type="button" className="ghost" onClick={() => onChange({ ...draft, manualCounts: null })}>
-        {text.useSuggestion}
-      </button>
     </>
   );
 }
@@ -262,11 +294,14 @@ export function RulesStep({ draft, onChange, extra, hiddenTimer }: RulesStepProp
   const { rules, timers } = draft;
   const setRule = (patch: Partial<HouseRules>) => onChange({ ...draft, rules: { ...rules, ...patch } });
 
-  const toggle = (key: BooleanRule) => (
-    <label className="switch">
-      <input type="checkbox" checked={rules[key]} onChange={(event) => setRule({ [key]: event.target.checked })} />
-      {text[key]}
-    </label>
+  const toggle = (key: BooleanRule, hint?: string) => (
+    <>
+      <label className="switch">
+        <input type="checkbox" checked={rules[key]} onChange={(event) => setRule({ [key]: event.target.checked })} />
+        {text[key]}
+      </label>
+      {hint && <p className="muted">{hint}</p>}
+    </>
   );
   const choice = <K extends ChoiceRule>(key: K, options: Record<HouseRules[K], string>) => (
     <label>
@@ -304,8 +339,12 @@ export function RulesStep({ draft, onChange, extra, hiddenTimer }: RulesStepProp
       {extra}
       <div className="card">
         <h2>{text.mayorCard}</h2>
-        {toggle('mayor')}
-        <p className="muted">{rules.mayor ? text.mayorOn : text.mayorOff}</p>
+        {toggle('mayor', rules.mayor ? text.mayorOn : text.mayorOff)}
+        {rules.mayor && toggle('mayorSuccessor', text.mayorSuccessorHint)}
+      </div>
+      <div className="card">
+        <h2>{text.night}</h2>
+        {toggle('nightLastWords', text.nightLastWordsHint)}
       </div>
       <div className="card">
         <h2>{text.guard}</h2>
@@ -320,11 +359,15 @@ export function RulesStep({ draft, onChange, extra, hiddenTimer }: RulesStepProp
         {choice('witchSelfHeal', text.witchSelfHealOptions)}
       </div>
       <div className="card">
+        <h2>{text.hunter}</h2>
+        {toggle('hunterLynch', text.hunterLynchHint)}
+        {toggle('hunterAlwaysShoots')}
+      </div>
+      <div className="card">
         <h2>{text.others}</h2>
         {choice('fool', rules.mayor ? text.foolOptions : { ...text.foolOptions, noMayor: text.foolKeepsVote })}
         {choice('tanner', text.tannerOptions)}
         {choice('elderArmour', text.elderArmourOptions)}
-        {toggle('hunterAlwaysShoots')}
         {choice('wolfWin', text.wolfWinOptions)}
       </div>
       <div className="card">

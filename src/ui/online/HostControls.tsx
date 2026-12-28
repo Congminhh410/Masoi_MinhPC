@@ -98,9 +98,19 @@ function StandIn({ children, ...props }: GameProps & { children: ReactNode }) {
 
 type LeaveProps = GameProps & { busy: boolean; onLeave(): void };
 
-/** Ends last words or a poll early, after a question. */
+/** Ends a day step early, after a question. */
 function LeaveStep({ room, seat, busy, onLeave }: LeaveProps) {
   const { sent } = seat.control!;
+  const { phase } = gameOf(room);
+  if (phase === 'gallows' || phase === 'lastWords' || phase === 'successor') {
+    const isSpeech = phase !== 'successor';
+    const title = isSpeech ? text.skipSpeechTitle : text.skipHeirTitle;
+    return (
+      <AskToLeave label={text.skip} primary disabled={busy} title={title} onLeave={onLeave}>
+        <p>{isSpeech ? text.skipSpeechBody : text.skipHeirBody}</p>
+      </AskToLeave>
+    );
+  }
   return (
     <AskToLeave
       label={sent ? T.continue : text.skip}
@@ -110,7 +120,7 @@ function LeaveStep({ room, seat, busy, onLeave }: LeaveProps) {
       onLeave={onLeave}
     >
       <p>{sent ? text.continueBody : text.skipBody}</p>
-      {!sent && gameOf(room).phase === 'election' && <p className="muted">{text.skipElection}</p>}
+      {!sent && phase === 'election' && <p className="muted">{text.skipElection}</p>}
     </AskToLeave>
   );
 }

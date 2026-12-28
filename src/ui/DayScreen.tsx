@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import type { PlayerId, PublicView } from '../engine';
 import { storeClock } from '../passplay/savedGame';
 import type { GameApi, Restored } from '../passplay/useGame';
 import { useCountdown } from '../passplay/useCountdown';
-import { Discussion, PublicShell, playerTags } from './PublicScreens';
+import { Discussion, GallowsArt, PublicShell, playerTags } from './PublicScreens';
 import type { LeaveGame } from './PublicScreens';
-import { Heading, Notice, PlayerGrid, clockText } from './components';
+import { Heading, Notice, PlayerGrid, Portrait, TimerBar, clockText } from './components';
 import { T } from './text';
 
 const text = T.tableVote;
@@ -64,7 +65,7 @@ export function TableVote({ view, dispatch, onQuit, onRestart, back }: TableVote
       <p>{text[kind].hint}</p>
       <Notice kind="warn">
         <p className="muted">
-          {kind === 'lynch' && view.rules.mayor && `${text.mayorVote} `}
+          {kind === 'lynch' && view.mayorDouble && `${text.mayorVote} `}
           {text[kind].reminder}
         </p>
       </Notice>
@@ -74,6 +75,108 @@ export function TableVote({ view, dispatch, onQuit, onRestart, back }: TableVote
         onPick={pick}
         tag={(id) => playerTags(view.players[id]!).join(', ')}
       />
+    </PublicShell>
+  );
+}
+
+interface SpeechProps extends LeaveGame {
+  view: PublicView;
+  title: string;
+  art: ReactNode;
+  heading: string;
+  hint: string;
+  nextLabel: string;
+  onNext(): void;
+}
+
+/** Somebody speaks to the table. The end of the time or the button goes on. */
+function Speech({ view, title, art, heading, hint, nextLabel, onNext, onQuit, onRestart }: SpeechProps) {
+  const seconds = view.timers.night;
+  const { left } = useCountdown(seconds, onNext);
+  return (
+    <PublicShell
+      view={view}
+      onQuit={onQuit}
+      onRestart={onRestart}
+      title={title}
+      footer={
+        <button type="button" className="primary" onClick={onNext}>
+          {nextLabel}
+        </button>
+      }
+    >
+      <div className="grow center">
+        {art}
+        <Heading>{heading}</Heading>
+        <div className="big" role="timer">
+          {clockText(left)}
+        </div>
+        <p>{hint}</p>
+      </div>
+      <TimerBar left={left} seconds={seconds} />
+    </PublicShell>
+  );
+}
+
+export function TableGallows({ view, dispatch, ...exits }: DayProps) {
+  return (
+    <Speech
+      view={view}
+      title={T.trial.speechTitle(view.night)}
+      art={<GallowsArt seat={view.trial!.id} />}
+      heading={T.trial.accused(view.players[view.trial!.id]!.name)}
+      hint={T.trial.listen}
+      nextLabel={text.toVerdict}
+      onNext={() => void dispatch({ type: 'continue', actorId: 0, from: 'gallows' })}
+      {...exits}
+    />
+  );
+}
+
+/** Last words of one of the dead. Needs a new key per speaker. */
+export function SpeakerScreen({ view, dispatch, ...exits }: DayProps) {
+  return (
+    <Speech
+      view={view}
+      title={T.lastWords.title(view.night)}
+      art={<Portrait seat={view.waitingFor[0]!} />}
+      heading={T.lastWords.heading(view.players[view.waitingFor[0]!]!.name)}
+      hint={T.lastWords.listen}
+      nextLabel={T.continue}
+      onNext={() => void dispatch({ type: 'continue', actorId: 0, from: 'lastWords' })}
+      {...exits}
+    />
+  );
+}
+
+/** The table decides by hand and one person enters the decision, so there are no counts and no names. */
+export function TableVerdict({ view, dispatch, onQuit, onRestart }: DayProps) {
+  const judge = (hang: boolean) => () => void dispatch({ type: 'sentence', actorId: 0, hang });
+  return (
+    <PublicShell
+      view={view}
+      onQuit={onQuit}
+      onRestart={onRestart}
+      title={T.trial.title(view.night)}
+      footer={
+        <div className="footrow">
+          <button type="button" className="primary" onClick={judge(true)}>
+            {text.hang}
+          </button>
+          <button type="button" onClick={judge(false)}>
+            {text.spare}
+          </button>
+        </div>
+      }
+    >
+      <div className="grow center">
+        <Portrait seat={view.trial!.id} />
+        <Heading>{text.trialHeading(view.players[view.trial!.id]!.name)}</Heading>
+        <p>{text.trialHint}</p>
+        <p className="muted">
+          {text.trialRule} {view.mayorDouble && text.mayorVote}
+        </p>
+      </div>
     </PublicShell>
   );
 }

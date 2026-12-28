@@ -52,7 +52,7 @@ npm run dev:room
 ```
 
 - Phòng chỉ nằm trong bộ nhớ của máy đang chạy lệnh: tắt lệnh là mất phòng. Cách này không có trong bản build và không đọc khóa nào.
-- Mở địa chỉ **Local**, bấm **Tạo phòng**, bấm **+** ở "Máy chơi cho đủ người" đến khi đủ 4 người trở lên, rồi **Bắt đầu ván**.
+- Mở địa chỉ **Local**, bấm **Tạo phòng**, bấm **+** ở "Máy chơi cho đủ người" đến khi đủ 4 người trở lên, bấm **Tiếp: chia roles**, rồi **Bắt đầu ván**.
 - Mỗi **tab** là một người chơi. Mở tab mới bằng link mời để thêm người thật; đừng nhân đôi tab đang chơi, vì tab đó sẽ thành cùng một người. Trình duyệt chỉ giữ được khoảng 5 tab cùng lúc, còn lại hãy thêm Máy.
 - Muốn chủ phòng nhận đúng một vai: mở app bằng `/?role=seer` rồi mới tạo phòng. Tên vai: `werewolf`, `wolfCub`, `seer`, `apprentice`, `guard`, `witch`, `hunter`, `cupid`, `elder`, `fool`, `thief`, `tanner`, `cursed`, `diseased`, `villager`. Vai đó phải có trong bộ bài của ván.
 - `npm test` cũng tự chơi trọn nhiều ván với Máy, qua đủ các vai.
@@ -62,7 +62,7 @@ npm run dev:room
 Với `npm run dev` (có Firebase), mỗi người chơi phải là một **hồ sơ trình duyệt (profile) riêng**, hoặc trình duyệt khác, hoặc điện thoại khác. Nhiều tab trong cùng một hồ sơ bị tính là **cùng một người**.
 
 1. Người 1 bấm **Tạo phòng**. Ba người còn lại quét QR hoặc nhập mã.
-2. Bấm **Bắt đầu ván** và chơi đến màn **Kết thúc**.
+2. Bấm **Tiếp: chia roles**, rồi **Bắt đầu ván** và chơi đến màn **Kết thúc**.
 3. Giữa ván, tải lại trang ở một máy: phải về đúng ghế, đúng vai.
 4. Tắt mạng một máy vài giây rồi bật lại: hiện "Mất kết nối" rồi tự nối lại.
 
@@ -97,6 +97,9 @@ Kết quả đúng: dòng `public` là **200**, tất cả dòng còn lại là 
 Trong sảnh chờ, chủ phòng mở **Luật & giờ**:
 
 - Thẻ **Thị trưởng**, công tắc **Chơi có Thị trưởng** (mặc định tắt). Tắt thì ngày đầu vào thẳng thảo luận, mỗi người 1 phiếu.
+  Khi bật, có thêm **Thị trưởng chọn người kế nhiệm** (mặc định tắt): Thị trưởng chết thì chỉ máy người đó hiện danh sách để chọn, chọn xong cả phòng được báo. Hết giờ thì app chọn ngẫu nhiên. Tắt thì Thị trưởng chết là mất chức.
+- Thẻ **Đêm**, công tắc **Người chết ban đêm được trăng trối** (mặc định tắt). Tắt thì công bố người chết xong vào thẳng thảo luận.
+- Thẻ **Thợ săn**, công tắc **Treo cổ Thợ săn vẫn kéo theo** (mặc định tắt). Bật thì Thợ săn bị treo kéo theo người đã chọn đêm liền trước.
 
 Thẻ **Phòng**:
 
@@ -105,26 +108,31 @@ Thẻ **Phòng**:
 - **Chủ phòng mất mạng quá 60 giây: ai cũng bấm tiếp được** (mặc định tắt). Chỉ áp dụng ở màn buổi sáng và màn kết quả phiếu.
 - **Giữ màn hình luôn sáng** (mặc định bật). Máy không hỗ trợ thì tự bỏ qua.
 
+Trong mục **Roles**, ô tổng hợp báo thiếu hoặc thừa lá; **Chia cân bằng nhanh** đưa bộ bài về gợi ý cho số người đang có.
+
 Thiếu người thì trong mục **Người chơi**, chủ phòng bấm **+** ở "Máy chơi cho đủ người". Máy chọn ngẫu nhiên và có nhãn **Máy**. Một người thật là chơi được.
 
 Trong ván, chỉ chủ phòng có các nút sau:
 
-- **↺ Chơi lại** (trên cùng): hủy ván đang chơi, cả phòng về sảnh chờ, giữ nguyên người và cài đặt.
+- **↺ Chơi lại** (trong **Menu**): hủy ván đang chơi, cả phòng về sảnh chờ, giữ nguyên người và cài đặt.
 - **Chơi lại** (màn Kết thúc, chỉ chủ phòng): cả phòng về sảnh chờ để bắt đầu ván mới, không cần tạo phòng khác.
 - **Tiếp tục** ban đêm (khi không bật "Đêm đợi mọi người chọn xong"): chỉ hiện khi mọi người còn sống đã Xác nhận và bước đã chạy được 10–15 giây (ngẫu nhiên). Thiếu người xác nhận thì chờ hết giờ.
-- **Bỏ qua** / **Tiếp tục** ở lời cuối và bỏ phiếu: bấm được bất cứ lúc nào. Nút là **Tiếp tục** khi đã có người chọn. Lựa chọn đã gửi vẫn tính, ai chưa gửi coi như không làm gì (phiếu trắng).
+- **Bỏ qua** / **Tiếp tục** ở lời cuối, lúc chọn người kế nhiệm và các lượt bỏ phiếu: bấm được bất cứ lúc nào. Nút là **Tiếp tục** khi đã có người chọn. Lựa chọn đã gửi vẫn tính, ai chưa gửi coi như không làm gì (phiếu trắng, hoặc Không vote ở lượt sống chết).
 - **Tạm dừng** / **Chạy tiếp** ở đêm, lời cuối, bỏ phiếu và thảo luận: đồng hồ đứng yên, không ai chọn được.
   Chủ phòng mất mạng quá 60 giây khi đang tạm dừng thì người khác bấm **Chạy tiếp thay chủ phòng** được, không cần bật tùy chọn nào.
 
 ## 6. Cần biết khi chơi
 
 - Mặc định đêm không đếm ngược: đủ người còn sống Xác nhận thì tự sang bước sau. Tắt "Đêm đợi mọi người chọn xong" thì đêm chờ hết đồng hồ hoặc chủ phòng bấm **Tiếp tục**.
-- Ban đêm: **nhấn giữ lá bài** để xem vai và thông tin đêm, thả ra là úp lại. Chạm tên ngay bên dưới rồi bấm **Xác nhận**. Khi không giữ lá bài, vai nào cũng thấy màn hình giống nhau; người bên cạnh có thể thấy tên đang sáng. Tên không hợp lệ thì không tính, lá bài có ghi rõ.
+- Ban đêm: **nhấn giữ yên lá bài** khoảng 1/4 giây để xem vai và thông tin đêm, thả ra là úp lại. Vuốt qua lá bài thì chỉ cuộn, không mở bài. Chạm tên ngay bên dưới rồi bấm **Xác nhận**. Khi không giữ lá bài, vai nào cũng thấy màn hình giống nhau; người bên cạnh có thể thấy tên đang sáng. Tên không hợp lệ thì không tính, app báo ngắn gọn và không nêu vai.
 - Bước Phù thủy: ai cũng có nút **① Trăng** và **② Sao**. Phù thủy bấm **① Trăng** để cứu trước, rồi **② Sao** và 1 tên để đầu độc; tên chỉ tính khi **Sao** bật. Một lần **Xác nhận** gửi cả hai.
 - Tiên tri chạm 1 tên, bấm **Xác nhận** rồi giữ lá bài để xem kết quả. Ban ngày giữ lá bài vẫn đọc lại được kết quả đêm qua; tải lại trang thì mất dòng này.
-- Ma sói giữ lá bài để xem đồng bọn chọn ai, ai chưa chọn và khi nào bầy chưa thống nhất.
-- Chỉ lời cuối còn được che: bấm **Mở lượt của tôi** để xem và chọn, **Che lại** để giấu. Màn hình tự che khi xác nhận xong, khi rời app và khi sang bước mới; lựa chọn không bị mất.
-- Nút **Luật vai** có ở mọi màn hình trong ván, nội dung giống nhau cho mọi người.
+- Ma sói giữ lá bài để xem đồng bọn chọn ai. Cả bầy phải chọn giống nhau (kể cả "Không chọn ai") thì mới **Xác nhận** được. Hết giờ mà chưa thống nhất thì tính theo số phiếu, hòa thì theo luật "Khi phiếu cắn bị hòa".
+- Thợ săn chọn sẵn người đi cùng vào ban đêm. Nếu chết trong đêm đó, người này chết theo.
+- Ban ngày: người nhiều phiếu nhất **lên giàn**, nói lời cuối, rồi cả làng chọn **Sống / Chết / Không vote**. Chỉ bị treo khi phiếu Chết nhiều hơn phiếu Sống. Ai chọn gì chỉ hiện sau khi chốt.
+- Nút **Menu** trên cùng có ở mọi bước trong ván: danh sách người chơi, nhật ký, luật vai. Nội dung luật vai giống nhau cho mọi người.
+- Avatar chọn lúc vào phòng, ai cũng thấy và không đổi được sau đó.
+- Nút loa trên cùng bật âm thanh và rung (mặc định tắt, máy tự nhớ). Chỉ kêu ở ba lúc công khai: công bố người chết, kết quả sống chết và kết thúc ván.
 - Phiếu bầu đã gửi thì không đổi được. Lựa chọn ban đêm đổi được đến khi sang bước mới.
 - Hết giờ mà mọi máy đều tắt màn hình thì ván chờ đến khi có một máy mở lại.
 - Phòng quá 24 giờ bị xóa khi có người tạo phòng mới.

@@ -12,12 +12,14 @@ export interface Restored {
 
 export interface GameApi {
   view: PublicView | null;
+  /** By seat. */
+  avatars: number[];
   /** The player who must hold the device now, null on public screens. */
   seat: PlayerId | null;
   /** Set after a reload until the next action. */
   restored: Restored | null;
   privateFor(id: PlayerId): PrivateView;
-  start(config: GameConfig): SetupError[];
+  start(config: GameConfig, avatars: number[]): SetupError[];
   dispatch(action: Action): ActionError | null;
   quit(): void;
 }
@@ -30,29 +32,32 @@ export function useGame(rng: Rng): GameApi {
   const [saved] = useState(loadGame);
   const latest = useRef<GameState | null>(saved?.state ?? null);
   const [state, setState] = useState(latest.current);
+  const [avatars, setAvatars] = useState(saved?.avatars ?? []);
   const [restored, setRestored] = useState<Restored | null>(
     saved && { config: saved.state.config, clockLeft: saved.clockLeft },
   );
 
-  function save(next: GameState | null) {
+  function save(next: GameState | null, faces = avatars) {
     latest.current = next;
     setState(next);
     setRestored(null);
-    storeGame(next?.phase === 'end' ? null : next);
+    setAvatars(faces);
+    storeGame(next === null || next.phase === 'end' ? null : { state: next, avatars: faces });
   }
 
   const view = state && publicView(state);
   return {
     view,
+    avatars,
     seat: view?.waitingFor[0] ?? null,
     restored,
     privateFor: (id) => (state ? privateView(state, id) : { kind: 'none' }),
-    start(config) {
+    start(config, faces) {
       const game = createGame(config, rng);
       if (!game.ok) return game.errors;
       // Also forgets the clock of the game before.
       storeGame(null);
-      save(game.state);
+      save(game.state, faces);
       return [];
     },
     dispatch(action) {

@@ -13,6 +13,7 @@ export {
   suggestRoles,
   validateSetup,
 } from './setup';
+export { upgradeRules, upgradeState } from './upgrade';
 export { nightDeaths, privateView, publicView } from './view';
 export type { NightTask, PrivateView, PublicPlayer, PublicView } from './view';
 export type * from './types';

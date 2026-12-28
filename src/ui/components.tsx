@@ -1,45 +1,101 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import type { KeyboardEvent, MouseEvent, ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { KeyboardEvent, MouseEvent, PointerEvent, ReactNode, RefObject } from 'react';
 import { createPortal } from 'react-dom';
+import type { PlayerId } from '../engine';
 import { useCountdown } from '../passplay/useCountdown';
+import { SeatAvatar } from './Avatar';
+import { Logo } from './Logo';
+import { Icon } from './icons';
+import { cue, isSoundOn, setSound } from './sound';
 import { T } from './text';
 
 /** Taps right after a screen change belong to the previous screen, e.g. a double tap on "Xong". */
 const TAP_GUARD_MS = 400;
+/** A finger that rests this long opens a card. One that moves further than the slop is swiping. */
+const HOLD_MS = 250;
+const HOLD_SLOP_PX = 8;
+
+/** Marks a scrolling box with `more` while there is something below. Runs again after every render of its owner. */
+function useFade(box: RefObject<HTMLElement | null>): void {
+  const update = useCallback(() => {
+    const { classList, scrollHeight, scrollTop, clientHeight } = box.current!;
+    classList.toggle('more', scrollHeight - scrollTop - clientHeight > 4);
+  }, [box]);
+  useLayoutEffect(update);
+  useEffect(() => {
+    const element = box.current!;
+    element.addEventListener('scroll', update, { passive: true });
+    window.addEventListener('resize', update);
+    return () => {
+      element.removeEventListener('scroll', update);
+      window.removeEventListener('resize', update);
+    };
+  }, [box, update]);
+}
 
 interface ShellProps {
   title: ReactNode;
   /** Buttons of the header. Must be the same for every seat on private screens. */
   menu?: ReactNode;
-  /** Gives the menu a row of its own. */
-  wrap?: boolean;
   /** Shown right below the header. */
   banner?: ReactNode;
   footer?: ReactNode;
   children: ReactNode;
 }
 
-export function Shell({ title, menu, wrap = false, banner, footer, children }: ShellProps) {
+/** As tall as the phone: only the middle scrolls. */
+export function Shell({ title, menu, banner, footer, children }: ShellProps) {
   const [shownAt] = useState(() => Date.now());
   function guard(event: MouseEvent) {
     if (Date.now() - shownAt < TAP_GUARD_MS) event.stopPropagation();
   }
+  const main = useRef<HTMLElement>(null);
+  useFade(main);
   useEffect(() => {
-    document.documentElement.scrollTop = 0;
+    main.current!.scrollTop = 0;
   }, []);
   return (
     <div className="app">
-      <header className={wrap ? 'top wrap' : 'top'}>
+      <header className="top">
+        <Logo className="brand" />
         <span className="title">{title}</span>
         {menu}
+        <MuteButton />
       </header>
       {banner}
-      <main>{children}</main>
+      <main ref={main}>{children}</main>
       {footer && (
         <div className="foot" onClickCapture={guard}>
           {footer}
         </div>
       )}
+    </div>
+  );
+}
+
+/** Off until somebody turns it on: phones lie on a table at night. */
+function MuteButton() {
+  const [on, setOn] = useState(isSoundOn);
+  function toggle() {
+    setSound(!on);
+    setOn(!on);
+    // Lets the player hear it. The tap also gives the page the right to play.
+    cue('verdict');
+  }
+  return (
+    <button type="button" className="icon ghost" aria-label={on ? T.soundOff : T.soundOn} onClick={toggle}>
+      <Icon name={on ? 'soundOn' : 'soundOff'} />
+    </button>
+  );
+}
+
+/** The one part of a screen that scrolls, for a long list of names. */
+export function ScrollList({ className = '', children }: { className?: string; children: ReactNode }) {
+  const list = useRef<HTMLDivElement>(null);
+  useFade(list);
+  return (
+    <div ref={list} className={`scroll ${className}`}>
+      {children}
     </div>
   );
 }
@@ -61,6 +117,7 @@ export function Notice({ kind = '', children }: { kind?: '' | 'ok' | 'warn' | 'e
 
 interface LockScreenProps {
   title: string;
+  seat: PlayerId;
   name: string;
   menu: ReactNode;
   /** The first screen after a reload. */
@@ -68,7 +125,7 @@ interface LockScreenProps {
   onUnlock(): void;
 }
 
-export function LockScreen({ title, name, menu, reopened, onUnlock }: LockScreenProps) {
+export function LockScreen({ title, seat, name, menu, reopened, onUnlock }: LockScreenProps) {
   return (
     <Shell
       title={title}
@@ -87,6 +144,7 @@ export function LockScreen({ title, name, menu, reopened, onUnlock }: LockScreen
       }
     >
       <div className="grow center">
+        <Portrait seat={seat} />
         <p className="muted">{T.lock.pass}</p>
         <Heading>
           <span className="big">{name}</span>
@@ -97,15 +155,36 @@ export function LockScreen({ title, name, menu, reopened, onUnlock }: LockScreen
   );
 }
 
-interface PlayerGridProps {
-  players: { id: number; name: string }[];
-  picked: number[];
-  onPick(id: number): void;
-  isDisabled?(id: number): boolean;
-  tag?(id: number): string;
+/** Avatar and name, for lists in a sentence or a row. */
+export function Person({ seat, name }: { seat: PlayerId; name: string }) {
+  return (
+    <span className="person">
+      <SeatAvatar seat={seat} />
+      {name}
+    </span>
+  );
 }
 
-export function PlayerGrid({ players, picked, onPick, isDisabled, tag }: PlayerGridProps) {
+export function Portrait({ seat }: { seat: PlayerId }) {
+  return (
+    <div className="portrait">
+      <SeatAvatar seat={seat} />
+    </div>
+  );
+}
+
+interface PlayerGridProps {
+  players: { id: PlayerId; name: string }[];
+  picked: PlayerId[];
+  onPick(id: PlayerId): void;
+  isDisabled?(id: PlayerId): boolean;
+  /** A second line. Without a text there is no line, so the cell may be lower. */
+  tag?(id: PlayerId): string;
+  /** A cell after the last player. */
+  children?: ReactNode;
+}
+
+export function PlayerGrid({ players, picked, onPick, isDisabled, tag, children }: PlayerGridProps) {
   return (
     <div className="grid">
       {players.map(({ id, name }) => (
@@ -116,10 +195,14 @@ export function PlayerGrid({ players, picked, onPick, isDisabled, tag }: PlayerG
           disabled={isDisabled?.(id)}
           onClick={() => onPick(id)}
         >
-          {name}
-          <span className="sub">{tag?.(id) || '\u00a0'}</span>
+          <SeatAvatar seat={id} />
+          <span className="who">
+            {name}
+            {tag?.(id) && <span className="sub">{tag(id)}</span>}
+          </span>
         </button>
       ))}
+      {children}
     </div>
   );
 }
@@ -176,27 +259,58 @@ interface HoldToRevealProps {
   onSeen(): void;
 }
 
-/** Shows the children only while pressed, and hides them as soon as the press may have ended. */
+/** Shows the children only while pressed, and hides them as soon as the press may have ended. A swipe never opens them. */
 export function HoldToReveal({ cover, children, onSeen }: HoldToRevealProps) {
   const [held, setHeld] = useState(false);
-  const hide = useCallback(() => setHeld(false), []);
+  const card = useRef<HTMLButtonElement>(null);
+  const isOpen = useRef(false);
+  /** A finger that rests on the closed card. */
+  const press = useRef<{ x: number; y: number; timer: ReturnType<typeof setTimeout> } | null>(null);
+  const cancel = useCallback(() => {
+    clearTimeout(press.current?.timer);
+    press.current = null;
+  }, []);
+  const hide = useCallback(() => {
+    cancel();
+    isOpen.current = false;
+    setHeld(false);
+  }, [cancel]);
   const show = () => {
+    cancel();
+    isOpen.current = true;
     setHeld(true);
     onSeen();
   };
   useHideOnLeave(hide);
+  useEffect(() => cancel, [cancel]);
+  // Once open, a trembling finger must not become a scroll that closes the card. React listens passively only.
+  useEffect(() => {
+    const button = card.current!;
+    const block = (event: TouchEvent) => {
+      if (isOpen.current && event.cancelable) event.preventDefault();
+    };
+    button.addEventListener('touchmove', block, { passive: false });
+    return () => button.removeEventListener('touchmove', block);
+  }, []);
+
+  function onPointerMove({ clientX, clientY }: PointerEvent) {
+    if (press.current && Math.hypot(clientX - press.current.x, clientY - press.current.y) > HOLD_SLOP_PX) cancel();
+  }
 
   const isHoldKey = (event: KeyboardEvent) => event.key === ' ' || event.key === 'Enter';
   return (
     <button
+      ref={card}
       type="button"
       className="hold"
       onPointerDown={(event) => {
         if (event.button !== 0) return;
         // Keeps the release event even when the finger slides off the card.
         event.currentTarget.setPointerCapture(event.pointerId);
-        show();
+        cancel();
+        press.current = { x: event.clientX, y: event.clientY, timer: setTimeout(show, HOLD_MS) };
       }}
+      onPointerMove={onPointerMove}
       onPointerUp={hide}
       onPointerCancel={hide}
       onLostPointerCapture={hide}

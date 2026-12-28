@@ -1,7 +1,7 @@
 import { teamOf } from './roles';
 import type { GameState, Winner } from './types';
 
-/** Call only when the last-words queue is empty. */
+/** Call only when nobody has to speak any more. */
 export function checkWin(state: GameState): Winner | null {
   if (state.instantWinner) return state.instantWinner;
 

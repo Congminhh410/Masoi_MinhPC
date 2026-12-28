@@ -51,7 +51,7 @@ export function roleGuide(rules: HouseRules): Record<RoleId, RoleGuide> {
       tip: sentences(
         rules.guardSelf ? 'Được tự bảo vệ.' : 'Không được tự bảo vệ.',
         rules.guardNoRepeat && 'Không được bảo vệ cùng một người 2 đêm liền.',
-        'Chỉ chống Sói cắn, không chống độc, treo cổ hay súng.',
+        'Chỉ chống Sói cắn, không chống độc, treo cổ hay Thợ săn kéo theo.',
       ),
     },
     witch: {
@@ -64,11 +64,14 @@ export function roleGuide(rules: HouseRules): Record<RoleId, RoleGuide> {
       ),
     },
     hunter: {
-      what: 'Khi chết, được bắn kéo theo 1 người. Có thể không bắn.',
-      when: 'Ở lượt lời cuối, sau khi bị loại.',
-      tip: rules.hunterAlwaysShoots
-        ? 'Chết vì lý do nào cũng được bắn. Nghĩ sẵn người mình nghi nhất.'
-        : 'Chết vì độc hoặc theo Cặp đôi thì không được bắn.',
+      what: 'Chọn 1 người đi cùng, được không chọn. Nếu bạn chết đêm đó, người ấy chết theo.',
+      when: 'Mỗi đêm, cùng lúc với Bảo vệ, Sói và Tiên tri.',
+      tip: sentences(
+        rules.hunterLynch ? 'Bị treo cổ thì kéo theo người đã chọn đêm liền trước.' : 'Bị treo cổ thì không kéo theo ai.',
+        rules.hunterAlwaysShoots
+          ? 'Chết vì độc hoặc theo Cặp đôi cũng kéo theo.'
+          : 'Chết vì độc hoặc theo Cặp đôi thì không kéo theo ai.',
+      ),
     },
     cupid: {
       what: 'Ghép 2 người thành Cặp đôi (có thể có chính mình). Một người chết, người kia chết theo.',
@@ -78,7 +81,7 @@ export function roleGuide(rules: HouseRules): Record<RoleId, RoleGuide> {
     elder: {
       what: `Chịu được ${rules.elderArmour} lần Sói cắn.`,
       when: 'Tự động, bạn không cần làm gì.',
-      tip: 'Độc, treo cổ và súng vẫn giết được Già làng.',
+      tip: 'Độc, treo cổ và Thợ săn kéo theo vẫn giết được Già làng.',
     },
     fool: {
       what: foolText(rules),
@@ -123,18 +126,20 @@ export function nightFlow(roles: RoleId[]): string[] {
   return present([
     has('thief') && 'Ăn trộm (đêm 1)',
     has('cupid') && 'Cupid (đêm 1)',
-    present([has('guard') && 'Bảo vệ', 'Ma sói', has('seer') && 'Tiên tri']).join(', '),
+    present([has('guard') && 'Bảo vệ', 'Ma sói', has('seer') && 'Tiên tri', has('hunter') && 'Thợ săn']).join(', '),
     has('witch') && 'Phù thủy',
   ]);
 }
 
-export function dayFlow(roles: RoleId[], rules: HouseRules): string[] {
+export function dayFlow(rules: HouseRules): string[] {
   return present([
     'Trời sáng: công bố ai đã chết, không nói vai.',
-    roles.includes('hunter') ? 'Người chết nói lời cuối (Thợ săn bắn ở đây).' : 'Người chết nói lời cuối.',
+    rules.nightLastWords && 'Người chết đêm qua lần lượt nói lời cuối.',
+    rules.mayor && rules.mayorSuccessor && 'Thị trưởng chết thì chọn người kế nhiệm, có tác dụng từ vòng sau.',
     rules.mayor && 'Ngày đầu: cả làng bầu Thị trưởng (phiếu treo cổ tính 2).',
     'Thảo luận: tìm ra Sói.',
-    'Bỏ phiếu treo cổ. Hòa phiếu thì không ai bị treo.',
+    'Bỏ phiếu: người nhiều phiếu nhất lên giàn nói lời cuối. Hòa phiếu thì không ai lên giàn.',
+    'Cả làng chọn sống hay chết: chỉ bị treo khi phiếu Chết nhiều hơn phiếu Sống.',
   ]);
 }
 

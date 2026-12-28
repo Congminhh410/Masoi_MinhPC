@@ -7,13 +7,14 @@ import { HOST_AWAY_MS } from '../../online/protocol';
 import type { RoomView, SeatState } from '../../online/protocol';
 import { useNow } from '../../online/useRoom';
 import { useWakeLock } from '../../online/useWakeLock';
+import { AvatarContext, SeatAvatar } from '../Avatar';
 import { LogList } from '../InfoSheets';
-import { RolesButton } from '../RolesSheet';
+import { RolesSheet } from '../RolesSheet';
 import { HoldToReveal, Sheet, TimerBar, clockText } from '../components';
 import { T, TEAM_NAMES } from '../text';
 import { Fit } from './Fit';
 import { Frame, useRequest } from './Frame';
-import { Dawn, Discussion, End, LastWords, Poll, Result } from './OnlineDay';
+import { Dawn, Discussion, End, Gallows, LastWords, Poll, Result, Successor, Verdict } from './OnlineDay';
 import { OnlineNight } from './OnlineNight';
 
 const text = T.online.game;
@@ -50,18 +51,32 @@ export function OnlineGame(game: Omit<GameProps, 'check'>) {
   const { phase, night } = room.game!;
   const props: GameProps = { ...game, check: useCheck(seat, night) };
   useWakeLock(room.settings.keepAwake && phase !== 'end');
+  return (
+    <AvatarContext value={room.players.map((player) => player.avatarId)}>
+      <StepScreen {...props} />
+    </AvatarContext>
+  );
+}
+
+function StepScreen(props: GameProps) {
   // A new key per step: every step starts with a fresh screen and a covered card.
-  const key = room.step;
-  switch (phase) {
+  const key = props.room.step;
+  switch (gameOf(props.room).phase) {
     case 'night':
       return <OnlineNight key={key} {...props} />;
     case 'dawn':
       return <Dawn key={key} {...props} />;
     case 'lastWords':
       return <LastWords key={key} {...props} />;
+    case 'successor':
+      return <Successor key={key} {...props} />;
     case 'election':
     case 'vote':
       return <Poll key={key} {...props} />;
+    case 'gallows':
+      return <Gallows key={key} {...props} />;
+    case 'verdict':
+      return <Verdict key={key} {...props} />;
     case 'discussion':
       return <Discussion key={key} {...props} />;
     case 'result':
@@ -91,7 +106,6 @@ export function GameFrame({ game, label, ownFooter, footer, children }: GameFram
     <Frame
       title={<StepTitle room={room} now={now} label={label} />}
       menu={<GameMenu {...game} />}
-      wrap
       banner={isPaused(room) && <PauseBanner {...game} />}
       ownFooter={ownFooter}
       footer={footer}
@@ -143,54 +157,39 @@ function StepTitle({ room, now, label }: Pick<GameProps, 'room' | 'now'> & { lab
   );
 }
 
+interface SheetProps extends GameProps {
+  onClose(): void;
+}
+
 /** Drops the game for everybody, after a question. The sheet stays open until the server has answered. */
-function RestartButton({ client, room }: GameProps) {
-  const [asking, setAsking] = useState(false);
+function RestartSheet({ client, room, onClose }: SheetProps) {
   const { busy, notice, send } = useRequest(client);
   const { code, step } = room;
   return (
-    <>
-      <button type="button" className="small ghost" onClick={() => setAsking(true)}>
-        {text.restart}
+    <Sheet label={text.restartTitle} dismiss={text.restartDismiss} onClose={onClose}>
+      <h2>{text.restartTitle}</h2>
+      <p>{text.restartBody}</p>
+      {notice}
+      <button type="button" className="primary" disabled={busy} onClick={() => void send({ op: 'restart', code, step })}>
+        {text.restartConfirm}
       </button>
-      {asking && (
-        <Sheet label={text.restartTitle} dismiss={text.restartDismiss} onClose={() => setAsking(false)}>
-          <h2>{text.restartTitle}</h2>
-          <p>{text.restartBody}</p>
-          {notice}
-          <button type="button" className="primary" disabled={busy} onClick={() => void send({ op: 'restart', code, step })}>
-            {text.restartConfirm}
-          </button>
-        </Sheet>
-      )}
-    </>
+    </Sheet>
   );
 }
 
-function GameMenu(props: GameProps) {
-  const { room, seat, presence, onExit } = props;
-  const [sheet, setSheet] = useState<'players' | 'log' | null>(null);
-  const game = gameOf(room);
-  const close = () => setSheet(null);
+function PlayersSheet({ room, seat, presence, onClose }: SheetProps) {
   return (
-    <>
-      <button type="button" className="small ghost" onClick={() => setSheet('players')}>
-        {text.players}
-      </button>
-      <button type="button" className="small ghost" onClick={() => setSheet('log')}>
-        {T.log}
-      </button>
-      <RolesButton game={game} />
-      {room.hostPid === seat.pid && <RestartButton {...props} />}
-      {sheet === 'players' && (
-        <Sheet label={text.players} onClose={close}>
-          <h2>{text.players}</h2>
-          <ul className="plist">
-            {game.players.map(({ id, name, alive, canVote, isMayor, shownRole }) => {
-              const { pid, bot } = room.players[id]!;
-              return (
-                <li key={id}>
-                  <span className="fill">{name}</span>
+    <Sheet label={text.players} onClose={onClose}>
+      <h2>{text.players}</h2>
+      <ul className="plist">
+        {gameOf(room).players.map(({ id, name, alive, canVote, isMayor, shownRole }) => {
+          const { pid, bot } = room.players[id]!;
+          return (
+            <li key={id}>
+              <SeatAvatar seat={id} />
+              <div className="who">
+                {name}
+                <div className="tags">
                   {pid === seat.pid && <span className="badge ok">{T.online.you}</span>}
                   {pid === room.hostPid && <span className="badge">{T.online.host}</span>}
                   {isMayor && <span className="badge warn">{T.day.mayorTag}</span>}
@@ -201,22 +200,62 @@ function GameMenu(props: GameProps) {
                     <span className="badge">{T.online.offline}</span>
                   )}
                   <span className={alive ? 'badge ok' : 'badge dead'}>{alive ? text.alive : text.out}</span>
-                </li>
-              );
-            })}
-          </ul>
-        </Sheet>
-      )}
-      {sheet === 'log' && (
-        <Sheet label={T.sheets.log} onClose={close}>
-          <h2>{T.sheets.log}</h2>
-          <LogList log={game.log} names={game.players.map((player) => player.name)} over={game.ending !== null} />
-          <p className="muted">{text.leaveHint(room.code)}</p>
-          <button type="button" className="ghost" onClick={onExit}>
-            {text.leave}
+                </div>
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+    </Sheet>
+  );
+}
+
+function LogSheet({ room, onExit, onClose }: SheetProps) {
+  const game = gameOf(room);
+  return (
+    <Sheet label={T.sheets.log} onClose={onClose}>
+      <h2>{T.sheets.log}</h2>
+      <LogList log={game.log} names={game.players.map((player) => player.name)} over={game.ending !== null} />
+      <p className="muted">{text.leaveHint(room.code)}</p>
+      <button type="button" className="ghost" onClick={onExit}>
+        {text.leave}
+      </button>
+    </Sheet>
+  );
+}
+
+/** One button for all, so that the header stays a single row. Each choice replaces the list of choices. */
+function GameMenu(props: GameProps) {
+  const { room, seat } = props;
+  const [sheet, setSheet] = useState<'menu' | 'players' | 'log' | 'roles' | 'restart' | null>(null);
+  const close = () => setSheet(null);
+  return (
+    <>
+      <button type="button" className="small ghost" aria-haspopup="dialog" onClick={() => setSheet('menu')}>
+        {text.menu}
+      </button>
+      {sheet === 'menu' && (
+        <Sheet label={text.menu} onClose={close}>
+          <button type="button" onClick={() => setSheet('players')}>
+            {text.players}
           </button>
+          <button type="button" onClick={() => setSheet('log')}>
+            {T.log}
+          </button>
+          <button type="button" onClick={() => setSheet('roles')}>
+            {T.roleSheet.title}
+          </button>
+          {room.hostPid === seat.pid && (
+            <button type="button" onClick={() => setSheet('restart')}>
+              {text.restart}
+            </button>
+          )}
         </Sheet>
       )}
+      {sheet === 'players' && <PlayersSheet {...props} onClose={close} />}
+      {sheet === 'log' && <LogSheet {...props} onClose={close} />}
+      {sheet === 'roles' && <RolesSheet game={gameOf(room)} onClose={close} />}
+      {sheet === 'restart' && <RestartSheet {...props} onClose={close} />}
     </>
   );
 }

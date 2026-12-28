@@ -1,7 +1,8 @@
-import { EXTRA_SECONDS, ROLES } from '../engine';
+import { EXTRA_SECONDS, MIN_PLAYERS, ROLES } from '../engine';
 import type {
   ActionError,
   DeathCause,
+  HouseRules,
   LogEntry,
   NightRound,
   PlayerId,
@@ -34,9 +35,15 @@ const CAUSES: Record<DeathCause, string> = {
   wolf: 'bị Sói cắn',
   poison: 'trúng độc',
   lover: 'theo Cặp đôi',
-  shot: 'bị Thợ săn bắn',
+  shot: 'bị Thợ săn kéo theo',
   lynch: 'bị treo cổ',
 };
+
+/** For the end screen, where it stands alone. */
+export function causeText(cause: DeathCause): string {
+  const text = CAUSES[cause];
+  return text[0]!.toUpperCase() + text.slice(1);
+}
 
 export const WINNER_TEXT: Record<Winner, string> = {
   village: 'Dân làng thắng',
@@ -45,6 +52,15 @@ export const WINNER_TEXT: Record<Winner, string> = {
   tanner: 'Kẻ chán đời thắng',
   fool: 'Thằng ngốc thắng',
   draw: 'Hòa: không còn ai sống',
+};
+
+export const WINNER_STORY: Record<Winner, string> = {
+  village: 'Trời hửng sáng. Con sói cuối cùng đã gục.',
+  wolf: 'Trăng lên. Ngôi làng thuộc về bầy sói.',
+  lovers: 'Hai người yêu nhau sống sót sau cùng.',
+  tanner: 'Bị treo cổ, đúng như ý muốn.',
+  fool: 'Cả làng đã treo nhầm người.',
+  draw: 'Ngôi làng không còn một bóng người.',
 };
 
 const ERRORS: Record<ActionError, string> = {
@@ -63,8 +79,7 @@ const ERRORS: Record<ActionError, string> = {
   noVictim: 'Đêm nay không có ai để cứu.',
   selfHeal: 'Luật nhóm không cho tự cứu lúc này.',
   onePotion: 'Mỗi đêm chỉ được dùng 1 bình.',
-  cannotShoot: 'Bạn không được bắn.',
-  heirRequired: 'Hãy chỉ định Thị trưởng mới.',
+  selfTarget: 'Không chọn được chính mình.',
   loverVote: 'Không được bỏ phiếu treo người trong Cặp đôi của mình.',
 };
 
@@ -88,6 +103,7 @@ const ROOM_ERRORS: Record<RoomError | 'network', string> = {
   staleStep: 'Bước này đã qua. Lựa chọn của bạn không được ghi.',
   tooEarly: 'Chưa sang bước tiếp được. Hãy thử lại sau ít giây.',
   paused: 'Ván đang tạm dừng. Hãy thử lại khi ván chạy tiếp.',
+  packDisagrees: 'Chưa xác nhận được. Giữ thẻ để xem lại.',
   badSetup: 'Thiết lập ván chưa hợp lệ.',
 };
 
@@ -171,7 +187,7 @@ export function formatLog({ key, params }: LogEntry, names: string[]): string {
     case 'extraDeaths':
       return `Có thêm người chết: ${list(params.ids)}.`;
     case 'hunterShot':
-      return `Thợ săn ${name(params.by)} bắn ${name(params.id)}.`;
+      return `Thợ săn ${name(params.by)} kéo ${name(params.id)} chết theo.`;
     case 'mayorElected':
       return `${name(params.id)} làm Thị trưởng${params.random ? ' (chọn ngẫu nhiên vì hòa phiếu)' : ''}.`;
     case 'mayorRevote':
@@ -179,7 +195,11 @@ export function formatLog({ key, params }: LogEntry, names: string[]): string {
     case 'mayorNamed':
       return `${name(params.id)} là Thị trưởng mới.`;
     case 'mayorNone':
-      return 'Làng không còn Thị trưởng.';
+      return 'Chức Thị trưởng bỏ trống.';
+    case 'accused':
+      return `Ngày ${params.day}: ${name(params.id)} bị đưa lên giàn.`;
+    case 'spared':
+      return `Ngày ${params.day}: ${name(params.id)} được tha.`;
     case 'lynched':
       return `Ngày ${params.day}: dân làng treo cổ ${name(params.id)}. Đã chết: ${list(params.ids)}.`;
     case 'nobodyLynched':
@@ -205,8 +225,12 @@ export function resultText({ outcome }: PollResult, names: string[]): string {
       return 'Hòa phiếu. Bầu lại một lần.';
     case 'mayor':
       return `${outcome.random ? 'Vẫn hòa, app chọn ngẫu nhiên. ' : ''}${names[outcome.id]} là Thị trưởng. Phiếu treo cổ tính 2.`;
+    case 'heir':
+      return `${outcome.random ? 'App chọn ngẫu nhiên. ' : ''}${names[outcome.id]} là Thị trưởng mới. Phiếu treo cổ tính 2 từ vòng sau.`;
     case 'nobody':
       return NOBODY_LYNCHED[outcome.reason];
+    case 'spared':
+      return `${names[outcome.id]} thoát treo cổ.`;
     case 'lynched': {
       const others = outcome.deaths.filter((id) => id !== outcome.id).map((id) => names[id]);
       return `${names[outcome.id]} bị treo cổ.${others.length > 0 ? ` ${others.join(', ')} cũng đã chết.` : ''}`;
@@ -216,6 +240,20 @@ export function resultText({ outcome }: PollResult, names: string[]): string {
   }
 }
 
+/** `alive`: a revealed Fool keeps living without the title. */
+export function mayorLostText({ mayorSuccessor }: HouseRules, alive: boolean): string {
+  const news = alive ? 'Thằng ngốc không còn là Thị trưởng.' : 'Thị trưởng đã chết.';
+  return mayorSuccessor ? news : `${news} Làng không còn phiếu tính 2.`;
+}
+
+/** Why the accused was hanged or spared. */
+export function verdictText({ live, die, liveVotes, dieVotes }: NonNullable<PollResult['verdict']>): string {
+  const votes = (count: number, ids: PlayerId[]) => `${count}${count > ids.length ? ' (Thị trưởng tính 2)' : ''}`;
+  if (liveVotes + dieVotes === 0) return 'Không ai bỏ phiếu Sống hay Chết';
+  if (liveVotes === dieVotes) return `Hòa ${votes(liveVotes, live)} – ${votes(dieVotes, die)}: Chết phải nhiều hơn Sống`;
+  return `Chết ${votes(dieVotes, die)}, Sống ${votes(liveVotes, live)}`;
+}
+
 export const T = {
   appName: 'Ma Sói',
   close: 'Đóng',
@@ -223,7 +261,29 @@ export const T = {
   doneIn: (seconds: number) => `Xong (${seconds})`,
   continue: 'Tiếp tục',
   log: 'Nhật ký',
+  soundOn: 'Bật âm thanh và rung',
+  soundOff: 'Tắt âm thanh và rung',
   rules: 'Luật',
+
+  avatar: {
+    title: 'Chọn avatar',
+    random: 'Ngẫu nhiên',
+    /** In the order of `AVATARS`. */
+    names: [
+      'Sói trăng',
+      'Quạ đen',
+      'Đèn lồng',
+      'Mắt tiên tri',
+      'Khiên sắt',
+      'Lọ độc',
+      'Nến đỏ',
+      'Mặt nạ',
+      'Chìa khóa',
+      'Chuông đồng',
+      'Hoa hồng',
+      'Mũ săn',
+    ],
+  },
 
   home: {
     title: 'Ma Sói · 1 máy chuyền tay',
@@ -248,6 +308,7 @@ export const T = {
     noPlayers: 'Chưa có người chơi nào. Bấm "Thêm người".',
     defaultName: (n: number) => `Người ${n}`,
     nameLabel: (n: number) => `Tên người ${n}`,
+    avatarLabel: (n: number) => `Avatar người ${n}`,
     namePlaceholder: 'Tên người chơi',
     remove: (n: number) => `Xóa người ${n}`,
     add: '+ Thêm người',
@@ -257,22 +318,30 @@ export const T = {
     manual: 'Đã chỉnh tay.',
     mayorHint: 'Thị trưởng được bầu, không tốn lá bài.',
     summary: 'Tổng hợp vai',
-    cardTotal: (cards: number, players: number) => `${cards}/${players} lá`,
-    /** `gap` is the number of players minus the number of cards. */
-    cardGap: (gap: number) => (gap === 0 ? 'Đủ' : gap > 0 ? `Thiếu ${gap} lá` : `Thừa ${-gap} lá`),
+    cardTotal: (cards: number, players: number) => `${cards}/${players}`,
+    cardGap(cards: number, players: number) {
+      const gap = players - cards;
+      if (gap === 0) return `Đủ lá cho ${players} người`;
+      return `${cards} lá cho ${players} người. ${gap > 0 ? `Thiếu ${gap}` : `Thừa ${-gap}`} lá.`;
+    },
     noRoles: 'Chưa chọn vai nào',
     roleCount: (name: string, count: number) => `${name} × ${count}`,
     less: (role: string) => `Bớt ${role}`,
     more: (role: string) => `Thêm ${role}`,
     thiefHint: 'Có Ăn trộm: app tự thêm 2 lá Dân vào bộ rồi để dư 2 lá ngẫu nhiên.',
-    useSuggestion: 'Dùng lại gợi ý',
+    balance: 'Chia cân bằng nhanh',
     toRules: 'Tiếp: luật và thời gian',
     start: 'Bắt đầu ván',
     houseRules: 'Luật nhóm',
     mayorCard: 'Thị trưởng',
     mayor: 'Chơi có Thị trưởng',
-    mayorOn: 'Bầu trước ngày đầu. Phiếu treo cổ tính 2, chết thì chỉ định người kế.',
+    mayorOn: 'Bầu trước ngày đầu. Phiếu treo cổ tính 2.',
     mayorOff: 'Không bầu: ngày đầu vào thẳng thảo luận, mỗi người 1 phiếu.',
+    mayorSuccessor: 'Thị trưởng chọn người kế nhiệm',
+    mayorSuccessorHint: 'Tắt: Thị trưởng chết thì chức mất.',
+    night: 'Đêm',
+    nightLastWords: 'Người chết ban đêm được trăng trối',
+    nightLastWordsHint: 'Tắt: công bố xong vào thẳng thảo luận.',
     guard: 'Bảo vệ',
     guardSelf: 'Được tự bảo vệ',
     guardNoRepeat: 'Không che 1 người 2 đêm liền',
@@ -282,6 +351,9 @@ export const T = {
     witchBothPotions: 'Được dùng 2 bình trong 1 đêm',
     witchSelfHeal: 'Tự cứu',
     witchSelfHealOptions: { off: 'Tắt', first: 'Chỉ đêm 1', always: 'Mọi đêm' },
+    hunter: 'Thợ săn',
+    hunterLynch: 'Treo cổ Thợ săn vẫn kéo theo',
+    hunterLynchHint: 'Kéo theo người đã chọn đêm liền trước.',
     others: 'Vai khác',
     fool: 'Thằng ngốc bị treo',
     foolOptions: {
@@ -295,7 +367,7 @@ export const T = {
     tannerOptions: { end: 'Thắng ngay, hết ván', side: 'Thắng phụ, chơi tiếp' },
     elderArmour: 'Giáp Già làng',
     elderArmourOptions: { 1: 'Đỡ 1 lần cắn', 2: 'Đỡ 2 lần cắn' },
-    hunterAlwaysShoots: 'Thợ săn được bắn khi chết vì độc / cặp đôi',
+    hunterAlwaysShoots: 'Thợ săn kéo theo cả khi chết vì độc / cặp đôi',
     wolfWin: 'Sói thắng khi',
     wolfWinOptions: { parity: 'Số Sói ≥ số người còn lại', wipe: 'Hết Dân' },
     timers: 'Thời gian',
@@ -346,6 +418,7 @@ export const T = {
     guard: 'Bảo vệ: chọn người cần che.',
     guardHint: 'Người được che không chết vì Sói cắn đêm nay.',
     guardNone: 'Không chọn thì đêm nay không che ai.',
+    hunter: ['Thợ săn: chọn người đi cùng.', 'Nếu đêm nay bạn chết, người này chết theo.', 'Không chọn thì không kéo theo ai.'],
     lastNight: 'Đêm trước',
     /** By the number of bites this night. */
     wolf: ['Ma sói: đêm nay không cắn được.', 'Ma sói: chọn nạn nhân.', 'Ma sói: chọn tối đa 2 nạn nhân.'] as const,
@@ -376,22 +449,36 @@ export const T = {
   dawn: {
     title: (day: number) => `Sáng ngày ${day}`,
     heading: 'Trời sáng',
-    died: 'Đêm qua đã chết:',
+    dead: (name: string) => `${name} đã chết`,
+    stamp: 'ĐÃ CHẾT',
+    replay: 'Xem lại dấu đóng',
     secret: 'Vai của người chết được giữ kín đến hết ván.',
     peace: 'Bình yên',
     nobody: 'Đêm qua không ai chết.',
-    extraTitle: 'Công bố',
-    extra: 'Có thêm người chết',
     toLastWords: 'Người chết nói lời cuối',
+    toDiscussion: 'Vào thảo luận',
   },
 
+  /** Public: the dead speak one after another. */
   lastWords: {
-    title: 'Lời cuối',
-    demotedTitle: 'Chuyển chức Thị trưởng',
-    idle: ['Bạn không còn việc gì.', 'Cứ chạm một ô bất kỳ (không có tác dụng), chờ rồi bấm Xong.'],
-    hunter: ['Thợ săn: chọn người bị kéo theo.', 'Không chọn ai nghĩa là không bắn.'],
-    mayor: 'Thị trưởng: chỉ định người kế nhiệm.',
-    done: 'Xong, chuyền máy lại',
+    title: (day: number) => `Ngày ${day} · Lời cuối`,
+    heading: (name: string) => `Lời cuối của ${name}`,
+    own: 'Lời cuối của bạn',
+    listen: 'Cả làng lắng nghe.',
+    speak: 'Hãy nói lời cuối. Đừng nói vai của mình.',
+    left: (count: number) => `Còn ${count} người nói lời cuối.`,
+    wait: 'Chờ lượt lời cuối kết thúc…',
+  },
+
+  successor: {
+    title: (day: number) => `Ngày ${day} · Thị trưởng`,
+    choose: 'Chọn người kế nhiệm',
+    hint: 'Chỉ màn hình của bạn có danh sách này. Người được chọn làm Thị trưởng từ vòng sau.',
+    pickOne: 'Chọn một người',
+    give: (name: string) => `Trao chức cho ${name}`,
+    wait: 'Chờ Thị trưởng chọn người kế nhiệm…',
+    random: 'Hết giờ hoặc chủ phòng bỏ qua thì app chọn ngẫu nhiên.',
+    announced: 'Thị trưởng mới',
   },
 
   day: {
@@ -417,7 +504,7 @@ export const T = {
     lynch: 'Bỏ phiếu treo cổ',
     title: (day: number, poll: string) => `Ngày ${day} · ${poll}`,
     electionHint: 'Thị trưởng có phiếu treo cổ tính 2.',
-    lynchHint: 'Hòa phiếu thì không ai bị treo.',
+    lynchHint: 'Người nhiều phiếu nhất lên giàn, rồi cả làng chọn sống hay chết. Hòa phiếu thì không ai lên giàn.',
     second: 'Đây là lượt bầu lại.',
     double: 'Bạn là Thị trưởng: phiếu tính 2.',
     lover: 'Cặp đôi',
@@ -433,6 +520,35 @@ export const T = {
     again: 'Bầu lại',
   },
 
+  /** Last words on the gallows, then the vote on life or death. */
+  trial: {
+    speechTitle: (day: number) => `Ngày ${day} · Trăng trối`,
+    accused: (name: string) => `${name} đang trên giàn`,
+    accusedMe: 'Bạn đang trên giàn',
+    listen: 'Lắng nghe lời cuối trước khi quyết định.',
+    speak: 'Hãy nói lời cuối. Sau đó cả làng quyết định sống chết.',
+    totals: (rows: string[]) => `Phiếu đưa lên giàn: ${rows.join(', ')}.`,
+    blank: (count: number) => `phiếu trắng ${count}`,
+    wait: 'Chờ lời cuối kết thúc…',
+    title: (day: number) => `Ngày ${day} · Sống hay chết`,
+    heading: (name: string) => `Số phận của ${name}`,
+    own: 'Phiếu của bạn',
+    live: 'Sống',
+    liveHint: (name: string) => `Tha cho ${name}`,
+    die: 'Chết',
+    dieHint: (name: string) => `Treo cổ ${name}`,
+    dieLover: 'Không được treo người trong Cặp đôi của mình',
+    skip: 'Không vote',
+    skipHint: 'Không bỏ phiếu cho ai',
+    rule: 'Chỉ bị treo khi phiếu Chết nhiều hơn phiếu Sống.',
+    mayor: 'Phiếu Thị trưởng tính 2.',
+    secret: 'Ai chọn gì chỉ hiện sau khi chốt.',
+    timeout: 'Hết giờ mà chưa xác nhận thì tính là Không vote.',
+    groups: { live: 'Vote Sống', die: 'Vote Chết', skip: 'Không vote' },
+    people: (count: number) => `${count} người`,
+    nobody: 'Không có ai.',
+  },
+
   /** The table votes by hand on a shared device. The reminders depend on the group's rules only, so they tell nothing. */
   tableVote: {
     election: {
@@ -443,13 +559,19 @@ export const T = {
     },
     lynch: {
       heading: 'Cả làng giơ tay',
-      hint: 'Một người bấm người bị treo cổ, rồi xác nhận.',
+      hint: 'Một người bấm người bị đưa lên giàn, rồi xác nhận.',
       reminder: 'Được tự bầu mình. Người mất quyền bầu không giơ tay. Hai người yêu nhau không bầu treo cổ nhau.',
-      confirm: (name: string) => `Xác nhận: treo cổ ${name}`,
+      confirm: (name: string) => `Xác nhận: đưa ${name} lên giàn`,
     },
     mayorVote: 'Phiếu Thị trưởng tính 2.',
     nobody: 'Không treo ai',
     nobodyHint: '(hoà hoặc cả bàn bỏ qua)',
+    trialHeading: (name: string) => `Treo cổ ${name}?`,
+    trialHint: 'Cả làng giơ tay, rồi một người bấm kết quả.',
+    trialRule: 'Chỉ treo khi số tay Chết nhiều hơn số tay Sống. Người đang trên giàn cũng được giơ tay. Hai người yêu nhau không chọn Chết cho nhau.',
+    hang: 'Treo',
+    spare: 'Tha',
+    toVerdict: 'Quyết định sống chết',
     confirmNobody: 'Xác nhận: không treo ai',
     confirm: 'Xác nhận',
     back: (clock: string) => `Quay lại thảo luận (${clock})`,
@@ -459,14 +581,13 @@ export const T = {
     title: 'Kết thúc',
     open: 'Toàn bộ vai được lật. Nhật ký đầy đủ đã mở.',
     sideWin: (names: string) => `${names} (Kẻ chán đời) thắng phụ.`,
-    role: 'Vai',
-    status: 'Trạng thái',
-    alive: 'Sống',
+    alive: 'Sống sót',
     dead: 'Chết',
     lover: 'Cặp đôi',
     changed: (from: string, to: string) => `${from} → ${to}`,
     fullLog: 'Xem nhật ký đầy đủ',
     replay: 'Chơi lại với nhóm này',
+    flip: 'Lật lại bài',
     home: 'Về trang chủ',
   },
 
@@ -492,14 +613,14 @@ export const T = {
       'Bảo vệ',
       'Ma sói (cả bầy tối đa 1 nạn nhân, 2 ở đêm ngay sau khi Sói con chết)',
       'Tiên tri',
+      'Thợ săn (chọn người đi cùng)',
       'Phù thủy',
-      'Thợ săn (chỉ khi bị loại)',
     ],
     roles: 'Vai',
     skill: 'Kỹ năng',
     mayor: 'Thị trưởng',
     mayorTeam: 'Chức danh',
-    mayorSkill: 'Được bầu trước ngày đầu, phiếu treo cổ tính 2, chết thì chỉ định người kế.',
+    mayorSkill: 'Được bầu trước ngày đầu, phiếu treo cổ tính 2. Chết thì mất chức, hoặc chọn người kế nhiệm nếu nhóm bật luật này.',
     byCount: 'Gợi ý theo số người',
     wolves: 'Sói',
     specials: 'Vai chức năng',
@@ -524,7 +645,7 @@ export const T = {
     tip: 'Người mới:',
     mayor: 'Thị trưởng',
     mayorTeam: 'Chức danh, không phải lá bài',
-    mayorWhat: 'Phiếu treo cổ tính 2. Khi chết thì chỉ định người kế.',
+    mayorWhat: 'Phiếu treo cổ tính 2. Khi chết thì mất chức, hoặc chọn người kế nhiệm nếu nhóm bật luật này.',
     mayorWhen: 'Được cả làng bầu trước ngày đầu.',
   },
 
@@ -579,7 +700,6 @@ export const T = {
       players: (count: number) => `Người chơi (${count})`,
       roles: 'Roles',
       rules: 'Luật & giờ',
-      scan: 'Quét để vào phòng',
       qr: (code: string) => `Mã QR để vào phòng ${code}`,
       copy: 'Copy link mời',
       copied: 'Đã copy link',
@@ -599,6 +719,8 @@ export const T = {
       leaveHost: 'Bạn là chủ phòng. Phòng sẽ đóng cho mọi người.',
       leavePlayer: 'Bạn sẽ mất chỗ trong sảnh chờ.',
       leaveConfirm: 'Rời phòng',
+      toRoles: 'Tiếp: chia roles',
+      missing: (count: number) => `Cần từ ${MIN_PLAYERS} người. Còn thiếu ${count}.`,
       start: 'Bắt đầu ván',
       starting: 'Đang chia vai…',
       wolves: 'Ma sói',
@@ -623,6 +745,7 @@ export const T = {
     },
 
     game: {
+      menu: 'Menu',
       players: 'Người chơi',
       aliveCount: (count: number) => `Còn sống ${count}`,
       out: 'Đã loại',
@@ -652,15 +775,6 @@ export const T = {
       restartDismiss: 'Chơi tiếp ván này',
     },
 
-    /** Covers a last-words turn. Must be the same for every role. */
-    cover: {
-      lastWords: 'Lượt của bạn đang che',
-      hint: 'Bấm "Mở lượt của tôi" ở dưới, hoặc "Mở để xem hoặc đổi" nếu đã chọn.',
-      open: 'Mở lượt của tôi',
-      reopen: 'Mở để xem hoặc đổi',
-      close: 'Che lại',
-    },
-
     control: {
       label: 'Điều khiển của chủ phòng',
       pause: '❚❚ Tạm dừng',
@@ -675,11 +789,16 @@ export const T = {
       skipElection: 'Bầu Thị trưởng không ai bỏ phiếu thì bầu lại một lần, rồi app chọn ngẫu nhiên.',
       continueTitle: 'Sang bước tiếp theo?',
       continueBody: 'Lựa chọn đã gửi vẫn được tính. Ai chưa gửi coi như không làm gì (phiếu trắng).',
+      skipSpeechTitle: 'Kết thúc lời cuối?',
+      skipSpeechBody: 'Người đang nói sẽ dừng ở đây, ván sang bước tiếp theo.',
+      skipHeirTitle: 'Chọn người kế nhiệm ngẫu nhiên?',
+      skipHeirBody: 'Thị trưởng không chọn nữa. App chọn một người còn sống.',
       wait: 'Chờ thêm',
       /** A night that waits for everybody. Must not tell whether somebody is missing. */
       skipIn: (seconds: number) => `Bỏ qua (${seconds})`,
       skipNightTitle: 'Bỏ qua bước này?',
-      skipNightBody: 'Ai chưa gửi lựa chọn coi như không làm gì.',
+      skipNightBody:
+        'Ai chưa gửi lựa chọn coi như không làm gì. Bầy Sói chưa thống nhất thì tính theo số phiếu.',
       skipStandIn: 'Bỏ qua thay chủ phòng',
     },
 
@@ -689,7 +808,7 @@ export const T = {
       sent: 'Đã ghi nhận. Chờ hết giờ hoặc chủ phòng bấm "Tiếp tục".',
       allSent: 'Mọi người đã xác nhận.',
       sentWaiting: 'Đã ghi nhận. Chờ mọi người chọn xong.',
-      noClock: 'Đêm này đợi mọi người chọn xong, không đếm ngược.',
+      noClock: 'Đợi mọi người chọn xong, không đếm ngược.',
       steps: {
         thief: 'Bước Ăn trộm',
         cupid: 'Bước Cupid',
@@ -698,6 +817,12 @@ export const T = {
       } satisfies Record<NightRound, string>,
       moon: '① Trăng',
       star: '② Sao',
+      none: 'Không chọn ai',
+      /** Why a choice was not sent. Must not name a role. */
+      refused: {
+        self: 'Không chọn được chính mình. Hãy chọn người khác.',
+        repeat: 'Người này đã được chọn đêm trước. Hãy chọn người khác.',
+      },
       spare: (index: number) => `Lá ${index + 1}`,
       /** The held card. Everything here is seen by its owner only, except `hold`. */
       card: {
@@ -717,6 +842,9 @@ export const T = {
         guardHint: 'Chặn Sói cắn đêm nay',
         guardNone: 'Không che ai',
         lastNight: 'Đêm trước',
+        hunter: 'Chọn người đi cùng',
+        hunterHint: 'Nếu đêm nay bạn chết, người này chết theo. Được không chọn.',
+        hunterNone: 'Không chọn ai',
         seer: 'Chạm 1 tên để soi',
         seerConfirm: 'Xác nhận để xem kết quả',
         seerNone: 'Chưa soi ai',
@@ -728,9 +856,13 @@ export const T = {
         /** By the number of bites this night. */
         wolf: ['', 'Chọn nạn nhân', 'Chọn tối đa 2 nạn nhân'] as const,
         wolfHint: 'Chạm tên bên dưới',
-        wolfNone: 'Không cắn',
+        wolfNone: 'Không giết ai',
+        wolfChange: 'Chạm tên bên dưới để đổi.',
+        wolvesSure: (count: number, total: number) => `Đã xác nhận ${count}/${total} Sói.`,
         me: 'Bạn',
         waiting: 'Chưa chọn',
+        meWaiting: 'Bạn chưa chọn',
+        agreed: 'Bầy đã thống nhất. Bấm Xác nhận.',
         disagree: 'Bầy chưa thống nhất',
         tie: { random: 'Hòa: cắn ngẫu nhiên', none: 'Hòa: không cắn ai trong nhóm hòa' } satisfies Record<WolfTie, string>,
         victims: 'Sói cắn',
@@ -748,18 +880,6 @@ export const T = {
       deadTitle: 'Bạn đã bị loại',
       dead: 'Cả làng đang ngủ. Bạn chỉ xem, không thao tác.',
       deadHint: 'Đừng tiết lộ điều bạn biết cho người còn sống.',
-    },
-
-    lastWords: {
-      title: (day: number) => `Ngày ${day} · Lời cuối`,
-      heading: 'Lời cuối',
-      own: 'Lời cuối của bạn',
-      speaking: 'Người này đang nói lời cuối.',
-      left: (count: number) => `Còn ${count} người nói lời cuối.`,
-      naming: 'Người này đang chọn Thị trưởng mới.',
-      same: 'Ai cũng được chờ như nhau.',
-      idleHint: 'Cứ chạm một ô bất kỳ (không có tác dụng) rồi bấm Xong.',
-      wait: 'Chờ lượt lời cuối kết thúc…',
     },
 
     day: {
