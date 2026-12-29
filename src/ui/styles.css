@@ -272,6 +272,7 @@ fieldset.live { display: contents; border: 0; margin: 0; padding: 0; min-width: 
 
 .nc-alert { display: flex; align-items: center; gap: 6px; padding: 2px 10px; border-radius: 8px; background: var(--accent); color: var(--accent-ink); font-weight: 700; font-size: 13px; }
 .nc-alert.ok { background: var(--ok); color: #04231a; }
+.nc-alert.wait { background: var(--surface-2); color: var(--muted); }
 .nc-board { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; }
 .nc-board.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .nc-vote { min-width: 0; min-height: 30px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2px var(--s2); padding: 1px 4px 1px 6px; border-radius: 8px; background: var(--surface-2); border-left: 3px solid var(--line-strong); font-size: 14px; }
@@ -355,6 +356,54 @@ input.codein { text-transform: uppercase; letter-spacing: .3em; font-size: 24px;
 .practice > .app { flex: 1; width: 100%; height: auto; min-height: 0; }
 .practicebar { flex-shrink: 0; width: 100%; max-width: 480px; margin: 0 auto; padding: 3px var(--s3); display: flex; align-items: center; gap: var(--s2); background: var(--surface); border-bottom: 1px solid var(--line-strong); }
 .practicebar .badge { margin-right: auto; }
+
+/* What the options show first: the situation, what the game hides, and the forced victim. */
+.drawer > summary { display: flex; align-items: center; gap: var(--s2); line-height: 1.3; font-size: 15px; list-style: none; }
+.drawer > summary::-webkit-details-marker { display: none; }
+.drawer > summary .fill { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.drawer > summary .fill small { display: block; font-weight: 400; font-size: 12px; color: var(--muted); }
+.drawer > summary::after { content: "▾"; color: var(--muted); }
+.drawer[open] > summary::after { content: "▴"; }
+details.drawer > div { padding: 0 var(--s3) var(--s3); }
+.drawer .switch { min-height: 40px; }
+.drawer h3, .stepgroup h3 { font-family: inherit; font-size: 12px; font-weight: 400; color: var(--muted); }
+.stepgroup h3 { font-size: 14px; margin-bottom: 6px; }
+.gv { border: 1px solid var(--info); border-radius: var(--radius); padding: var(--s2); display: flex; flex-direction: column; gap: var(--s2); }
+.gv .tabs button { min-height: 36px; font-size: 14px; }
+.gv .plist li { min-height: 44px; }
+.gv .plist li.dead { opacity: .65; }
+.gv .plist li.aim { border-color: var(--wolf); }
+/* A name in a badge may be long. */
+.gv .badge { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.gv .log { overflow-wrap: anywhere; }
+.order { display: flex; flex-wrap: wrap; gap: 4px; list-style: none; padding: 0; }
+.order li { font-size: 12px; padding: 1px 8px; border-radius: 99px; border: 1px solid var(--line-strong); color: var(--muted); }
+.order li.now { border-color: var(--accent); color: var(--accent); font-weight: 700; }
+.picks { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 14px; }
+.picks li { display: flex; justify-content: space-between; gap: var(--s2); background: var(--surface-2); border-radius: 8px; padding: 3px 8px; }
+.picks li > * { min-width: 0; overflow-wrap: anywhere; }
+.picks b { text-align: right; }
+.force label { display: block; font-size: 12px; color: var(--muted); }
+.force select { min-height: 44px; font-size: 15px; color: var(--text); }
+.drawer select:disabled { opacity: .45; }
+
+/* The state of the pack above the button: one line of fixed height, so that nothing jumps. */
+.packbar { height: 34px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; gap: 6px; border-radius: 8px; border: 1px solid var(--line-strong); font-size: 14px; font-weight: 700; line-height: 1.2; white-space: nowrap; overflow: hidden; }
+.packbar.split { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.packbar.wait { border-style: dashed; color: var(--muted); }
+.packbar.ok { background: var(--ok); border-color: var(--ok); color: #04231a; }
+
+/* One tap goes on, the arrow lists passed and coming steps. */
+.splitbtn { display: flex; gap: 1px; }
+.splitbtn > :first-child { border-radius: var(--radius) 0 0 var(--radius); }
+.splitbtn > :last-child { border-radius: 0 var(--radius) var(--radius) 0; min-width: 44px; padding: 0; font-size: 18px; }
+.steps { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.steps button { min-height: 52px; padding: 4px var(--s2); line-height: 1.25; font-size: 14px; }
+.steps b, .steps small { display: block; }
+.steps small { font-size: 12px; color: var(--muted); min-height: 1.25em; }
+.steps button.past { background: transparent; border-style: dashed; }
+.steps button[aria-current="step"] { opacity: 1; border-color: var(--accent); box-shadow: inset 0 0 0 2px var(--accent); }
+.steps button[aria-current="step"] small { color: var(--accent); }
 
 /* Motion. The text is there from the start; without motion everything shows its final state at once. */
 main { animation: enter .28s ease-out; }

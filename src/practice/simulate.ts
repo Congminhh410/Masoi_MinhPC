@@ -13,12 +13,25 @@ const without = (ids: PlayerId[], ...removed: PlayerId[]) => ids.filter((id) => 
 const livingWolves = ({ players }: GameState) => players.filter(({ alive, role }) => alive && isWolfRole(role)).map(({ id }) => id);
 const biteable = ({ players }: GameState) => players.filter(({ alive, role }) => alive && !isWolfRole(role)).map(({ id }) => id);
 
+const canBite = (game: GameState, ids: PlayerId[]) => ids.every((id) => biteable(game).includes(id));
+
 /** As many bites as the night allows, the wanted player first. */
 function drawBites(pool: PlayerId[], target: PracticeOptions['target'], limit: number, rng: Rng): PlayerId[] {
   const wanted = target === 'me' ? USER : target;
   const rest = shuffled(target === 'notMe' ? without(pool, USER) : pool, rng);
   const first = typeof wanted === 'number' && pool.includes(wanted) ? [wanted] : [];
   return [...first, ...without(rest, ...first)].slice(0, limit);
+}
+
+/** Whom the wolves bite when the user forces it. A player who cannot be bitten is replaced by a random one. */
+export function forcedBites(game: GameState, forced: PlayerId[], rng: Rng): PlayerId[] {
+  return canBite(game, forced) ? forced : drawBites(biteable(game), 'random', game.biteLimit, rng);
+}
+
+/** The forced bites go before the options. Null: nothing is forced, or it cannot be done. */
+function wantedBites(game: GameState, { target }: PracticeOptions, forced: PlayerId[] | null) {
+  const bites = forced && canBite(game, forced) ? forced : null;
+  return { bites, target: forced && !bites ? ('random' as const) : target };
 }
 
 /** What the mates point at when they want something else than the user. They keep their pick as long as they can. */
@@ -31,7 +44,7 @@ function otherBites(game: GameState, mine: PlayerId[], current: PlayerId[] | und
 }
 
 /** The other wolves react at once while the user is choosing. A confirmed choice is never touched. */
-export function syncPack(desk: Desk, { mates, target }: PracticeOptions): void {
+export function syncPack(desk: Desk, options: PracticeOptions, forced: PlayerId[] | null): void {
   const { room, rng } = desk;
   const game = room.game!;
   if (game.phase !== 'night' || game.rounds[game.roundIndex] !== 'main' || game.biteLimit === 0 || room.pausedAt !== null) return;
@@ -39,13 +52,15 @@ export function syncPack(desk: Desk, { mates, target }: PracticeOptions): void {
   if (!pack.includes(USER) || room.drafts[USER]) return;
   const others = without(pack, USER);
   const mine = room.wolfPicks[USER] ?? null;
-  let targets = mates === 'follow' ? mine : null;
-  if (mates === 'differ' && others.length > 0) targets = otherBites(game, mine ?? [], room.wolfPicks[others[0]!], target, rng);
+  const { mates } = options;
+  const { bites, target } = wantedBites(game, options, forced);
+  let targets = bites ?? (mates === 'follow' ? mine : null);
+  if (!bites && mates === 'differ' && others.length > 0) targets = otherBites(game, mine ?? [], room.wolfPicks[others[0]!], target, rng);
   for (const id of others) must(desk.act(id, { type: 'wolfPick', targets }));
 }
 
 /** Confirms for the simulated wolves, and returns whom the pack bites. */
-function answerPack(desk: Desk, options: PracticeOptions): PlayerId[] {
+function answerPack(desk: Desk, options: PracticeOptions, forced: PlayerId[] | null): PlayerId[] {
   const { room, rng } = desk;
   const game = room.game!;
   const pack = livingWolves(game);
@@ -58,10 +73,10 @@ function answerPack(desk: Desk, options: PracticeOptions): PlayerId[] {
     } else {
       const waits = isWolf && options.mates === 'follow' && others.length > 0 && room.wolfPicks[USER] === undefined;
       const votes = pack.map((id) => room.wolfPicks[id] ?? []);
-      targets =
-        !isWolf || waits
-          ? drawBites(biteable(game), options.target, game.biteLimit, rng)
-          : resolveWolfVotes(votes, game.biteLimit, room.settings.wolfTie, rng);
+      const { bites, target } = wantedBites(game, options, forced);
+      if (bites) targets = bites;
+      else if (!isWolf || waits) targets = drawBites(biteable(game), target, game.biteLimit, rng);
+      else targets = resolveWolfVotes(votes, game.biteLimit, room.settings.wolfTie, rng);
       // Settled now, so that the Guard may know the victims.
       for (const id of pack) must(desk.act(id, { type: 'wolfPick', targets }));
     }
@@ -112,10 +127,10 @@ function wantedChoice(game: GameState, task: NightTask, { options, victims, guar
 }
 
 /** Every simulated player confirms this night step. The last answer may end it. */
-export function answerNight(desk: Desk, options: PracticeOptions, guardAvoids: boolean): void {
+export function answerNight(desk: Desk, options: PracticeOptions, forced: PlayerId[] | null, guardAvoids: boolean): void {
   const { step } = desk.room;
   const { players, rounds, roundIndex } = desk.room.game!;
-  const victims = rounds[roundIndex] === 'main' ? answerPack(desk, options) : [];
+  const victims = rounds[roundIndex] === 'main' ? answerPack(desk, options, forced) : [];
   const plan = { options, victims, guardAvoids };
   for (const { id, alive } of players) {
     if (desk.room.step !== step) return;
@@ -212,11 +227,20 @@ function pollAnswers(game: GameState, { votes }: PracticeOptions, sims: PlayerId
   return (id) => (typeof wanted === 'number' && candidates.includes(wanted) ? ballot(id, wanted) : null);
 }
 
-/** Every simulated player votes: election, nomination, or life and death. */
-export function answerPoll(desk: Desk, options: PracticeOptions): void {
+/**
+ * Every simulated player votes: election, nomination, or life and death. With `accused` all of them nominate
+ * that player, and so does the user who has not voted yet.
+ */
+export function answerPoll(desk: Desk, options: PracticeOptions, accused?: PlayerId): void {
   const game = desk.room.game!;
   const { voters } = game.phase === 'verdict' ? game.trial! : game.poll!;
   const sims = without(voters, USER);
+  if (accused !== undefined && game.phase === 'vote') {
+    const hasVoted = game.poll!.ballots.some(({ by }) => by === USER);
+    const named = voters.includes(USER) && !hasVoted && mayVote(game, USER, accused) ? [USER, ...sims] : sims;
+    for (const id of named) must(desk.act(id, { type: 'ballot', target: mayVote(game, id, accused) ? accused : null }));
+    return;
+  }
   const answerOf = pollAnswers(game, options, sims, desk.rng);
   for (const id of sims) {
     const action = answerOf(id) ?? botAction(privateView(game, id), desk.rng);

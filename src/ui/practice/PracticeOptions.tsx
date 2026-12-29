@@ -39,7 +39,10 @@ function Field({ label, value, choices, onPick }: { label: string; value: string
 export function PracticeOptionsForm({ options, names, role, counts, isSetup, onChange }: PracticeOptionsFormProps) {
   const usable = usableOptions(role, counts);
   const others = names.map((name, seat): Choice => [seat, name]).slice(1);
-  const { target: startTarget } = situationOf(options.start);
+  const { target: startTarget, preset: isPreset = false } = situationOf(options.start);
+  const starts = situationsFor(role);
+  const presets = starts.filter(({ preset }) => preset);
+  const presetText = text.presets[role];
   /** A seat comes back from the select as text. */
   const set = (key: keyof PracticeOptions) => (value: string) =>
     onChange({ ...options, [key]: /^\d+$/.test(value) ? Number(value) : value });
@@ -49,15 +52,24 @@ export function PracticeOptionsForm({ options, names, role, counts, isSetup, onC
 
   return (
     <>
+      {isSetup && presetText && (
+        <Field
+          label={presetText[0]}
+          value={isPreset ? options.start : 'night1'}
+          choices={[['night1', presetText[1]], ...presets.map(({ id }): Choice => [id, text.starts[id]])]}
+          onPick={set('start')}
+        />
+      )}
       {isSetup &&
+        !isPreset &&
         field(
           'start',
           text.start,
-          situationsFor(role).map(({ id }) => [id, text.starts[id]]),
+          starts.filter(({ preset }) => !preset).map(({ id }) => [id, text.starts[id]]),
         )}
       {isSetup &&
         startTarget &&
-        field('startWith', role === 'guard' ? text.covered : text.checked, [
+        field('startWith', text.startWith[role]!, [
           ...(startTarget === 'anyone' ? [[0, text.me] as Choice] : []),
           ...others,
         ])}

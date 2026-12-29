@@ -17,7 +17,19 @@ export type SituationId =
   | 'usedHeal'
   | 'usedPoison'
   | 'usedBoth'
-  | 'twoBites';
+  | 'twoBites'
+  | 'noHeal'
+  | 'noPoison'
+  | 'noPotions'
+  | 'hunterAimed'
+  | 'elderBitten'
+  | 'foolShown'
+  | 'spareWolves0'
+  | 'spareWolves1'
+  | 'spareWolves2'
+  | 'turned'
+  | 'pairVillage'
+  | 'pairWolf';
 
 /** Why a setup cannot be played. */
 export type PracticeProblem =
@@ -34,6 +46,10 @@ export type PracticeProblem =
   | 'guardSelf'
   | 'coupleYou'
   | 'coupleWolf'
+  /** The hanged Fool wins, and never shows the card. */
+  | 'foolWins'
+  /** The bitten Cursed makes the wolves win. */
+  | 'turnedWins'
   | 'noDeal';
 
 /** What is left out does not happen: no bite, no potion, nobody covered. */
@@ -43,6 +59,7 @@ interface NightPlan {
   inspect?: PlayerId;
   heal?: PlayerId;
   poison?: PlayerId;
+  hunter?: PlayerId;
 }
 
 interface DayPlan {
@@ -59,18 +76,30 @@ interface Plan {
   about?: PlayerId[];
   /** In this night a random Guard stays away from the victims. */
   guardAvoidsNight?: number;
+  /** The couple of the Cupid. Missing: as the options say. */
+  pair?: [PlayerId, PlayerId];
+  /** What the user has already confirmed at the start. */
+  confirm?: SeatAction;
 }
 
-export interface Script extends Required<Omit<Plan, 'guardAvoidsNight'>> {
+export interface Script extends Required<Omit<Plan, 'guardAvoidsNight' | 'pair' | 'confirm'>> {
   guardAvoidsNight: number | null;
+  confirm: SeatAction | null;
   /** For the Cupid, who may not pick somebody who dies on the way. */
   pair: [PlayerId, PlayerId] | null;
   isWolf(seat: PlayerId): boolean;
 }
 
+/** What the Witch still has. */
+interface Potions {
+  heal: boolean;
+  poison: boolean;
+}
+
 export interface Deal {
   hands: RoleId[];
   spares: RoleId[];
+  potions: Potions;
   script: Script | null;
 }
 
@@ -80,6 +109,12 @@ interface Situation {
   roles?: RoleId[];
   /** The user names a player: another one, or anybody. */
   target?: 'other' | 'anyone';
+  /** A state of the own role, chosen apart from the common situations. */
+  preset?: true;
+  /** How many of the two spare cards are wolves. */
+  spareWolves?: 0 | 1 | 2;
+  /** Missing: both. */
+  potions?: Potions;
   problem?(setup: PracticeSetup): PracticeProblem | null;
   /** Null: not with these cards at these seats. */
   script?(hands: RoleId[], setup: PracticeSetup, rng: Rng): Plan | null;
@@ -227,7 +262,65 @@ export const SITUATIONS: Situation[] = [
       return seatsWith(hands, (role) => !isWolfRole(role)).length === 0 ? null : { ...hangCub(hands), guardAvoidsNight: 2 };
     },
   },
+  { id: 'noHeal', roles: ['witch'], preset: true, potions: { heal: false, poison: true } },
+  { id: 'noPoison', roles: ['witch'], preset: true, potions: { heal: true, poison: false } },
+  { id: 'noPotions', roles: ['witch'], preset: true, potions: { heal: false, poison: false } },
+  {
+    id: 'hunterAimed',
+    roles: ['hunter'],
+    preset: true,
+    target: 'other',
+    // A new night drops the pick of the last one, so the same pick is confirmed again.
+    script: (_, { options: { startWith } }) => ({
+      nights: [{ hunter: startWith }],
+      stop: { phase: 'night', night: 2 },
+      about: [startWith],
+      confirm: { type: 'night', choice: { kind: 'hunter', target: startWith } },
+    }),
+  },
+  {
+    id: 'elderBitten',
+    roles: ['elder'],
+    preset: true,
+    script: () => ({ nights: [{ bites: [0] }], stop: { phase: 'night', night: 2 } }),
+  },
+  {
+    id: 'foolShown',
+    roles: ['fool'],
+    preset: true,
+    problem: ({ config }) => (config.rules.fool === 'win' ? 'foolWins' : null),
+    script: () => ({ days: [{ lynch: 0 }], stop: { phase: 'night', night: 2 } }),
+  },
+  { id: 'spareWolves0', roles: ['thief'], preset: true, spareWolves: 0 },
+  { id: 'spareWolves1', roles: ['thief'], preset: true, spareWolves: 1, problem: spareWolfProblem },
+  { id: 'spareWolves2', roles: ['thief'], preset: true, spareWolves: 2, problem: spareWolfProblem },
+  {
+    id: 'turned',
+    roles: ['cursed'],
+    preset: true,
+    problem({ config: { names, counts, rules } }) {
+      const wolves = cardsOf(counts, isWolfRole) + 1;
+      const wins = rules.wolfWin === 'wipe' ? cardsOf(counts, isVillage) === 1 : wolves >= names.length - wolves;
+      return wins ? 'turnedWins' : null;
+    },
+    script: () => ({ nights: [{ bites: [0] }], stop: { phase: 'night', night: 2 } }),
+  },
+  { id: 'pairVillage', roles: ['cupid'], preset: true, script: (hands, _, rng) => pairOthers(hands, isVillage, rng) },
+  { id: 'pairWolf', roles: ['cupid'], preset: true, script: (hands, _, rng) => pairOthers(hands, isWolfRole, rng) },
 ];
+
+/** A Thief who keeps the card must not leave a game without wolves. */
+function spareWolfProblem({ config }: PracticeSetup): PracticeProblem | null {
+  return cardsOf(config.counts, isWolfRole) < 2 ? 'fewWolves' : null;
+}
+
+/** Another player of the village, and one who `fits`. */
+function pairOthers(hands: RoleId[], fits: (role: RoleId) => boolean, rng: Rng): Plan | null {
+  const first = shuffled(seatsWith(hands, isVillage), rng)[0];
+  const second = shuffled(seatsWith(hands, fits), rng).find((seat) => seat !== first);
+  if (first === undefined || second === undefined) return null;
+  return { pair: [first, second], stop: { phase: 'night', night: 2 }, about: [first, second] };
+}
 
 function hangCub(hands: RoleId[]): Plan {
   const cub = hands.indexOf('wolfCub');
@@ -301,7 +394,14 @@ function drawHands(setup: PracticeSetup, rng: Rng): Pick<Deal, 'hands' | 'spares
   const { counts } = setup.config;
   if (!needsWholeDeck(setup)) return dealRoles(counts, rng);
   const deck = ROLE_IDS.flatMap((role) => Array<RoleId>(counts[role]).fill(role));
-  return { hands: shuffled(deck, rng), spares: counts.thief > 0 ? ['villager', 'villager'] : [] };
+  const hands = shuffled(deck, rng);
+  const spares: RoleId[] = counts.thief > 0 ? ['villager', 'villager'] : [];
+  const { spareWolves = 0 } = situationOf(setup.options.start);
+  for (let i = 0; i < spareWolves; i++) {
+    const seat = hands.findIndex(isWolfRole);
+    [hands[seat], spares[i]] = [spares[i]!, hands[seat]!];
+  }
+  return { hands, spares };
 }
 
 const MAX_DEALS = 500;
@@ -310,6 +410,7 @@ const MAX_DEALS = 500;
 export function dealFor(setup: PracticeSetup, rng: Rng): Deal | null {
   const { role, options } = setup;
   const situation = situationOf(options.start);
+  const { potions = { heal: true, poison: true } } = situation;
   const named = [options.target, options.votes, ...(situation.target ? [options.startWith] : [])];
   for (let i = 0; i < MAX_DEALS; i++) {
     const { hands, spares } = drawHands(setup, rng);
@@ -322,32 +423,37 @@ export function dealFor(setup: PracticeSetup, rng: Rng): Deal | null {
     if (situation.script && !plan) continue;
     const dies = plan?.dies ?? [];
     if (dies.some((id) => named.includes(id))) continue;
-    const pair = hands.includes('cupid') ? drawPair(hands, options.couple, dies, rng) : null;
+    const pair = hands.includes('cupid') ? (plan?.pair ?? drawPair(hands, options.couple, dies, rng)) : null;
     if (hands.includes('cupid') && !pair) continue;
-    if (!plan) return { hands, spares, script: null };
+    if (!plan) return { hands, spares, potions, script: null };
     const script: Script = {
       nights: [],
       days: [],
       about: [],
       guardAvoidsNight: null,
+      confirm: null,
       ...plan,
       dies,
       pair,
       isWolf: (id) => isWolfRole(hands[id]!),
     };
-    return { hands, spares, script };
+    return { hands, spares, potions, script };
   }
   return null;
 }
 
-/** Always the same numbers, so that the answer does not change from one render to the next. */
-function fixedRng(): Rng {
-  let seed = 1;
+const SEED_LIMIT = 2147483647;
+
+/** The same seed always gives the same numbers. */
+export function seededBy(seed: number): Rng {
   return () => {
-    seed = (seed * 48271) % 2147483647;
-    return seed / 2147483647;
+    seed = (seed * 48271) % SEED_LIMIT;
+    return seed / SEED_LIMIT;
   };
 }
+
+/** For `seededBy`, which cannot start with 0. */
+export const drawSeed = (rng: Rng): number => 1 + Math.floor(rng() * (SEED_LIMIT - 1));
 
 /** Expects clean options, see `cleanOptions`. */
 export function practiceProblem(setup: PracticeSetup): PracticeProblem | null {
@@ -357,7 +463,8 @@ export function practiceProblem(setup: PracticeSetup): PracticeProblem | null {
   const otherWolves = cardsOf(config.counts, isWolfRole) - (isWolfRole(role) ? 1 : 0);
   if (options.couple === 'meWolf' && otherWolves === 0) return 'coupleWolf';
   const problem = situationOf(options.start).problem?.(setup) ?? null;
-  return problem ?? (dealFor(setup, fixedRng()) ? null : 'noDeal');
+  // Always the same seed, so that the answer does not change from one render to the next.
+  return problem ?? (dealFor(setup, seededBy(1)) ? null : 'noDeal');
 }
 
 function plannedChoice(task: NightTask, plan: NightPlan, pair: Script['pair']): NightChoice {
@@ -372,7 +479,7 @@ function plannedChoice(task: NightTask, plan: NightPlan, pair: Script['pair']): 
     case 'guard':
       return { kind: 'guard', target: plan.guard ?? null };
     case 'hunter':
-      return { kind: 'hunter', target: null };
+      return { kind: 'hunter', target: plan.hunter ?? null };
     case 'wolf':
       return { kind: 'wolf', targets: plan.bites ?? [] };
     case 'witch':
@@ -427,7 +534,10 @@ function atStop({ phase, night, result }: GameState, { stop }: Script): boolean 
 export function playScript(desk: Desk, script: Script): void {
   for (;;) {
     const game = desk.room.game!;
-    if (atStop(game, script)) return;
+    if (atStop(game, script)) {
+      if (script.confirm) must(desk.act(0, script.confirm));
+      return;
+    }
     if (game.phase === 'end' || game.night > script.stop.night) throw new Error('Practice situation missed');
     switch (game.phase) {
       case 'night':

@@ -669,9 +669,31 @@ export const T = {
       usedPoison: 'Đêm 2, đã dùng bình độc',
       usedBoth: 'Đã dùng cả hai bình',
       twoBites: 'Đêm Sói cắn 2 người',
+      noHeal: 'Hết bình cứu',
+      noPoison: 'Hết bình độc',
+      noPotions: 'Hết cả hai',
+      hunterAimed: 'Đêm 2, đã nhắm một người',
+      elderBitten: 'Đêm 2, đã mất 1 giáp',
+      foolShown: 'Đêm 2, đã lật bài',
+      spareWolves0: '0 Sói',
+      spareWolves1: '1 Sói',
+      spareWolves2: '2 Sói, bắt buộc đổi',
+      turned: 'Đêm 2, đã bị cắn và thành Sói',
+      pairVillage: 'Đêm 2, đã ghép 2 người cùng phe',
+      pairWolf: 'Đêm 2, đã ghép 1 Dân + 1 Sói',
     },
-    checked: 'Đêm 1 đã soi',
-    covered: 'Đêm 1 đã che',
+    /** The state of the own role: the label, and what it is without a change. */
+    presets: {
+      witch: ['Bình của bạn', 'Còn cả hai'],
+      hunter: ['Đã nhắm sẵn', 'Chưa nhắm'],
+      elder: ['Giáp', 'Còn nguyên'],
+      fool: ['Lá bài', 'Chưa lật'],
+      thief: ['2 lá dư', 'Ngẫu nhiên'],
+      cursed: ['Trạng thái', 'Chưa bị cắn'],
+      cupid: ['Cặp đôi', 'Tự ghép ở đêm 1'],
+    } as Partial<Record<RoleId, [label: string, none: string]>>,
+    /** Whom the situation is about, by the own role. */
+    startWith: { seer: 'Đêm 1 đã soi', guard: 'Đêm 1 đã che', hunter: 'Người đã nhắm' } as Partial<Record<RoleId, string>>,
     me: 'Bạn',
     random: 'Ngẫu nhiên',
     target: 'Sói nhắm vào',
@@ -699,6 +721,8 @@ export const T = {
       guardSelf: 'Luật đang tắt "Được tự bảo vệ".',
       coupleYou: 'Bạn vừa chết thì Cặp đôi không được có bạn.',
       coupleWolf: 'Không còn Sói nào khác để ghép với bạn.',
+      foolWins: 'Luật đang để Thằng ngốc bị treo thì thắng, nên không có trạng thái đã lật.',
+      turnedWins: 'Bạn thành Sói là phe Sói thắng ngay. Hãy thêm người hoặc bớt Sói.',
       noDeal: 'Bộ vai này không dựng được tình huống. Hãy đổi bộ vai hoặc tùy chọn.',
     },
     /** What happened before the first step. */
@@ -722,6 +746,17 @@ export const T = {
           return `Đêm 1 bầy đã cắn ${first} (Người bệnh).`;
         case 'seerDead':
           return `Đêm 1 Sói đã cắn ${first} (Tiên tri).`;
+        case 'hunterAimed':
+          return `Đêm 1 bạn đã nhắm ${first}. Đêm nay đã xác nhận sẵn người này, vẫn đổi được.`;
+        case 'elderBitten':
+          return 'Đêm 1 bạn bị Sói cắn, giáp đã đỡ.';
+        case 'foolShown':
+          return 'Ngày 1 bạn bị treo cổ và đã lật bài.';
+        case 'turned':
+          return 'Đêm 1 bạn bị Sói cắn. Từ đêm nay bạn là Ma sói.';
+        case 'pairVillage':
+        case 'pairWolf':
+          return `Đêm 1 bạn đã ghép ${first} và ${second}.`;
         default:
           return null;
       }
@@ -735,6 +770,111 @@ export const T = {
     reveal: 'Lật bài mọi người',
     again: 'Chơi lại',
     exit: 'Thoát',
+
+    /** The state of the pack above the button, then on the held card. */
+    packBar: {
+      empty: 'Chạm một tên để chọn',
+      split: 'Lệch mục tiêu · trao đổi lại',
+      wait: 'Đang chờ Sói khác',
+      ok: 'Đã đồng thuận',
+    },
+    packCard: { empty: 'Bạn chưa chọn', split: 'Lệch mục tiêu', wait: 'Đang chờ Sói khác', ok: 'Đã đồng thuận' },
+
+    pickStep: 'Chọn bước',
+    pickStepHint: 'Quay lại sẽ hủy các lựa chọn từ bước đó.',
+    night: (night: number) => `Đêm ${night}`,
+    day: (day: number) => `Ngày ${day}`,
+    steps: {
+      thief: 'Ăn trộm',
+      cupid: 'Cupid',
+      main: 'Sói · Tiên tri · Bảo vệ',
+      witch: 'Phù thủy',
+      dawn: 'Trời sáng',
+      lastWords: 'Lời cuối',
+      successor: 'Chọn Thị trưởng mới',
+      heirResult: 'Thị trưởng mới',
+      election: 'Bầu Thị trưởng',
+      electionResult: 'Kết quả bầu Thị trưởng',
+      discussion: 'Thảo luận',
+      vote: 'Bầu treo cổ',
+      gallows: 'Trăng trối',
+      verdict: 'Vote Sống/Chết',
+      result: 'Kết quả',
+      end: 'Tổng kết',
+    },
+    stepHere: 'Đang ở đây',
+    stepBack: '↩ quay lại',
+    stepOwn: 'lượt của bạn',
+    accused: 'Ai lên giàn?',
+    back: 'Quay lại',
+    you: (name: string) => `${name} (bạn)`,
+    stopped: 'Đã dừng lại',
+    stops: {
+      ended: () => 'Ván đã kết thúc trước khi tới bước bạn chọn.',
+      accusedDead: (name: string) => `${name} đã chết trước khi bị đưa lên giàn.`,
+      notAccused: (name: string) => `${name} không đủ phiếu để lên giàn.`,
+      missed: () => 'Ván đã đi qua bước bạn chọn.',
+    },
+
+    drawer: 'Soi ván và ép kịch bản',
+    force: 'Sói cắn đêm này',
+    forceNone: 'Không ép',
+    forceNobody: 'Không cắn ai',
+    forceProblems: {
+      day: 'Chỉ ép được ban đêm.',
+      noBite: 'Đêm nay Sói không cắn được ai.',
+      confirmed: 'Lựa chọn bạn đã xác nhận được giữ nguyên.',
+      bitten: 'Bầy của bạn đã cắn xong đêm nay.',
+    },
+    facts: {
+      potions: (heal: boolean, poison: boolean) => `Còn ${heal ? 1 : 0} bình cứu / ${poison ? 1 : 0} bình độc`,
+      covered: (name: string | null) => (name === null ? 'Chưa che ai' : `Đã che ${name}`),
+      aimed: (name: string | null) => (name === null ? 'Chưa nhắm ai' : `Đã nhắm ${name}`),
+      checks: (names: string) => (names === '' ? 'Chưa soi ai' : `Đã soi ${names}`),
+      check: (name: string, isWolf: boolean) => `${name} (${isWolf ? 'Sói' : 'không phải Sói'})`,
+      armour: (left: number) => (left === 0 ? 'Đã hết giáp' : `Còn ${left} giáp`),
+      foolShown: (canVote: boolean) => `Đã lật bài, ${canVote ? 'vẫn được bỏ phiếu' : 'mất quyền bỏ phiếu'}`,
+      becameWolf: 'Đã thành Sói',
+      wolves: (count: number) => `Còn ${count} Sói`,
+      double: (tonight: boolean) => `Sói con đã chết: ${tonight ? 'đêm nay' : 'đêm tới'} cắn 2`,
+      blocked: (tonight: boolean) => `${tonight ? 'Đêm nay' : 'Đêm tới'} Sói không cắn được`,
+    },
+
+    god: 'Nhìn xuyên bài',
+    godTabs: { seats: 'Người chơi', night: 'Đêm', log: 'Nhật ký' },
+    godAimed: 'Sói nhắm',
+    godTurned: 'Sắp thành Sói',
+    godLover: (name: string) => `♥ ${name}`,
+    godDead: (cause: string) => `† ${cause}`,
+    godOrder: 'Thứ tự đêm',
+    godWorkers: {
+      thief: 'Ăn trộm',
+      cupid: 'Cupid',
+      guard: 'Bảo vệ',
+      wolf: 'Sói',
+      seer: 'Tiên tri',
+      hunter: 'Thợ săn',
+      witch: 'Phù thủy',
+    },
+    godChoices: 'Lựa chọn',
+    godBallots: 'Phiếu',
+    godDeaths: 'Chết từ đêm qua',
+    godNothing: 'Bước này chưa có lựa chọn nào.',
+    godActs: {
+      thief: 'đổi bài',
+      cupid: 'ghép',
+      guard: 'che',
+      wolf: 'cắn',
+      seer: 'soi',
+      hunter: 'nhắm',
+      witch: 'bình',
+      heir: 'chọn Thị trưởng',
+    },
+    godNobody: 'không ai',
+    godKeeps: 'giữ nguyên',
+    godHeal: (name: string) => `cứu ${name}`,
+    godPoison: (name: string) => `độc ${name}`,
+    godNoPotion: 'không dùng',
   },
 
   online: {

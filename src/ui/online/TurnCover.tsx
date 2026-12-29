@@ -12,6 +12,8 @@ interface TurnFooterProps {
   confirmed: boolean;
   /** The server has a choice, maybe an older one. */
   stored: boolean;
+  /** The choice cannot be confirmed yet. */
+  locked?: boolean;
   /** Shown once confirmed. The same for every role. */
   status: ReactNode;
   notice: ReactNode;
@@ -20,7 +22,7 @@ interface TurnFooterProps {
 }
 
 /** The player's own buttons. */
-export function TurnFooter({ paused, busy, confirmed, stored, status, notice, onConfirm, onChange }: TurnFooterProps) {
+export function TurnFooter({ paused, busy, confirmed, stored, locked = false, status, notice, onConfirm, onChange }: TurnFooterProps) {
   return (
     <>
       {notice}
@@ -34,7 +36,7 @@ export function TurnFooter({ paused, busy, confirmed, stored, status, notice, on
             </button>
           </div>
         ) : (
-          <button type="button" className="primary" disabled={busy} onClick={onConfirm}>
+          <button type="button" className="primary" disabled={busy || locked} onClick={onConfirm}>
             {text.confirm}
           </button>
         )}

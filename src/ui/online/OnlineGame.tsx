@@ -46,10 +46,12 @@ function useCheck(seat: SeatState, night: number): Check | null {
   return seat.role === 'seer' && last?.night === night ? last : null;
 }
 
-export function OnlineGame(game: Omit<GameProps, 'check'>) {
+/** A practice game can go back and forth, so it brings its own `check`. */
+export function OnlineGame(game: Omit<GameProps, 'check'> & { check?: Check | null }) {
   const { room, seat } = game;
   const { phase, night } = room.game!;
-  const props: GameProps = { ...game, check: useCheck(seat, night) };
+  const seen = useCheck(seat, night);
+  const props: GameProps = { ...game, check: game.check === undefined ? seen : game.check };
   useWakeLock(room.settings.keepAwake && phase !== 'end');
   return (
     <AvatarContext value={room.players.map((player) => player.avatarId)}>

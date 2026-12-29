@@ -1,11 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { roomView, seatView } from '../../../server/views';
 import { ROLES, ROLE_IDS, isWolfRole } from '../../engine';
-import type { GameState, RoleId, Rng } from '../../engine';
+import type { GameState, PlayerId, RoleId, Rng } from '../../engine';
 import type { RoomClient } from '../../online/client';
+import { godView, ownCheck, situationFacts } from '../../practice/insight';
+import type { Fact } from '../../practice/insight';
+import { USER } from '../../practice/simulate';
 import { cleanOptions, practiceProblem } from '../../practice/situations';
+import { isNightStep, stepOf } from '../../practice/steps';
+import type { Step } from '../../practice/steps';
 import { createTable, defaultOptions, practiceNow } from '../../practice/table';
-import type { PracticeOptions, PracticeSetup, PracticeTable } from '../../practice/table';
+import type { JumpStop, PracticeOptions, PracticeSetup, PracticeTable } from '../../practice/table';
 import { AvatarContext, SeatAvatar } from '../Avatar';
 import { LogList } from '../InfoSheets';
 import { SetupScreen, initialSetup, toConfig } from '../SetupScreen';
@@ -13,7 +18,9 @@ import type { SetupDraft } from '../SetupScreen';
 import { Notice, Sheet, TAP_GUARD_MS } from '../components';
 import { OnlineGame } from '../online/OnlineGame';
 import { T } from '../text';
+import { GodView } from './GodView';
 import { PracticeOptionsForm } from './PracticeOptions';
+import { AccusedSheet, StepSheet, StopSheet } from './StepPicker';
 
 const text = T.practice;
 
@@ -118,21 +125,32 @@ interface PracticeGameProps {
   onExit(): void;
 }
 
+/** What the step picker shows: the list, the question who is accused, or why a jump stopped. */
+type Picker = { kind: 'steps' } | { kind: 'accused'; target: Step } | { kind: 'stop'; stop: JumpStop };
+
 /** The screens of a room, without its clock and its connection. */
 function PracticeGame({ table, onAgain, onSetup, onExit }: PracticeGameProps) {
   const room = useSyncExternalStore(table.subscribe, table.room);
   const [isOpen, setIsOpen] = useState(false);
+  const [isGod, setIsGod] = useState(false);
+  const [picker, setPicker] = useState<Picker | null>(null);
   // The screens compare these by identity.
-  const view = useMemo(() => ({ room: roomView(room), seat: seatView(room, 0) }), [room]);
+  const view = useMemo(() => ({ room: roomView(room), seat: seatView(room, USER), check: ownCheck(room.game!) }), [room]);
   const now = useCallback(() => practiceNow(table.room()), [table]);
-  // The bar outlives the steps, so it guards itself: a double tap must not skip the step that has just begun.
+  // The bar outlives the steps, so it guards itself: a double tap must not skip the step that has just begun,
+  // or name somebody in the sheet that has just opened.
   const shownAt = useRef(0);
   useEffect(() => {
     shownAt.current = Date.now();
-  }, [room.step]);
-  const next = () => {
-    if (Date.now() - shownAt.current >= TAP_GUARD_MS) table.nextStep();
+  }, [room.step, picker]);
+  const guarded = (action: () => void) => () => {
+    if (Date.now() - shownAt.current >= TAP_GUARD_MS) action();
   };
+  const jump = (target: Step, accused?: PlayerId | 'random') => {
+    const stop = table.jumpTo(target, accused);
+    setPicker(stop && { kind: 'stop', stop });
+  };
+  const closePicker = () => setPicker(null);
   const client: RoomClient = {
     async send(request) {
       if (request.op !== 'restart') return table.send(request);
@@ -148,16 +166,56 @@ function PracticeGame({ table, onAgain, onSetup, onExit }: PracticeGameProps) {
         <button type="button" className="small" aria-haspopup="dialog" onClick={() => setIsOpen(true)}>
           {text.options}
         </button>
-        <button type="button" className="small primary" disabled={room.game!.phase === 'end'} onClick={next}>
-          {text.next}
-        </button>
+        <span className="splitbtn">
+          <button type="button" className="small primary" disabled={room.game!.phase === 'end'} onClick={guarded(table.nextStep)}>
+            {text.next}
+          </button>
+          <button
+            type="button"
+            className="small primary"
+            aria-haspopup="dialog"
+            aria-label={text.pickStep}
+            onClick={guarded(() => setPicker({ kind: 'steps' }))}
+          >
+            ▾
+          </button>
+        </span>
       </div>
       <OnlineGame client={client} {...view} presence={null} now={now} onExit={onExit} />
       {isOpen && (
         <AvatarContext value={room.players.map((player) => player.avatarId)}>
-          <PracticeSheet table={table} onAgain={onAgain} onExit={onExit} onClose={() => setIsOpen(false)} />
+          <PracticeSheet
+            table={table}
+            isGod={isGod}
+            onGod={setIsGod}
+            onAgain={onAgain}
+            onExit={onExit}
+            onClose={() => setIsOpen(false)}
+          />
         </AvatarContext>
       )}
+      {picker?.kind === 'steps' && (
+        <StepSheet
+          table={table}
+          onBack={(index) => {
+            table.goBack(index);
+            closePicker();
+          }}
+          onGo={(target) => (table.needsAccused(target) ? setPicker({ kind: 'accused', target }) : jump(target))}
+          onClose={closePicker}
+        />
+      )}
+      {picker?.kind === 'accused' && (
+        <AvatarContext value={room.players.map((player) => player.avatarId)}>
+          <AccusedSheet
+            players={room.game!.players}
+            onPick={(accused) => guarded(() => jump(picker.target, accused))()}
+            onBack={() => setPicker({ kind: 'steps' })}
+            onClose={closePicker}
+          />
+        </AvatarContext>
+      )}
+      {picker?.kind === 'stop' && <StopSheet stop={picker.stop} onClose={closePicker} />}
     </div>
   );
 }
@@ -173,7 +231,101 @@ function goneTexts({ players }: GameState, { target, votes }: PracticeOptions): 
   return gone;
 }
 
-function PracticeSheet({ table, onAgain, onExit, onClose }: Omit<PracticeGameProps, 'onSetup'> & { onClose(): void }) {
+function factText(fact: Fact, name: (id: PlayerId) => string): string {
+  const { facts } = text;
+  switch (fact.kind) {
+    case 'potions':
+      return facts.potions(fact.heal, fact.poison);
+    case 'covered':
+    case 'aimed':
+      return facts[fact.kind](fact.id === null ? null : name(fact.id));
+    case 'checks':
+      return facts.checks(fact.checks.map(({ id, isWolf }) => facts.check(name(id), isWolf)).join(', '));
+    case 'armour':
+      return facts.armour(fact.left);
+    case 'foolShown':
+      return facts.foolShown(fact.canVote);
+    case 'becameWolf':
+      return facts.becameWolf;
+    case 'wolves':
+      return facts.wolves(fact.count);
+    case 'double':
+    case 'blocked':
+      return facts[fact.kind](fact.tonight);
+  }
+}
+
+interface InsightProps {
+  table: PracticeTable;
+  isGod: boolean;
+  onGod(isGod: boolean): void;
+}
+
+/** Where the game stands, what it hides, and whom the wolves have to bite. */
+function InsightDrawer({ table, isGod, onGod }: InsightProps) {
+  const room = useSyncExternalStore(table.subscribe, table.room);
+  const options = useSyncExternalStore(table.subscribe, table.options);
+  const forced = useSyncExternalStore(table.subscribe, table.forced);
+  // The simulated players choose again after each of these.
+  const view = useMemo(() => (isGod ? godView(room, table.preview()) : null), [isGod, table, room, options, forced]);
+  const game = room.game!;
+  const { players } = game;
+  const { night, id } = stepOf(game);
+  const facts = situationFacts(room, isGod).map((fact) => factText(fact, (seat) => players[seat]!.name));
+  const problem = table.forceProblem();
+  // Only a player who cannot be bitten is replaced.
+  const gone = forced?.filter((seat) => isWolfRole(players[seat]!.role)) ?? [];
+  return (
+    <details className="flow drawer" open>
+      <summary>
+        <span className="fill">
+          {[isNightStep(id) ? text.night(night) : text.day(night), ...facts].join(' · ')}
+          <small>{text.drawer}</small>
+        </span>
+      </summary>
+      <div>
+        <label className="switch">
+          <input type="checkbox" checked={isGod} onChange={(event) => onGod(event.target.checked)} />
+          {text.god}
+        </label>
+        {view && <GodView view={view} />}
+        <div className="force">
+          <label>
+            {text.force}
+            <select
+              value={forced === null ? 'none' : (forced[0] ?? 'nobody')}
+              disabled={problem !== null}
+              onChange={({ target: { value } }) => {
+                if (value === 'none') table.forceVictim(null);
+                else table.forceVictim(value === 'nobody' ? [] : [Number(value)]);
+              }}
+            >
+              <option value="none">{text.forceNone}</option>
+              <option value="nobody">{text.forceNobody}</option>
+              {players
+                .filter(({ alive }) => alive)
+                .map(({ id: seat, name }) => (
+                  <option key={seat} value={seat}>
+                    {seat === USER ? text.you(name) : name}
+                  </option>
+                ))}
+            </select>
+          </label>
+        </div>
+        {problem && <p className="muted">{text.forceProblems[problem]}</p>}
+        {gone.map((seat) => (
+          <p key={seat} className="muted">
+            {text.targetGone(players[seat]!.name)}
+          </p>
+        ))}
+      </div>
+    </details>
+  );
+}
+
+type PracticeSheetProps = Omit<PracticeGameProps, 'onSetup'> & InsightProps & { onClose(): void };
+
+function PracticeSheet({ table, isGod, onGod, onAgain, onExit, onClose }: PracticeSheetProps) {
   const game = useSyncExternalStore(table.subscribe, table.room).game!;
   const options = useSyncExternalStore(table.subscribe, table.options);
   const [revealed, setRevealed] = useState(false);
@@ -183,6 +335,7 @@ function PracticeSheet({ table, onAgain, onExit, onClose }: Omit<PracticeGamePro
   return (
     <Sheet label={text.options} onClose={onClose}>
       <h2>{text.options}</h2>
+      <InsightDrawer table={table} isGod={isGod} onGod={onGod} />
       {news && <Notice>{news}</Notice>}
       <div className="card">
         <PracticeOptionsForm

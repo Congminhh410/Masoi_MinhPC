@@ -159,6 +159,16 @@ export function readPack(votes: PackVote[], aliveMates: PlayerId[], me: PlayerId
   };
 }
 
+/** How far the pack is, for a practice game. `mine`: as for `readPack`. */
+export type PackState = 'empty' | 'split' | 'wait' | 'ok';
+
+export function packState({ rows, waiting }: PackBoard, mine: PlayerId[] | null): PackState {
+  if (mine === null) return 'empty';
+  const picks = rows.flatMap(({ voters }) => voters).map(({ targets }) => [...targets].sort((a, b) => a - b).join());
+  if (new Set(picks).size > 1) return 'split';
+  return waiting.length > 0 ? 'wait' : 'ok';
+}
+
 /** Given names for small tags. The full name where that would be unclear: a clash, or no real word ("Máy 1"). */
 export function shortNames(names: string[]): string[] {
   const last = names.map((name) => name.trim().split(/\s+/).at(-1)!);

@@ -7,13 +7,13 @@ import { Heading, PlayerGrid, ScrollList } from '../components';
 import { T, errorText, privateErrorText } from '../text';
 import { Choices, useRequest } from './Frame';
 import { HostControls, useCanContinue, useHostAway } from './HostControls';
-import { NightCard } from './NightCard';
-import { GameFrame, StepBar, Waiting, gameOf, isPaused } from './OnlineGame';
+import { NightCard, PACK_ICONS } from './NightCard';
+import { GameFrame, StepBar, Waiting, gameOf, isPaused, isPractice } from './OnlineGame';
 import type { GameProps } from './OnlineGame';
 import { TurnFooter } from './TurnCover';
 import { Icon } from '../icons';
-import { NO_TAPS, drawChoice, readTurn, refusedPick, tapCard, tapMoon, tapName, tapNone, tapStar } from './nightTurn';
-import type { Taps } from './nightTurn';
+import { NO_TAPS, drawChoice, packState, readPack, readTurn, refusedPick, tapCard, tapMoon, tapName, tapNone, tapStar } from './nightTurn';
+import type { PackState, Taps, TurnReading } from './nightTurn';
 
 const text = T.online.night;
 const TOAST_MS = 3500;
@@ -106,6 +106,15 @@ function usePackPick(client: RoomClient, { code, step }: RoomView) {
   };
 }
 
+/** Only a practice game tells the state of the pack openly. Null: online, no wolf, or nobody to agree with. */
+function practicePack({ room, seat }: GameProps, task: NightTask, { choice }: TurnReading): PackState | null {
+  if (!isPractice(room) || task.kind !== 'wolf' || task.limit === 0) return null;
+  const mates = task.pack.filter((id) => gameOf(room).players[id]!.alive);
+  if (mates.length === 0) return null;
+  const mine = choice?.kind === 'wolf' ? choice.targets : null;
+  return packState(readPack(seat.packVotes ?? [], mates, seat.seat!, mine, task.limit), mine);
+}
+
 function Turn(props: GameProps & { task: NightTask }) {
   const { client, room, seat, now, check, task } = props;
   const game = gameOf(room);
@@ -178,7 +187,8 @@ function Turn(props: GameProps & { task: NightTask }) {
   };
 
   const paused = isPaused(room);
-  // Below the card nothing may depend on the role or the task: a neighbour can see it.
+  const packIs = practicePack(props, task, reading);
+  // Below the card nothing may depend on the role or the task: a neighbour can see it. Nobody can in a practice game.
   return (
     <GameFrame
       game={props}
@@ -189,11 +199,18 @@ function Turn(props: GameProps & { task: NightTask }) {
           busy={busy}
           confirmed={confirmed}
           stored={isStored}
+          locked={packIs !== null && packIs !== 'ok'}
           status={<SentText {...props} />}
           notice={
             <>
               {toast}
               {notice}
+              {packIs && (
+                <div className={`packbar ${packIs === 'empty' ? 'wait' : packIs}`} role="status">
+                  <Icon name={PACK_ICONS[packIs]} />
+                  {T.practice.packBar[packIs]}
+                </div>
+              )}
             </>
           }
           onConfirm={() => void confirm()}

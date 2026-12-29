@@ -5,14 +5,17 @@ import { SeatAvatar } from '../Avatar';
 import { HoldToReveal } from '../components';
 import { T, TEAM_NAMES } from '../text';
 import { Fit } from './Fit';
-import { gameOf } from './OnlineGame';
+import { gameOf, isPractice } from './OnlineGame';
 import type { Check, GameProps } from './OnlineGame';
 import { Icon, ROLE_ICONS } from '../icons';
 import type { IconName } from '../icons';
-import { readPack, shortNames } from './nightTurn';
-import type { Taps, TurnReading } from './nightTurn';
+import { packState, readPack, shortNames } from './nightTurn';
+import type { PackState, Taps, TurnReading } from './nightTurn';
 
 const text = T.online.night.card;
+
+/** For a practice game. The styles go by the state. */
+export const PACK_ICONS: Record<PackState, IconName> = { empty: 'target', split: 'warn', wait: 'moon', ok: 'check' };
 
 interface NightCardProps extends Pick<GameProps, 'room' | 'seat' | 'check'> {
   task: NightTask;
@@ -210,10 +213,18 @@ function Body({ room, seat, check, task, taps, reading, confirmed, stored }: Nig
       }
 
       const me = seat.seat!;
-      const { rows, tied, waiting, agreed, sure } = readPack(seat.packVotes ?? [], mates, me, mine, task.limit);
+      const board = readPack(seat.packVotes ?? [], mates, me, mine, task.limit);
+      const { rows, tied, waiting, agreed, sure } = board;
+      const practice = isPractice(room) ? packState(board, mine) : null;
       return (
         <>
-          {rows.length > 0 && (
+          {rows.length > 0 && practice && (
+            <span className={`nc-alert ${practice === 'empty' ? 'wait' : practice}`}>
+              <Icon name={PACK_ICONS[practice]} />
+              {T.practice.packCard[practice]}
+            </span>
+          )}
+          {rows.length > 0 && !practice && (
             <span className={agreed ? 'nc-alert ok' : 'nc-alert'}>
               <Icon name={agreed ? 'check' : 'warn'} />
               {agreed ? text.agreed : text.disagree}
@@ -239,7 +250,7 @@ function Body({ room, seat, check, task, taps, reading, confirmed, stored }: Nig
               ))}
             </span>
           )}
-          {rows.length > 0 && mine === null && <Chip kind="empty">{text.meWaiting}</Chip>}
+          {rows.length > 0 && mine === null && !practice && <Chip kind="empty">{text.meWaiting}</Chip>}
           {waiting.length > 0 && <Row label={text.waiting}>{mateChips(waiting, 'empty')}</Row>}
           {tied.length > 0 && <span className="nc-note">{text.tie[room.settings.wolfTie]}</span>}
           {rows.length > 0 && <span className="nc-note">{sure > 0 ? text.wolvesSure(sure, mates.length + 1) : text.wolfChange}</span>}
