@@ -6,7 +6,12 @@ import { T } from './text';
 const text = T.night;
 
 /** A heading and exactly two lines for every task, so that the card looks alike for everybody. */
-export function taskText(task: NightTask, name: (id: PlayerId) => string, pickedCount: number): string[] {
+export function taskText(
+  task: NightTask,
+  name: (id: PlayerId) => string,
+  pickedCount: number,
+  players: { alive: boolean }[],
+): string[] {
   switch (task.kind) {
     case 'idle':
       return text.idle;
@@ -20,7 +25,8 @@ export function taskText(task: NightTask, name: (id: PlayerId) => string, picked
       return text.hunter;
     case 'wolf': {
       const { current, limit } = task;
-      const news = [task.isNew && text.newWolf, text.pack(task.pack.map(name).join(', ')), text.wolfNews[limit]];
+      const mates = task.pack.map((id) => (players[id]!.alive ? name(id) : text.deadMate(name(id))));
+      const news = [task.isNew && text.newWolf, text.pack(mates.join(', ')), text.wolfNews[limit]];
       const state = current.length === 0 ? text.packNone : text.packChose(current.map(name).join(', '));
       return [text.wolf[limit], news.filter(Boolean).join(' '), limit === 0 ? text.idle[2]! : state];
     }

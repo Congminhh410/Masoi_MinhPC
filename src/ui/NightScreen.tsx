@@ -105,7 +105,7 @@ function NightTurn({ view, seat, mine, dispatch, title, initialError, onSubmit }
     players: view.players,
     onInspect: (target) => setError(dispatch({ type: 'inspect', actorId: seat, target })),
   });
-  const [heading, first, second] = taskText(task, name, night.picked.length);
+  const [heading, first, second] = taskText(task, name, night.picked.length, view.players);
   const showsLovers = round.kind === 'main' && view.night === 1 && round.loversInDeck;
 
   return (

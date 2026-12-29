@@ -1480,6 +1480,54 @@ describe('night turns', () => {
     }
     expect(sentChoice(code, 4)).toEqual({ kind: 'witch', heal: 5, poison: null });
   });
+
+  const warnings = () => heldParts('.nc-alert');
+
+  it('warn the Witch on her card only about a used potion, and the screen stays like every other', async () => {
+    const code = await witchStep(true);
+    await patchRoom(code, ({ game }) => (game!.healLeft = game!.poisonLeft = false));
+    const looks = [];
+    for (const seat of [4, 0]) {
+      await reopen(seat, code);
+      tap(/^① Trăng/, /^② Sao/);
+      looks.push(publicLook());
+      if (seat !== 4) {
+        expect(warnings()).toEqual([]);
+        continue;
+      }
+      // Without a name too.
+      const both = ['Bình cứu đã dùng: Trăng không cứu ai.', 'Bình độc đã dùng: Sao không tính.'];
+      expect(warnings()).toEqual(both);
+      tap(/^P2/);
+      expect(warnings()).toEqual(both);
+      tap(/^P2/);
+      tap(/^① Trăng/, /^② Sao/);
+      expect(warnings()).toEqual([]);
+      tap(/^① Trăng/, /^② Sao/);
+    }
+    expect(looks[1]).toEqual(looks[0]);
+  });
+
+  it('warn the Witch when the second step of the moon heals nobody', async () => {
+    const code = await witchStep(true);
+    await patchRoom(code, ({ game }) => (game!.config.counts.wolfCub = 1));
+    await reopen(4, code);
+    tap(/^① Trăng/);
+    expect(warnings()).toEqual([]);
+    tap(/^① Trăng/);
+    expect(warnings()).toEqual(['Trăng •• không cứu ai. Bấm Trăng tiếp đến • để cứu.']);
+    tap(/^① Trăng/);
+    expect(warnings()).toEqual([]);
+  });
+
+  it('warn the Witch when nobody can be healed', async () => {
+    const code = await witchStep(true, 4);
+    await patchRoom(code, ({ game }) => (game!.config.rules.witchSelfHeal = 'off'));
+    await reopen(4, code);
+    expect(warnings()).toEqual([]);
+    tap(/^① Trăng/);
+    expect(warnings()).toEqual(['Trăng không cứu ai.']);
+  });
 });
 
 describe('what the Seer learned last night', () => {

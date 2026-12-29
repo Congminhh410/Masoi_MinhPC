@@ -379,6 +379,9 @@ describe('nights changed by a death', () => {
     const [early, late] = [wolf, cursed].sort() as [string, string];
     expect(taskOf(main, early)).toContain('Sói con đã chết nên đêm nay được cắn 2 người.');
     expect(taskOf(main, early)).toContain('Bầy chưa chọn ai.');
+    // A dead mate stays in the line and is marked, a living one is not.
+    expect(taskOf(main, wolf)).toContain(`${cub} (đã chết)`);
+    expect(taskOf(main, wolf)).not.toContain(`${cursed} (đã chết)`);
     expect(taskOf(main, late)).toContain(`Bầy đang chọn ${a}, ${b}.`);
     for (const name of NAMES.filter((other) => other !== wolf && other !== cursed)) {
       expect(taskOf(main, name)).toContain(name === pupil ? 'Tiên tri: soi' : 'Đêm yên tĩnh.');

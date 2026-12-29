@@ -269,8 +269,19 @@ function Body({ room, seat, check, task, taps, reading, confirmed, stored }: Nig
         healLeft && victims.includes(seat.seat!) && !healable.includes(seat.seat!) && text.noSelfHeal,
         healLeft && poisonLeft && !bothAllowed && text.onePotion,
       ].filter(Boolean);
+      // A button cannot be locked for this, a neighbour would see it: the card says so instead.
+      const warnings = [
+        taps.moon > 0 && heal === null && (!healLeft ? text.healUsed : healable.length > 0 ? text.healSkipped : text.healNobody),
+        taps.star && !poisonLeft && text.poisonUsed,
+      ].filter(Boolean);
       return (
         <>
+          {warnings.map((warning) => (
+            <span key={String(warning)} className="nc-alert">
+              <Icon name="warn" />
+              {warning}
+            </span>
+          ))}
           <Row label={text.victims}>
             {victims.map((id) => (
               <Chip key={id} kind="bad">
