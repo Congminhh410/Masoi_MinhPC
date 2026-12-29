@@ -59,19 +59,22 @@ interface SetupScreenProps {
   onChange(draft: SetupDraft): void;
   onStart(): void;
   onBack(): void;
+  /** For the practice room: its title, its own cards above the roles, and why it cannot start. */
+  practice?: { title: string; error: string | null; options: ReactNode };
 }
 
-export function SetupScreen({ draft, restarted, onChange, onStart, onBack }: SetupScreenProps) {
+export function SetupScreen({ draft, restarted, onChange, onStart, onBack, practice }: SetupScreenProps) {
   const [step, setStep] = useState(0);
   const config = toConfig(draft);
   const errors = validateSetup(config);
   // The summary of the roles already tells this one.
   const shown = errors.filter((error) => step !== 1 || error.code !== 'cardSum').map(setupErrorText);
+  if (practice?.error && step > 0) shown.push(practice.error);
 
   return (
     <Shell
       key={step}
-      title={text.title}
+      title={practice?.title ?? text.title}
       menu={
         <>
           <button type="button" className="small ghost" onClick={onBack}>
@@ -97,7 +100,7 @@ export function SetupScreen({ draft, restarted, onChange, onStart, onBack }: Set
             </button>
           )}
           {step > 0 && (
-            <button type="button" className="primary" disabled={errors.length > 0} onClick={onStart}>
+            <button type="button" className="primary" disabled={errors.length > 0 || Boolean(practice?.error)} onClick={onStart}>
               {text.start}
             </button>
           )}
@@ -117,8 +120,9 @@ export function SetupScreen({ draft, restarted, onChange, onStart, onBack }: Set
         ))}
       </div>
       {step === 0 && <PlayersStep draft={draft} onChange={onChange} />}
+      {step === 1 && practice?.options}
       {step === 1 && <RolesStep draft={draft} playerCount={draft.names.length} counts={config.counts} onChange={onChange} />}
-      {step === 2 && <RulesStep draft={draft} hiddenTimer="vote" onChange={onChange} />}
+      {step === 2 && <RulesStep draft={draft} hiddenTimer={practice ? 'fakeWait' : 'vote'} onChange={onChange} />}
     </Shell>
   );
 }

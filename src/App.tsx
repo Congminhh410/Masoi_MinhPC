@@ -15,15 +15,25 @@ import { Dawn, EndScreen, PollResult, RoundIntro } from './ui/PublicScreens';
 import type { LeaveGame } from './ui/PublicScreens';
 import { SetupScreen, draftOf, initialSetup, toConfig } from './ui/SetupScreen';
 import { SuccessorScreen } from './ui/SuccessorScreen';
+import { T } from './ui/text';
 import { Landing } from './ui/online/Landing';
 import type { OnlineAppProps, OnlineStart } from './ui/online/OnlineApp';
 import { LoadFailed, Loading } from './ui/online/StatusScreen';
+import type { PracticeAppProps } from './ui/practice/PracticeApp';
 
 /** Separate files, loaded only by players who go online. */
 const OnlineApp = lazy(() =>
   import('./ui/online/OnlineApp').then(
     (module) => ({ default: module.OnlineApp }),
     () => ({ default: ({ onExit }: OnlineAppProps) => <LoadFailed onExit={onExit} /> }),
+  ),
+);
+
+/** Only for trying roles and rules alone, so it is a separate file as well. */
+const PracticeApp = lazy(() =>
+  import('./ui/practice/PracticeApp').then(
+    (module) => ({ default: module.PracticeApp }),
+    () => ({ default: ({ onExit }: PracticeAppProps) => <LoadFailed heading={T.practice.notLoaded} onExit={onExit} /> }),
   ),
 );
 
@@ -51,11 +61,19 @@ export function App({ rng = Math.random }: { rng?: Rng }) {
   const [screen, setScreen] = useState<'landing' | 'home' | 'setup'>(hasOnline ? 'landing' : 'home');
   const [draft, setDraft] = useState(() => (game.restored ? draftOf(game.restored.config, game.avatars) : initialSetup()));
   const [restarted, setRestarted] = useState(false);
+  const [practice, setPractice] = useState(false);
   function start() {
     // A reload must reopen the game that was played last.
     if (game.start(toConfig(draft), draft.avatars).length === 0) saveRoom(null);
   }
 
+  if (practice) {
+    return (
+      <Suspense fallback={<Loading heading={T.practice.title} />}>
+        <PracticeApp rng={rng} onExit={() => setPractice(false)} />
+      </Suspense>
+    );
+  }
   // Before a reopened game: the players of the room are waiting.
   if (online) {
     return (
@@ -89,6 +107,7 @@ export function App({ rng = Math.random }: { rng?: Rng }) {
         onCreate={() => setOnline({ screen: 'create' })}
         onJoin={() => setOnline({ screen: 'join', code: '' })}
         onLocal={() => setScreen('home')}
+        onPractice={() => setPractice(true)}
       />
     );
   }
@@ -97,6 +116,7 @@ export function App({ rng = Math.random }: { rng?: Rng }) {
       offline={offline}
       onNewGame={() => setScreen('setup')}
       onBack={hasOnline ? () => setScreen('landing') : undefined}
+      onPractice={hasOnline ? undefined : () => setPractice(true)}
     />
   );
 }

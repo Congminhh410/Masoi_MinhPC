@@ -649,6 +649,94 @@ export const T = {
     mayorWhen: 'Được cả làng bầu trước ngày đầu.',
   },
 
+  practice: {
+    title: 'Phòng tập',
+    setup: 'Phòng tập · Thiết lập',
+    role: (name: string) => `Vai của bạn (${name})`,
+    options: 'Tùy chọn',
+    next: 'Qua bước',
+    start: 'Bắt đầu ở',
+    starts: {
+      night1: 'Đêm 1',
+      justDied: 'Bạn vừa chết',
+      mayor: 'Bạn đang là Thị trưởng',
+      cubDead: 'Sói con đã chết, đêm nay cắn 2',
+      diseasedBitten: 'Người bệnh đã bị cắn, đêm nay không cắn được',
+      seerChecked: 'Đêm 2, đêm 1 đã soi một người',
+      seerDead: 'Tiên tri vừa chết, đêm nay bạn lên thay',
+      guarded: 'Đêm 2, đêm 1 đã che một người',
+      usedHeal: 'Đêm 2, đã dùng bình cứu',
+      usedPoison: 'Đêm 2, đã dùng bình độc',
+      usedBoth: 'Đã dùng cả hai bình',
+      twoBites: 'Đêm Sói cắn 2 người',
+    },
+    checked: 'Đêm 1 đã soi',
+    covered: 'Đêm 1 đã che',
+    me: 'Bạn',
+    random: 'Ngẫu nhiên',
+    target: 'Sói nhắm vào',
+    notMe: 'Không cắn bạn',
+    mates: 'Đồng bọn',
+    mateOptions: { follow: 'Theo bạn', differ: 'Chọn khác bạn', silent: 'Chưa chọn' },
+    guard: 'Bảo vệ',
+    guardOptions: { random: 'Ngẫu nhiên', cover: 'Đỡ đúng nạn nhân' },
+    witch: 'Phù thủy',
+    witchOptions: { random: 'Ngẫu nhiên', none: 'Không dùng bình', heal: 'Cứu nạn nhân', poisonMe: 'Độc bạn' },
+    votes: 'Phiếu ban ngày',
+    voteOptions: { random: 'Ngẫu nhiên', follow: 'Theo phiếu của bạn', me: 'Dồn vào bạn', tie: 'Hòa phiếu' },
+    voteFor: (name: string) => `Dồn vào ${name}`,
+    couple: 'Cặp đôi',
+    coupleOptions: { random: 'Ngẫu nhiên', meVillage: 'Bạn + Dân', meWolf: 'Bạn + Sói', withoutMe: 'Không có bạn' },
+    /** Why this cannot be played. */
+    problems: {
+      roleMissing: 'Bộ vai chưa có vai của bạn. Hãy thêm lá này.',
+      mayorOff: 'Hãy bật "Chơi có Thị trưởng" ở mục Luật.',
+      noCub: 'Tình huống này cần lá Sói con.',
+      noDiseased: 'Tình huống này cần lá Người bệnh.',
+      noSeer: 'Tình huống này cần lá Tiên tri.',
+      fewWolves: 'Tình huống này cần thêm 1 Sói.',
+      gameOver: 'Chết thêm 1 người là Sói thắng ngay. Hãy thêm người hoặc bớt Sói.',
+      guardSelf: 'Luật đang tắt "Được tự bảo vệ".',
+      coupleYou: 'Bạn vừa chết thì Cặp đôi không được có bạn.',
+      coupleWolf: 'Không còn Sói nào khác để ghép với bạn.',
+      noDeal: 'Bộ vai này không dựng được tình huống. Hãy đổi bộ vai hoặc tùy chọn.',
+    },
+    /** What happened before the first step. */
+    note(start: string, names: string[], isWolf: boolean): string | null {
+      const [first, second] = names;
+      switch (start) {
+        case 'seerChecked':
+          return `Đêm 1 bạn đã soi ${first}: ${isWolf ? 'LÀ MA SÓI' : 'không phải Sói'}.`;
+        case 'guarded':
+          return `Đêm 1 bạn đã che ${first}.`;
+        case 'usedHeal':
+          return `Đêm 1 bạn đã cứu ${first}.`;
+        case 'usedPoison':
+          return `Đêm 1 bạn đã đầu độc ${first}.`;
+        case 'usedBoth':
+          return `Bạn đã cứu ${first} và đầu độc ${second}.`;
+        case 'cubDead':
+        case 'twoBites':
+          return `Ngày 1 làng đã treo cổ ${first} (Sói con).`;
+        case 'diseasedBitten':
+          return `Đêm 1 bầy đã cắn ${first} (Người bệnh).`;
+        case 'seerDead':
+          return `Đêm 1 Sói đã cắn ${first} (Tiên tri).`;
+        default:
+          return null;
+      }
+    },
+    targetGone: (name: string) => `Không cắn được ${name} nữa: Sói chọn ngẫu nhiên.`,
+    voteGone: (name: string) => `${name} đã bị loại: phiếu ngẫu nhiên.`,
+    /** Instead of the texts of a real room. */
+    skipBody: 'Người khác chọn theo "Tùy chọn". Bạn chưa xác nhận thì tính như hết giờ.',
+    restartBody: 'Ván đang chơi sẽ bị hủy. Bạn về phần thiết lập, vai và tùy chọn được giữ nguyên.',
+    notLoaded: 'Chưa mở được Phòng tập',
+    reveal: 'Lật bài mọi người',
+    again: 'Chơi lại',
+    exit: 'Thoát',
+  },
+
   online: {
     notConfigured: 'Chưa cấu hình chơi Online. Bạn vẫn chơi 1 máy bình thường.',
     intro: 'Không cần Quản trò. Mỗi người một máy, hoặc cả nhóm chơi chung một máy.',

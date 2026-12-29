@@ -5,7 +5,7 @@ import { isWaitingNight, useNow } from '../../online/useRoom';
 import { Sheet } from '../components';
 import { T } from '../text';
 import { useRequest } from './Frame';
-import { Waiting, gameOf, isPaused } from './OnlineGame';
+import { Waiting, gameOf, isPaused, isPractice } from './OnlineGame';
 import type { GameProps } from './OnlineGame';
 
 const text = T.online.control;
@@ -119,8 +119,8 @@ function LeaveStep({ room, seat, busy, onLeave }: LeaveProps) {
       title={sent ? text.continueTitle : text.skipTitle}
       onLeave={onLeave}
     >
-      <p>{sent ? text.continueBody : text.skipBody}</p>
-      {!sent && phase === 'election' && <p className="muted">{text.skipElection}</p>}
+      <p>{isPractice(room) ? T.practice.skipBody : sent ? text.continueBody : text.skipBody}</p>
+      {!isPractice(room) && !sent && phase === 'election' && <p className="muted">{text.skipElection}</p>}
     </AskToLeave>
   );
 }
@@ -136,7 +136,7 @@ function SkipNight({ room, now, busy, onLeave }: LeaveProps) {
       title={text.skipNightTitle}
       onLeave={onLeave}
     >
-      <p>{text.skipNightBody}</p>
+      <p>{isPractice(room) ? T.practice.skipBody : text.skipNightBody}</p>
     </AskToLeave>
   );
 }

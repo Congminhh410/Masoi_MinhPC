@@ -9,9 +9,11 @@ interface HomeScreenProps {
   onNewGame(): void;
   /** Given when Online is available. Otherwise the screen says why it is not. */
   onBack?(): void;
+  /** Given when no other screen offers it. */
+  onPractice?(): void;
 }
 
-export function HomeScreen({ offline, onNewGame, onBack }: HomeScreenProps) {
+export function HomeScreen({ offline, onNewGame, onBack, onPractice }: HomeScreenProps) {
   const text = T.home.offline;
   return (
     <Shell
@@ -28,6 +30,11 @@ export function HomeScreen({ offline, onNewGame, onBack }: HomeScreenProps) {
           <button type="button" className="primary" onClick={onNewGame}>
             {T.home.newGame}
           </button>
+          {onPractice && (
+            <button type="button" onClick={onPractice}>
+              {T.practice.title}
+            </button>
+          )}
           <WikiButton label={T.home.wiki} />
         </>
       }

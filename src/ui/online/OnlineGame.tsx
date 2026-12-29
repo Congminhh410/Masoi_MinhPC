@@ -87,6 +87,8 @@ function StepScreen(props: GameProps) {
 }
 
 export const gameOf = (room: RoomView): PublicView => room.game!;
+/** Only a practice game has no code. */
+export const isPractice = (room: RoomView): boolean => room.code === '';
 export const isPaused = (room: RoomView): boolean => room.pausedAt !== null;
 
 interface GameFrameProps {
@@ -168,7 +170,7 @@ function RestartSheet({ client, room, onClose }: SheetProps) {
   return (
     <Sheet label={text.restartTitle} dismiss={text.restartDismiss} onClose={onClose}>
       <h2>{text.restartTitle}</h2>
-      <p>{text.restartBody}</p>
+      <p>{isPractice(room) ? T.practice.restartBody : text.restartBody}</p>
       {notice}
       <button type="button" className="primary" disabled={busy} onClick={() => void send({ op: 'restart', code, step })}>
         {text.restartConfirm}
@@ -216,7 +218,7 @@ function LogSheet({ room, onExit, onClose }: SheetProps) {
     <Sheet label={T.sheets.log} onClose={onClose}>
       <h2>{T.sheets.log}</h2>
       <LogList log={game.log} names={game.players.map((player) => player.name)} over={game.ending !== null} />
-      <p className="muted">{text.leaveHint(room.code)}</p>
+      {!isPractice(room) && <p className="muted">{text.leaveHint(room.code)}</p>}
       <button type="button" className="ghost" onClick={onExit}>
         {text.leave}
       </button>

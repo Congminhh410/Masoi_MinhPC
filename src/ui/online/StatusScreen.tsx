@@ -41,10 +41,10 @@ export function HomeButton({ onExit, primary = false }: { onExit(): void; primar
   );
 }
 
-/** The online part of the app could not be downloaded. */
-export function LoadFailed({ onExit }: { onExit(): void }) {
+/** A part of the app could not be downloaded, the online one unless `heading` names another. */
+export function LoadFailed({ heading = text.status.notLoaded, onExit }: { heading?: string; onExit(): void }) {
   return (
-    <StatusScreen heading={text.status.notLoaded} footer={<HomeButton primary onExit={onExit} />}>
+    <StatusScreen heading={heading} footer={<HomeButton primary onExit={onExit} />}>
       <Notice kind="err">{text.status.notLoadedHint}</Notice>
     </StatusScreen>
   );

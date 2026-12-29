@@ -3,7 +3,14 @@ import { WikiButton } from '../InfoSheets';
 import { Heading, Shell } from '../components';
 import { T } from '../text';
 
-export function Landing({ onCreate, onJoin, onLocal }: { onCreate(): void; onJoin(): void; onLocal(): void }) {
+interface LandingProps {
+  onCreate(): void;
+  onJoin(): void;
+  onLocal(): void;
+  onPractice(): void;
+}
+
+export function Landing({ onCreate, onJoin, onLocal, onPractice }: LandingProps) {
   return (
     <Shell
       title={T.appName}
@@ -20,7 +27,12 @@ export function Landing({ onCreate, onJoin, onLocal }: { onCreate(): void; onJoi
               {T.online.local}
             </button>
           </div>
-          <WikiButton label={T.home.wiki} small />
+          <div className="footrow">
+            <button type="button" className="small ghost" onClick={onPractice}>
+              {T.practice.title}
+            </button>
+            <WikiButton label={T.home.wiki} small />
+          </div>
         </>
       }
     >

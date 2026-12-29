@@ -10,7 +10,7 @@ import { cue, isSoundOn, setSound } from './sound';
 import { T } from './text';
 
 /** Taps right after a screen change belong to the previous screen, e.g. a double tap on "Xong". */
-const TAP_GUARD_MS = 400;
+export const TAP_GUARD_MS = 400;
 /** A finger that rests this long opens a card. One that moves further than the slop is swiping. */
 const HOLD_MS = 250;
 const HOLD_SLOP_PX = 8;
