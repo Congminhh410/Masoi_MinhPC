@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { handleRequest } from '../server/handler';
 import type { Room } from '../server/room';
 import { ROLES } from '../src/engine';
-import type { NightChoice, PlayerId, RoleId } from '../src/engine';
+import type { NightChoice, NightTask, PlayerId, RoleId } from '../src/engine';
 import type { ClientReply, RoomClient, RoomListener } from '../src/online/client';
 import { GRACE_MS, HOST_AWAY_MS, NIGHT_MIN_MAX_MS, NIGHT_MIN_MS, NIGHT_MIN_SPREAD_MS } from '../src/online/protocol';
 import type { RoomRequest, RoomView, SeatAction, SeatState, SeatView } from '../src/online/protocol';
@@ -13,11 +13,15 @@ import { savedRoom } from '../src/online/savedRoom';
 import { OnlineApp } from '../src/ui/online/OnlineApp';
 import { setSound } from '../src/ui/sound';
 import type { OnlineStart } from '../src/ui/online/OnlineApp';
-import { NO_TAPS, drawChoice, readPack, readTurn, refusedPick, shortNames, tapCard, tapMoon, tapName, tapNone, tapStar } from '../src/ui/online/nightTurn';
+import { NO_TAPS, drawChoice, readPack, readTurn, shortNames, tapCard, tapMoon, tapName, tapNone, tapStar } from '../src/ui/online/nightTurn';
 import { MemoryStore, seededRng } from './helpers';
 
 const TAP_GUARD = 400;
-const STILL_COUNTS = 'Chưa xác nhận lại thì lựa chọn cũ vẫn được tính.';
+/** Every night confirmation keeps the button busy for so long. */
+const MIN_BUSY = 700;
+const CONFIRM_AGAIN = 'Nhớ bấm Xác nhận lại. Giữ lá bài để xem lựa chọn nào đang tính.';
+const OLD_COUNTS = 'Chưa xác nhận lại: lựa chọn cũ vẫn được tính.';
+const OLD_LOST = 'Xác nhận cũ không còn tính, hãy xác nhận lại.';
 let store: MemoryStore;
 let rng = seededRng(3);
 
@@ -85,7 +89,7 @@ const heading = () => screen.getByRole('heading', { level: 1 }).textContent!;
 async function press(name: string | RegExp) {
   await wait(TAP_GUARD);
   fireEvent.click(button(name));
-  await wait(0);
+  await wait(name === 'Xác nhận' ? MIN_BUSY : 0);
 }
 
 const uid = (seat: number) => `uid-${seat}`;
@@ -374,6 +378,39 @@ describe('lobby screens', () => {
     expect(pageText()).toContain('Sói hòa phiếu: không cắn ai.');
   });
 
+  it('offers the rules of the wolves in one card, locks the tie, and tells the players', async () => {
+    const code = await createRoom(4);
+    await press('Luật & giờ');
+    const box = (label: string) => screen.getByLabelText<HTMLInputElement>(label);
+    const tie = () => screen.getByLabelText<HTMLSelectElement>('Khi phiếu cắn bị hòa');
+    const cub = screen.getByLabelText<HTMLSelectElement>('Khi Người bệnh trùng Sói con');
+    expect([box('Sói được cắn Sói').checked, box('Sói phải cắn 1 người').checked, cub.value]).toEqual([false, false, 'block']);
+    expect(cub.closest('.card')).toBe(tie().closest('.card'));
+    fireEvent.change(tie(), { target: { value: 'none' } });
+    await wait(400);
+    await reopen(1, code);
+    expect(pageText()).not.toMatch(/Sói phải cắn|Sói được cắn|Người bệnh trùng/);
+    expect(await readRoles()).toContain('Sói biết nhau và không cắn được Sói.');
+
+    await reopen(0, code);
+    await press('Luật & giờ');
+    fireEvent.click(box('Sói được cắn Sói'));
+    fireEvent.click(box('Sói phải cắn 1 người'));
+    fireEvent.change(screen.getByLabelText('Khi Người bệnh trùng Sói con'), { target: { value: 'cubOnly' } });
+    expect([tie().value, tie().disabled]).toEqual(['random', true]);
+    await wait(400);
+    // The choice of the host comes back when the rule is switched off again.
+    expect(viewOf(code).settings).toMatchObject({ wolfTie: 'none', rules: { wolfBiteWolf: true, wolfMustBite: true, diseasedCub: 'cubOnly' } });
+    await reopen(1, code);
+    expect(pageText()).toContain('Sói hòa phiếu: cắn ngẫu nhiên trong nhóm hòa.');
+    for (const line of ['Sói phải cắn 1 người.', 'Sói được cắn Sói khi cả bầy cùng xác nhận.', 'Người bệnh trùng Sói con: Sói vẫn cắn được 1 người.']) {
+      expect(pageText()).toContain(line);
+    }
+    const guide = await readRoles();
+    expect(guide).toContain('đêm nào cũng phải cắn');
+    expect(guide).toContain('khi mọi Sói còn sống cùng chọn và xác nhận người đó');
+  });
+
   it('switches the Mayor on and explains the chosen roles in both lobbies', async () => {
     const code = await createRoom(3);
     await press('Luật & giờ');
@@ -440,15 +477,15 @@ describe('game screens', () => {
     expect(lit()).toEqual([]);
     expect(heldParts('.nc-big b')).toEqual(['P5']);
     expect(button(/^P4/).disabled).toBe(true);
-    expect(pageText()).not.toContain(STILL_COUNTS);
+    expect(pageText()).not.toContain(CONFIRM_AGAIN);
     await press('Đổi lựa chọn');
-    expect(pageText()).toContain(STILL_COUNTS);
+    expect(pageText()).toContain(CONFIRM_AGAIN);
     await press('Xác nhận');
     expect(sentChoice(code, 1)).toEqual({ kind: 'wolf', targets: [5] });
     await press('Đổi lựa chọn');
     tap(/^P0/);
     await press('Xác nhận');
-    expect(pageText()).not.toContain(STILL_COUNTS);
+    expect(pageText()).not.toContain(CONFIRM_AGAIN);
     expect(sentChoice(code, 1)).toEqual({ kind: 'wolf', targets: [0] });
 
     await stepEnds();
@@ -493,16 +530,18 @@ describe('game screens', () => {
     tap(/^P0/, /^P7/);
     expect(board()).toEqual(['P0*: (Bạn)', 'P7*: (Bạn)']);
     await press('Xác nhận');
-    expect(pageText()).toContain('Chưa xác nhận được.');
+    expect(pageText()).toContain('Đã ghi nhận.');
     expect(held()).toContain('Chưa chọnP5');
     await reopen(5, code);
     tap(/^P0/, /^P3/);
+    await wait(0);
     expect(board()).toEqual(['P0*: (P1) (Bạn)', 'P7*: (P1)', 'P3*: (Bạn)']);
     expect(held()).toContain('Bầy chưa thống nhất');
     expect(held()).toContain('Hòa: cắn ngẫu nhiên');
     await press('Xác nhận');
-    expect(sentChoice(code, 5)).toBeNull();
+    expect(sentChoice(code, 5)).toEqual({ kind: 'wolf', targets: [0, 3] });
     // The same two as the mate, in the other order.
+    tap('Đổi lựa chọn');
     tap(/^P3/, /^P0/, /^P7/, /^P0/);
     await press('Xác nhận');
     expect(sentChoice(code, 5)).toEqual({ kind: 'wolf', targets: [7, 0] });
@@ -671,7 +710,7 @@ describe('game screens', () => {
       await press('Xác nhận');
       expect(find('Tiếp tục')).toBeNull();
       expect(find('Bỏ qua')).toBeNull();
-      expect(pageText()).toContain('Đã ghi nhận. Chờ hết giờ hoặc chủ phòng bấm "Tiếp tục".');
+      expect(pageText()).toContain('Đã ghi nhận. Giữ lá bài để kiểm tra. Chờ hết giờ hoặc chủ phòng bấm "Tiếp tục".');
       await wait(begin + NIGHT_MIN_MS - 100 - Date.now());
       expect(find('Tiếp tục')).toBeNull();
       await wait(NIGHT_MIN_SPREAD_MS + 500);
@@ -944,6 +983,43 @@ describe('gallows and verdict', () => {
   });
 });
 
+describe('the end of the game', () => {
+  const SMALL: RoleId[] = ['villager', 'werewolf', 'seer', 'villager'];
+
+  it('follows the deciding night at once and names the dead', async () => {
+    const code = await startGame(withRule(LAST_WORDS), SMALL);
+    await patchRoom(code, ({ game }) => {
+      game!.rounds = ['main'];
+      game!.players[3]!.alive = false;
+    });
+    await sendAs(1, code, { type: 'night', choice: { kind: 'wolf', targets: [2] } });
+    await stepEnds();
+    for (const seat of [0, 2]) {
+      await reopen(seat, code);
+      expect(heading()).toBe('Ma sói thắng');
+      expect(pageText()).toContain('Đêm qua: P2 đã chết.');
+    }
+  });
+
+  it('follows the deciding lynch at once and tells the votes', async () => {
+    const code = await startGame(undefined, SMALL, false);
+    await patchRoom(code, (room) => Object.assign(room.game!, { phase: 'discussion' }));
+    await press('Bỏ phiếu ngay');
+    for (const seat of [0, 1, 2, 3]) await sendAs(seat, code, { type: 'ballot', target: 1 });
+    await stepEnds();
+    for (const seat of [0, 1, 2, 3]) await sendAs(seat, code, { type: 'judge', vote: seat === 1 ? 'live' : 'die' });
+    expect(heading()).toBe('Dân làng thắng');
+    expect(pageText()).toContain('P1 bị treo cổ. Chết 3, Sống 1.');
+  });
+
+  it('says nothing about the last deaths when an older version did not store them', async () => {
+    const code = await startGame();
+    await patchRoom(code, ({ game }) => Object.assign(game!, { phase: 'end', winner: 'village' }));
+    expect(heading()).toBe('Dân làng thắng');
+    expect(pageText()).not.toContain('Đêm qua');
+  });
+});
+
 describe('private turns', () => {
   const ROLE_NAMES = Object.values(ROLES).map((role) => role.name);
   /** All night rounds, with every night role on some phone. */
@@ -1016,7 +1092,8 @@ describe('private turns', () => {
         await reopen(4, code);
         expect(held()).toContain('Cặp đôi với P0');
       }
-      await stepEnds();
+      // From the deadline: a fixed wait would start every step later, until its last seats are too late.
+      await wait(viewOf(code).deadline! - Date.now() + GRACE_MS + 2600);
     }
     expect(viewOf(code).game!.phase).toBe('dawn');
   });
@@ -1184,12 +1261,11 @@ describe('night turns', () => {
     tap(/^P2/);
     expect(held()).toContain('P2: không tính');
     await press('Xác nhận');
-    expect(pageText()).toContain('Không chọn được chính mình. Hãy chọn người khác.');
-    expect([lit(), actions(client)]).toEqual([[], []]);
-    await press('Xác nhận');
     expect(actions(client)).toEqual(['night']);
+    expect(heldParts('.nc-alert')).toEqual(['Không chọn được chính mình: tính là không chọn ai. Hãy chọn người khác.']);
     await press('Đổi lựa chọn');
     tap(/^P0/);
+    expect(heldParts('.nc-alert')).toEqual([]);
 
     const send = client.send.bind(client);
     const flaky = vi.spyOn(client, 'send').mockImplementation(async (request) =>
@@ -1260,9 +1336,11 @@ describe('night turns', () => {
     await reopen(3, code);
     tap(/^P2/, /^P4/);
     await press('Xác nhận');
-    expect(pageText()).toContain('Người này đã được chọn đêm trước. Hãy chọn người khác.');
-    expect([lit(), sentChoice(code, 3)]).toEqual([[], null]);
-    tap(/^P4/, /^P2/);
+    // The newest name decides, not the older one that is still lit.
+    expect([lit(), sentChoice(code, 3)]).toEqual([['P2', 'P4'], { kind: 'guard', target: null }]);
+    expect(heldParts('.nc-alert')).toEqual(['Đêm trước đã che người này: tính là không che ai. Hãy chọn người khác.']);
+    await press('Đổi lựa chọn');
+    tap(/^P2/, /^P4/, /^P4/, /^P2/);
     expect(heldParts('.nc-big b')).toEqual(['P2']);
     expect(held()).toContain('Đêm trướcP4');
     expect(held()).toContain('P4: không tính');
@@ -1271,9 +1349,8 @@ describe('night turns', () => {
   });
 
   const PACK: RoleId[] = ['villager', 'werewolf', 'seer', 'wolfCub', 'witch', 'werewolf'];
-  const NOT_YET = 'Chưa xác nhận được. Giữ thẻ để xem lại.';
 
-  it('of a pack: every pick is shared at once, and only the same pick can be confirmed', async () => {
+  it('of a pack: every pick is shared at once, and confirming looks the same while the pack is split', async () => {
     const code = await startGame(undefined, PACK);
     await patchRoom(code, (room) => {
       room.settings.wolfTie = 'none';
@@ -1281,12 +1358,17 @@ describe('night turns', () => {
     });
     const { client } = await reopen(1, code);
     expect(held()).toContain('Chưa chọnP3');
+    const accepted = () => {
+      expect(pageText()).toContain('Đã ghi nhận.');
+      expect(document.querySelector('.toast')!.textContent).toBe('');
+      expect(screen.queryAllByRole('alert').map((node) => node.textContent).join('')).toBe('');
+    };
     await press('Xác nhận');
-    expect(pageText()).toContain(NOT_YET);
-    expect(actions(client)).toEqual([]);
-    await wait(3500);
-    expect(pageText()).not.toContain(NOT_YET);
+    accepted();
+    expect(actions(client)).toEqual(['night']);
+    expect(sentChoice(code, 1)).toEqual({ kind: 'wolf', targets: [] });
 
+    tap('Đổi lựa chọn');
     tap(/^P3/, /^P0/);
     expect(held()).toContain('P3: không tính');
     await wait(0);
@@ -1297,10 +1379,8 @@ describe('night turns', () => {
     await sendAs(3, code, { type: 'wolfPick', targets: [] });
     expect(board()).toEqual(['P0*: (Bạn)', 'Không giết ai: (P3)']);
     await press('Xác nhận');
-    expect(pageText()).toContain(NOT_YET);
-    expect(screen.queryAllByRole('alert').map((node) => node.textContent).join('')).toBe('');
-    expect(button('Xác nhận').disabled).toBe(false);
-    expect(sentChoice(code, 1)).toBeNull();
+    accepted();
+    expect(sentChoice(code, 1)).toEqual({ kind: 'wolf', targets: [0] });
 
     await sendAs(3, code, { type: 'wolfPick', targets: [2] });
     expect(held()).toContain('Hòa: không cắn ai trong nhóm hòa');
@@ -1311,7 +1391,7 @@ describe('night turns', () => {
     expect(board()).toEqual(['Không giết ai: (Bạn) (P3)']);
     expect(held()).toContain('Bầy đã thống nhất. Bấm Xác nhận.');
     await press('Xác nhận');
-    expect(pageText()).not.toContain(NOT_YET);
+    accepted();
     expect(sentChoice(code, 1)).toEqual({ kind: 'wolf', targets: [] });
     expect(held()).toContain('Đã xác nhận 1/2 Sói.');
     expect(pageText()).toContain('Đã ghi nhận.');
@@ -1392,12 +1472,14 @@ describe('night turns', () => {
     expect(held()).toContain('Chọn người đi cùngNếu đêm nay bạn chết, người này chết theo.');
     tap(/^P5/);
     await press('Xác nhận');
-    expect(pageText()).toContain('Không chọn được chính mình. Hãy chọn người khác.');
-    expect([lit(), actions(client)]).toEqual([[], []]);
+    expect([lit(), actions(client), sentChoice(code, 5)]).toEqual([['P5'], ['night'], { kind: 'hunter', target: null }]);
+    expect(pageText()).not.toContain('chính mình');
+    expect(held()).toContain('Không chọn được chính mình');
+    await press('Đổi lựa chọn');
     tap(/^P1/);
     expect(heldParts('.nc-big b')).toEqual(['P1']);
     await press('Xác nhận');
-    expect(pageText()).not.toContain('Không chọn được chính mình.');
+    expect(held()).not.toContain('chính mình');
     expect(sentChoice(code, 5)).toEqual({ kind: 'hunter', target: 1 });
     await press('Đổi lựa chọn');
     tap('Không chọn ai');
@@ -1441,13 +1523,15 @@ describe('night turns', () => {
     ]);
   });
 
-  it('of the Witch: refuses both potions on one player, with a neutral message', async () => {
+  it('of the Witch: uses neither potion on one player for both, and tells only her card why', async () => {
     const code = await witchStep(true);
     await reopen(4, code);
     tap(/^① Trăng/, /^② Sao/, /^P5/);
     await press('Xác nhận');
-    expect(pageText()).toContain('Không chọn cùng một người cho cả hai. Hãy chọn lại.');
-    expect(sentChoice(code, 4)).toBeNull();
+    expect(pageText()).not.toContain('cùng một người');
+    expect(sentChoice(code, 4)).toEqual({ kind: 'witch', heal: null, poison: null });
+    expect(heldParts('.nc-alert')).toEqual(['Cứu và độc cùng một người: không dùng bình nào. Hãy chọn lại.']);
+    await press('Đổi lựa chọn');
     // Without the Cub in the deck the moon is plain on and off.
     tap(/^① Trăng/);
     expect(lit()).toEqual(['② Sao', 'P5']);
@@ -1475,13 +1559,60 @@ describe('night turns', () => {
       expect(lit()).toEqual(['② Sao', 'P2']);
       tap(/^① Trăng/);
       expect(lit()).toEqual(['① Trăng  •', 'P2']);
-      if (seat === 4) expect(held()).toContain('Mỗi đêm 1 bình');
+      if (seat === 4) expect(held()).toContain('Mỗi đêm chỉ dùng 1 bình.');
       await press('Xác nhận');
     }
     expect(sentChoice(code, 4)).toEqual({ kind: 'witch', heal: 5, poison: null });
   });
 
   const warnings = () => heldParts('.nc-alert');
+  const GUIDE_WAIT = 'Chờ Sói chọn xong, lượt của bạn ở bước kế tiếp. Giờ chạm 1 tên rồi Xác nhận cho giống mọi người.';
+
+  it('guide the Witch inside her card only, by the potions, the rules and the deck', { timeout: 30_000 }, async () => {
+    const code = await startGame();
+    const guides = () => heldParts('.guide');
+    const alive = [0, 1, 2, 3, 4, 5];
+    const potions = async (heal: boolean, poison: boolean) => {
+      await patchRoom(code, ({ game }) => Object.assign(game!, { healLeft: heal, poisonLeft: poison }));
+      const texts = await sameScreens(code, alive);
+      for (const seat of [0, 1, 2, 3, 5]) expect(texts[seat]).not.toMatch(/Chờ Sói|Trăng = cứu|Sao = độc/);
+      await reopen(4, code);
+      expect(pageText()).not.toMatch(/Chờ Sói|Trăng = cứu|Sao = độc/);
+      return guides();
+    };
+    expect(await potions(true, true)).toEqual([GUIDE_WAIT]);
+    expect(await potions(false, true)).toEqual([GUIDE_WAIT]);
+    expect(await potions(true, false)).toEqual([GUIDE_WAIT]);
+    expect(await potions(false, false)).toEqual([]);
+    expect(held()).toContain('Đêm yên tĩnh');
+
+    await stepEnds();
+    const END = 'Không dùng bình thì chạm 1 tên. Xong bấm Xác nhận.';
+    expect(await potions(true, true)).toEqual([`① Trăng = cứu. ② Sao = độc, chạm ② rồi chạm tên. ${END}`]);
+    expect(await potions(true, false)).toEqual([`① Trăng = cứu. ${END}`]);
+    expect(await potions(false, true)).toEqual([`② Sao = độc, chạm ② rồi chạm tên. ${END}`]);
+    expect(await potions(false, false)).toEqual([]);
+    await patchRoom(code, ({ game }) => {
+      game!.config.rules.witchBothPotions = false;
+      game!.config.counts.wolfCub = 1;
+    });
+    expect(await potions(true, true)).toEqual([
+      `① Trăng = cứu. Đêm có 2 nạn nhân: bấm ① lần nữa để cứu người thứ hai. ② Sao = độc, chạm ② rồi chạm tên. Mỗi đêm chỉ dùng 1 bình. ${END}`,
+    ]);
+  });
+
+  it('are explained for the Witch in "Luật vai" to everybody alike', async () => {
+    const code = await startGame();
+    // The deck of the game has no Witch until here.
+    await patchRoom(code, ({ game }) => (game!.config.counts.witch = 1));
+    const texts = new Set<string>();
+    for (const seat of [0, 4]) {
+      await reopen(seat, code);
+      texts.add(await readRoles());
+    }
+    expect(texts.size).toBe(1);
+    expect([...texts][0]).toContain(`Bấm thế nào${GUIDE_WAIT}① Trăng = cứu. ② Sao = độc`);
+  });
 
   it('warn the Witch on her card only about a used potion, and the screen stays like every other', async () => {
     const code = await witchStep(true);
@@ -1527,6 +1658,289 @@ describe('night turns', () => {
     expect(warnings()).toEqual([]);
     tap(/^① Trăng/);
     expect(warnings()).toEqual(['Trăng không cứu ai.']);
+  });
+});
+
+describe('nothing outside the card tells the role', () => {
+  const ROLES_HERE: RoleId[] = ['villager', 'werewolf', 'seer', 'guard', 'witch', 'hunter', 'wolfCub', 'cupid'];
+  const LATENCY = 60;
+
+  /** What a neighbour sees, with the own name replaced, so that seats can be compared that tap their own name. */
+  function outside(seat: number) {
+    const me = (value: string) => value.replace(new RegExp(`P${seat}(?!\\d)`, 'g'), 'ME');
+    return {
+      lit: lit().map(me),
+      toast: document.querySelector('.toast')!.textContent,
+      alerts: screen.queryAllByRole('alert').map((node) => node.textContent).join(''),
+      foot: [...document.querySelectorAll('.foot .sent, .foot .primary:not(.hostbar *), .foot p')].map((node) => node.textContent),
+      names: [...document.querySelectorAll<HTMLButtonElement>('.nightpick button')].map((node) => node.disabled),
+    };
+  }
+
+  /** Every request takes a while, as on a real network. */
+  function slowly(client: MemoryClient) {
+    const send = client.send.bind(client);
+    return vi.spyOn(client, 'send').mockImplementation(async (request) => {
+      await new Promise((resolve) => setTimeout(resolve, LATENCY));
+      return send(request);
+    });
+  }
+
+  /** Presses "Xác nhận" and returns the looks every 50 ms, until a second has passed. */
+  async function confirming(seat: number) {
+    await wait(TAP_GUARD);
+    fireEvent.click(button('Xác nhận'));
+    const looks = [outside(seat)];
+    for (let ms = 0; ms < 1000; ms += 50) {
+      await wait(50);
+      looks.push(outside(seat));
+    }
+    return looks;
+  }
+
+  async function allAlike(code: string, seats: number[], taps: (seat: number) => void): Promise<ReturnType<typeof outside>[]> {
+    const all = [];
+    for (const seat of seats) {
+      const { client } = await reopen(seat, code);
+      slowly(client);
+      taps(seat);
+      await wait(200);
+      const tapped = outside(seat);
+      const looks = [tapped, ...(await confirming(seat))];
+      if (find('Xác nhận')) looks.push(...(await confirming(seat)));
+      all.push(looks);
+    }
+    for (const looks of all) expect(looks).toEqual(all[0]);
+    return all[0]!;
+  }
+
+  const everyone = ROLES_HERE.map((_, seat) => seat);
+  const RECORDED = /^Đã ghi nhận\. Giữ lá bài để kiểm tra\./;
+
+  it.each([false, true])('for the own name, when wolves may bite wolves: %s', { timeout: 60_000 }, async (wolfBiteWolf) => {
+    const code = await startGame(undefined, ROLES_HERE);
+    await patchRoom(code, ({ game }) => (game!.config.rules.wolfBiteWolf = wolfBiteWolf));
+    const looks = await allAlike(code, everyone, (seat) => tap(new RegExp(`^P${seat}`)));
+    expect(looks.at(-1)!.foot[0]).toMatch(RECORDED);
+    const ASK = 'Bạn đang chọn tên mình. Bấm lần nữa để xác nhận.';
+    expect(looks.filter(({ toast }) => toast === ASK).length > 0).toBe(wolfBiteWolf);
+    expect(new Set(looks.map(({ alerts }) => alerts))).toEqual(new Set(['']));
+  });
+
+  it('asks twice in the other night steps too, and forgets it after another tap', async () => {
+    const code = await startGame();
+    await patchRoom(code, ({ game }) => (game!.config.rules.wolfBiteWolf = true));
+    await stepEnds();
+    for (const seat of [4, 0]) {
+      const { client } = await reopen(seat, code);
+      tap(new RegExp(`^P${seat}`));
+      await press('Xác nhận');
+      expect([document.querySelector('.toast')!.textContent, client.sent]).toEqual(['Bạn đang chọn tên mình. Bấm lần nữa để xác nhận.', []]);
+      tap(/^P2/, new RegExp(`^P${seat}`));
+      expect(document.querySelector('.toast')!.textContent).toBe('');
+      await press('Xác nhận');
+      expect(client.sent).toEqual([]);
+      await press('Xác nhận');
+      expect(actions(client)).toEqual(['night']);
+    }
+  });
+
+  it('for the name that the Guard covered last night', { timeout: 60_000 }, async () => {
+    const code = await startGame(undefined, ROLES_HERE);
+    await patchRoom(code, ({ game }) => (game!.lastGuarded = 0));
+    await allAlike(code, everyone.slice(1), () => tap(/^P0/));
+    expect(sentChoice(code, 3)).toEqual({ kind: 'guard', target: null });
+  });
+
+  it('for both symbols and one name in the step of the Witch', { timeout: 60_000 }, async () => {
+    const code = await startGame(undefined, ROLES_HERE);
+    await sendAs(1, code, { type: 'night', choice: { kind: 'wolf', targets: [0] } });
+    await stepEnds();
+    await allAlike(code, everyone.slice(1), () => tap(/^① Trăng/, /^② Sao/, /^P0/));
+    expect(sentChoice(code, 4)).toEqual({ kind: 'witch', heal: null, poison: null });
+  });
+
+  it('while the pack is split', { timeout: 60_000 }, async () => {
+    const code = await startGame(undefined, ROLES_HERE);
+    await sendAs(6, code, { type: 'wolfPick', targets: [2] });
+    await allAlike(code, [1, 3, 4, 5, 7], () => tap(/^P0/));
+    expect(sentChoice(code, 1)).toEqual({ kind: 'wolf', targets: [0] });
+  });
+
+  it('with no name at all', { timeout: 60_000 }, async () => {
+    const code = await startGame(undefined, ROLES_HERE);
+    await sendAs(6, code, { type: 'wolfPick', targets: [2] });
+    await allAlike(code, [1, 3, 4, 5, 7], () => undefined);
+  });
+
+  it('when a mate moves: the button comes back without a sound or a word, and the card tells why', async () => {
+    const code = await startGame(undefined, ROLES_HERE);
+    await sendAs(6, code, { type: 'wolfPick', targets: [0] });
+    await reopen(1, code);
+    const vibrate = vi.fn();
+    Object.defineProperty(navigator, 'vibrate', { value: vibrate, configurable: true });
+    tap(/^P0/);
+    const before = outside(1);
+    await press('Xác nhận');
+    await sendAs(6, code, { type: 'wolfPick', targets: [2] });
+    expect(outside(1)).toEqual(before);
+    expect(vibrate).not.toHaveBeenCalled();
+    Reflect.deleteProperty(navigator, 'vibrate');
+    expect(pageText()).not.toContain('Bầy');
+    expect(held()).toContain('Bầy vừa đổi lựa chọn, hãy xác nhận lại');
+    await press('Xác nhận');
+    expect(held()).not.toContain('Bầy vừa đổi');
+    // The own change is no news.
+    await press('Đổi lựa chọn');
+    tap(/^P0/, /^P2/);
+    await wait(0);
+    expect(held()).not.toContain('Bầy vừa đổi');
+  });
+
+  it('when a confirmed wolf taps its lit name again: nothing is taken back', async () => {
+    const code = await startGame(undefined, ROLES_HERE);
+    for (const seat of [6, 1]) await sendAs(seat, code, { type: 'night', choice: { kind: 'wolf', targets: [0] } });
+    await reopen(1, code);
+    await press('Đổi lựa chọn');
+    tap(/^P0/, /^P0/);
+    await wait(0);
+    expect(sentChoice(code, 6)).toEqual({ kind: 'wolf', targets: [0] });
+    expect(sentChoice(code, 1)).toEqual({ kind: 'wolf', targets: [0] });
+    // Confirmed once more, so the next move of a mate is news again.
+    await press('Xác nhận');
+    await sendAs(6, code, { type: 'wolfPick', targets: [2] });
+    expect(sentChoice(code, 1)).toBeNull();
+    expect(held()).toContain('Bầy vừa đổi lựa chọn, hãy xác nhận lại');
+  });
+
+  it('while a confirmed choice is changed, also when a mate moves meanwhile', { timeout: 60_000 }, async () => {
+    for (const mateMoves of [false, true]) {
+      const code = await startGame(undefined, ROLES_HERE);
+      const all = [];
+      for (const seat of [3, 1, 2, 4, 5]) {
+        // The mate confirms the same first, so that a later move is a real one.
+        if (seat === 1) await sendAs(6, code, { type: 'night', choice: { kind: 'wolf', targets: [0] } });
+        await reopen(seat, code);
+        tap(/^P0/);
+        await press('Xác nhận');
+        await press('Đổi lựa chọn');
+        const looks = [outside(seat)];
+        if (seat === 1) expect(held()).toContain(OLD_COUNTS);
+        if (mateMoves) await sendAs(6, code, { type: 'wolfPick', targets: [seat === 1 ? 5 : 0] });
+        looks.push(outside(seat));
+        if (seat === 1) expect(held()).toContain(mateMoves ? 'Bầy vừa đổi lựa chọn' : OLD_COUNTS);
+        tap(/^P0/, /^P7/);
+        await wait(200);
+        looks.push(outside(seat));
+        expect(looks[2]!.foot).toContain(CONFIRM_AGAIN);
+        // Only the card tells what counts: a move of a wolf takes its confirmation back at once.
+        const isWolf = seat === 1;
+        expect(sentChoice(code, seat) === null).toBe(isWolf);
+        const card = held();
+        if (!isWolf) expect(card).toContain(OLD_COUNTS);
+        else expect(card).toContain(mateMoves ? 'Bầy vừa đổi lựa chọn' : OLD_LOST);
+        expect(pageText()).not.toMatch(/lựa chọn cũ|Xác nhận cũ/);
+        await press('Xác nhận');
+        looks.push(outside(seat));
+        all.push(looks);
+      }
+      for (const looks of all) expect(looks).toEqual(all[0]);
+    }
+  });
+
+  it('for a vote to lynch the own lover', async () => {
+    const code = await startGame(undefined, DEAL, false);
+    await patchRoom(code, ({ game }) => {
+      game!.players[0]!.loverId = 5;
+      game!.players[5]!.loverId = 0;
+      game!.phase = 'discussion';
+    });
+    await reopen(0, code);
+    await press('Bỏ phiếu ngay');
+    const looks = [];
+    for (const seat of [5, 3]) {
+      await reopen(seat, code);
+      const own = [publicLook()];
+      expect(pageText()).not.toContain('Cặp đôi');
+      expect(held().includes('Phiếu treo người này tính là Không vote.')).toBe(seat === 5);
+      tap(/^P0/);
+      own.push(publicLook());
+      await press('Xác nhận phiếu');
+      own.push(publicLook());
+      await reopen(seat, code);
+      own.push(publicLook());
+      looks.push(own.map((look) => JSON.stringify(look).replace(/Đã bỏ phiếu: \d/g, 'Đã bỏ phiếu: n')));
+    }
+    expect(looks[1]).toEqual(looks[0]);
+    for (const seat of [0, 1, 2, 4]) await sendAs(seat, code, { type: 'ballot', target: null });
+    expect(viewOf(code).game!.trial).toMatchObject({ id: 0, totals: [{ id: 0, votes: 1 }] });
+    expect(viewOf(code).blankCount).toBe(5);
+  });
+});
+
+describe('the wolves and their options on the card', () => {
+  const PACK: RoleId[] = ['villager', 'werewolf', 'seer', 'wolfCub', 'witch', 'villager', 'villager'];
+  const play = async (rules: object, more: object = {}) => {
+    const code = await startGame(undefined, PACK);
+    await patchRoom(code, ({ game }) => {
+      Object.assign(game!.config.rules, rules);
+      Object.assign(game!, more);
+    });
+    return code;
+  };
+
+  it('marks a bite of itself in red and says that the whole pack must confirm a wolf', { timeout: 30_000 }, async () => {
+    const code = await play({ wolfBiteWolf: true });
+    await reopen(1, code);
+    expect(held()).not.toContain('CHÍNH MÌNH');
+    tap(/^P1/);
+    expect(heldParts('.nc-alert.bad')).toEqual(['Bạn đang chọn cắn CHÍNH MÌNH']);
+    expect(heldParts('.nc-vote b')).toEqual(['P1Sói']);
+    expect(held()).toContain('Cắn Sói: cả bầy phải cùng xác nhận.');
+    expect(pageText()).not.toContain('CHÍNH MÌNH');
+    tap(/^P1/, /^P3/);
+    expect(heldParts('.nc-alert.bad')).toEqual([]);
+    expect(heldParts('.nc-vote b')).toEqual(['P3Sói']);
+    tap(/^P3/, /^P0/);
+    expect(held()).not.toContain('Cắn Sói:');
+    // Otherwise two requests meet and back off, which needs the fake clock.
+    await wait(200);
+    await sendAs(3, code, { type: 'night', choice: { kind: 'wolf', targets: [3] } });
+    tap(/^P0/, /^P3/);
+    await press('Xác nhận');
+    expect(sentChoice(code, 1)).toEqual({ kind: 'wolf', targets: [3] });
+    // P1 moved to another name, which took the confirmation of the mate back.
+    expect(sentChoice(code, 3)).toBeNull();
+    await sendAs(3, code, { type: 'night', choice: { kind: 'wolf', targets: [3] } });
+    await stepEnds();
+    await stepEnds();
+    expect(viewOf(code).game!.players[3]!.alive).toBe(false);
+  });
+
+  it('hides "nobody" from everybody in the step of the wolves when they must bite, and warns on the card', { timeout: 30_000 }, async () => {
+    const code = await play({ wolfMustBite: true });
+    const WARNING = 'Đêm nay phải cắn 1 người.';
+    const texts = await sameScreens(code, [0, 1, 2, 3, 4, 5, 6]);
+    for (const seat of [0, 2, 4, 5, 6]) expect(texts[seat]).not.toContain(WARNING);
+    expect(texts[1]).toContain(WARNING);
+    await reopen(1, code);
+    expect(find('Không chọn ai')).toBeNull();
+    await press('Xác nhận');
+    expect(pageText()).toContain('Đã ghi nhận.');
+    expect(pageText()).not.toContain(WARNING);
+    expect(held()).toContain(WARNING);
+    expect(held()).not.toContain('Bầy đã thống nhất');
+    await stepEnds();
+    expect(find('Không chọn ai')).not.toBeNull();
+    await stepEnds();
+    expect(viewOf(code).game!.announcement!.deaths).toHaveLength(1);
+  });
+
+  it('explains the one bite that is left, to the wolves only', async () => {
+    const code = await play({}, { cubLost: true });
+    const LINE = 'Sói con đã chết, nhưng bầy đã cắn Người bệnh: đêm nay chỉ cắn được 1 người.';
+    const texts = await sameScreens(code, [0, 1, 2, 3, 4]);
+    expect(Object.entries(texts).filter(([, text]) => text.includes(LINE)).map(([seat]) => seat)).toEqual(['1', '3']);
   });
 });
 
@@ -1614,9 +2028,9 @@ describe('what the Seer learned last night', () => {
     await confirmNight(code, [2]);
     await wait(NIGHT_MIN_MAX_MS);
     tap(/^P1/);
-    await press('Xác nhận');
-    await wait(60);
-    await wait(60);
+    await wait(TAP_GUARD);
+    fireEvent.click(button('Xác nhận'));
+    for (let i = 0; i < 3; i++) await wait(60);
     expect(heading()).toBe('Trời sáng');
     expect(held()).toContain(LINE);
   });
@@ -1624,7 +2038,7 @@ describe('what the Seer learned last night', () => {
 
 describe('night turn logic', () => {
   const wolf = { kind: 'wolf', targets: [0, 2, 3], pack: [1], current: [], isNew: false } as const;
-  const task = (limit: 0 | 1 | 2) => ({ ...wolf, targets: [...wolf.targets], pack: [1], current: [], limit });
+  const task = (limit: 0 | 1 | 2) => ({ ...wolf, targets: [...wolf.targets], pack: [1], current: [], limit, cubLost: false });
 
   it('keeps the newest names and toggles the symbols', () => {
     const two = tapName(tapName(tapName(NO_TAPS, 1, 2), 2, 2), 3, 2);
@@ -1652,7 +2066,7 @@ describe('night turn logic', () => {
 
   it('drops invalid names before the newest one counts', () => {
     const taps = { ...NO_TAPS, picks: [2, 1] };
-    expect(readTurn(task(1), taps)).toEqual({ choice: { kind: 'wolf', targets: [2] }, inspect: null, ignored: [1] });
+    expect(readTurn(task(1), taps)).toEqual({ choice: { kind: 'wolf', targets: [2] }, inspect: null, ignored: [1], problem: null });
     expect(readTurn(task(0), taps).choice).toEqual({ kind: 'wolf', targets: [] });
     expect(readTurn(task(2), { ...NO_TAPS, picks: [3, 0] }).choice).toEqual({ kind: 'wolf', targets: [3, 0] });
     const stored: NightChoice = { kind: 'wolf', targets: [3] };
@@ -1668,15 +2082,19 @@ describe('night turn logic', () => {
     expect(tapName(nobody, 3, 2)).toMatchObject({ picks: [3], none: false });
   });
 
-  it('tells why the newest name cannot be sent', () => {
-    const picks = (...ids: number[]) => ({ ...NO_TAPS, picks: ids });
-    const guard = { kind: 'guard', targets: [2, 3], lastGuarded: 4 } as const;
-    const guarding = { ...guard, targets: [...guard.targets] };
-    expect([picks(), picks(2), picks(1, 2)].map((taps) => refusedPick(guarding, taps))).toEqual([null, null, null]);
-    expect([picks(2, 4), picks(1)].map((taps) => refusedPick(guarding, taps))).toEqual(['repeat', 'self']);
-    expect(refusedPick({ kind: 'hunter', targets: [2] }, picks(1))).toBe('self');
-    expect(refusedPick(task(1), picks(1))).toBeNull();
-    expect(refusedPick({ kind: 'idle' }, picks(1))).toBeNull();
+  it('takes a newest name that is not allowed as nobody, and tells the card why', () => {
+    const read = (of: NightTask, ...picks: number[]) => {
+      const { choice, inspect, problem } = readTurn(of, { ...NO_TAPS, picks });
+      return [problem, choice && 'target' in choice ? choice.target : inspect];
+    };
+    const guard: NightTask = { kind: 'guard', targets: [2, 3], lastGuarded: 4 };
+    expect([read(guard), read(guard, 2), read(guard, 1, 2)]).toEqual([[null, null], [null, 2], [null, 2]]);
+    expect([read(guard, 2, 4), read(guard, 2, 1)]).toEqual([['repeat', null], ['self', null]]);
+    expect(read({ kind: 'hunter', targets: [2] }, 2, 1)).toEqual(['self', null]);
+    const seer = { kind: 'seer', targets: [2], isNew: false } as const;
+    expect(read({ ...seer, targets: [2], inspected: null }, 2, 1)).toEqual(['self', null]);
+    expect(read({ ...seer, targets: [2], inspected: { id: 2, isWolf: true } }, 1)).toEqual([null, null]);
+    expect([read(task(1), 1)[0], read({ kind: 'idle' }, 1)[0]]).toEqual([null, null]);
   });
 
   it('draws only what the rules allow', () => {
@@ -1737,7 +2155,7 @@ describe('a night that waits for everybody', () => {
     expect(screen.queryByRole('timer')).toBeNull();
     await confirmNight(code, [0]);
     await press('Xác nhận');
-    expect(pageText()).toContain('Đã ghi nhận. Chờ mọi người chọn xong.');
+    expect(pageText()).toContain('Đã ghi nhận. Giữ lá bài để kiểm tra. Chờ mọi người chọn xong.');
     await wait(begin + NIGHT_MIN_MS - 100 - Date.now());
     expect(viewOf(code).step).toBe(1);
     await wait(NIGHT_MIN_SPREAD_MS + 500);

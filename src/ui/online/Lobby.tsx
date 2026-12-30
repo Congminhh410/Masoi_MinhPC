@@ -7,7 +7,7 @@ import type { RoomSettings, RoomView } from '../../online/protocol';
 import { Avatar } from '../Avatar';
 import { WikiButton } from '../InfoSheets';
 import { RolesButton } from '../RolesSheet';
-import { RolesStep, RulesStep } from '../SetupScreen';
+import { RolesStep, RulesStep, WolfRules } from '../SetupScreen';
 import type { SetupDraft } from '../SetupScreen';
 import { Heading, Notice, Sheet } from '../components';
 import { T, setupErrorText } from '../text';
@@ -182,15 +182,16 @@ function RoomRules({ settings, onChange }: SettingsProps) {
       {text[key]}
     </label>
   );
+  const { rules } = settings;
   return (
     <>
       <p className="muted">{settings.nightWaitsForAll ? text.waitsTime : text.fullTime}</p>
-      <div className="card">
-        <h2>{text.wolves}</h2>
+      <WolfRules rules={rules} onChange={(next) => onChange({ ...settings, rules: next })}>
         <label>
           {text.wolfTie}
           <select
-            value={settings.wolfTie}
+            value={rules.wolfMustBite ? 'random' : settings.wolfTie}
+            disabled={rules.wolfMustBite}
             onChange={(event) => onChange({ ...settings, wolfTie: event.target.value as WolfTie })}
           >
             {Object.entries(text.wolfTieOptions).map(([value, label]) => (
@@ -200,7 +201,7 @@ function RoomRules({ settings, onChange }: SettingsProps) {
             ))}
           </select>
         </label>
-      </div>
+      </WolfRules>
       <div className="card">
         <h2>{text.room}</h2>
         {toggle('nightWaitsForAll')}
@@ -252,7 +253,7 @@ export function HostLobby({ client, room, pid, presence, restarted, onLeave }: L
       menu={
         <>
           <LeaveButton isHost onLeave={onLeave} />
-          <RolesButton game={{ roles: rolesInGame(counts), rules }} />
+          <RolesButton game={{ roles: rolesInGame(counts), rules }} ownPhone />
         </>
       }
       footer={
@@ -324,6 +325,7 @@ export function HostLobby({ client, room, pid, presence, restarted, onLeave }: L
 
 export function PlayerLobby({ room, pid, presence, restarted, onLeave }: LobbyProps) {
   const { settings, players } = room;
+  const { rules } = settings;
   const { night, discussion, vote } = settings.timers;
   const roles = rolesInGame(settings.counts ?? suggestRoles(players.length));
   return (
@@ -332,7 +334,7 @@ export function PlayerLobby({ room, pid, presence, restarted, onLeave }: LobbyPr
       menu={
         <>
           <LeaveButton isHost={false} onLeave={onLeave} />
-          <RolesButton game={{ roles, rules: settings.rules }} />
+          <RolesButton game={{ roles, rules }} ownPhone />
         </>
       }
       footer={<WikiButton label={T.home.wiki} />}
@@ -344,8 +346,11 @@ export function PlayerLobby({ room, pid, presence, restarted, onLeave }: LobbyPr
       <div className="card">
         <b>{text.roomRules}</b>
         <p className="muted">
-          {text.summary(night, discussion, vote, settings.wolfTie)} {settings.rules.mayor && text.withMayor}
+          {text.summary(night, discussion, vote, rules.wolfMustBite ? 'random' : settings.wolfTie)} {rules.mayor && text.withMayor}
         </p>
+        {rules.wolfMustBite && <p className="muted">{text.withMustBite}</p>}
+        {rules.wolfBiteWolf && <p className="muted">{text.withWolfBite}</p>}
+        {rules.diseasedCub === 'cubOnly' && <p className="muted">{text.withCubOnly}</p>}
         {settings.nightWaitsForAll && <p className="muted">{text.withWait}</p>}
       </div>
     </Frame>

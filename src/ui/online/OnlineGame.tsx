@@ -258,7 +258,7 @@ function GameMenu(props: GameProps) {
       )}
       {sheet === 'players' && <PlayersSheet {...props} onClose={close} />}
       {sheet === 'log' && <LogSheet {...props} onClose={close} />}
-      {sheet === 'roles' && <RolesSheet game={gameOf(room)} onClose={close} />}
+      {sheet === 'roles' && <RolesSheet game={gameOf(room)} ownPhone onClose={close} />}
       {sheet === 'restart' && <RestartSheet {...props} onClose={close} />}
     </>
   );
@@ -268,11 +268,13 @@ function GameMenu(props: GameProps) {
 export function SecretCard({ room, seat, check }: Pick<GameProps, 'room' | 'seat' | 'check'>) {
   const { name, team, description } = ROLES[seat.role!];
   const { players } = gameOf(room);
-  const abstains = seat.view.kind === 'verdict' && !seat.view.canDie;
+  const { view } = seat;
+  const isLoverUp = view.kind === 'ballot' && view.options.some(({ isLover }) => isLover);
+  const abstains = isLoverUp || (view.kind === 'verdict' && !view.canDie);
   const extras = [
     seat.potions && text.potions(seat.potions.heal, seat.potions.poison),
     seat.loverId !== null && text.lover(players[seat.loverId]!.name),
-    abstains && text.loverTrial,
+    abstains && (isLoverUp ? text.loverBallot : text.loverTrial),
   ].filter(Boolean);
   const title = (
     <span>

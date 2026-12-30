@@ -1,5 +1,6 @@
 import { addLog, playerOf } from './state';
 import type { ActionError, DeathCause, GameState, PlayerId, Rng } from './types';
+import { endIfWon } from './win';
 
 /** Whether a dying Hunter takes the picked player along. */
 function takesAlong(state: GameState, cause: DeathCause): boolean {
@@ -46,6 +47,7 @@ export function announceDeaths(state: GameState, ids: PlayerId[]): void {
   if (deaths.length > 0) addLog(state, 'dawnDeaths', { day: state.night, ids: deaths });
   else addLog(state, 'dawnPeace', { day: state.night });
   state.announcement = { deaths, mayorLost: loseTitle(state) };
+  endIfWon(state);
 }
 
 /** Takes the title from a Mayor who died or lost the vote. Call it after the announcement in the log. */

@@ -1104,6 +1104,84 @@ var require_browser = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 		}
 	};
 }));
+// node_modules/has-flag/index.js
+var require_has_flag = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+	module.exports = (flag, argv = process.argv) => {
+		const prefix = flag.startsWith("-") ? "" : flag.length === 1 ? "-" : "--";
+		const position = argv.indexOf(prefix + flag);
+		const terminatorPosition = argv.indexOf("--");
+		return position !== -1 && (terminatorPosition === -1 || position < terminatorPosition);
+	};
+}));
+// node_modules/supports-color/index.js
+var require_supports_color = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+	var os = __require("os");
+	var tty = __require("tty");
+	var hasFlag = require_has_flag();
+	var { env } = process;
+	var forceColor;
+	if (hasFlag("no-color") || hasFlag("no-colors") || hasFlag("color=false") || hasFlag("color=never")) forceColor = 0;
+	else if (hasFlag("color") || hasFlag("colors") || hasFlag("color=true") || hasFlag("color=always")) forceColor = 1;
+	if ("FORCE_COLOR" in env) {
+		if (env.FORCE_COLOR === "true") forceColor = 1;
+		else if (env.FORCE_COLOR === "false") forceColor = 0;
+		else forceColor = env.FORCE_COLOR.length === 0 ? 1 : Math.min(parseInt(env.FORCE_COLOR, 10), 3);
+	}
+	function translateLevel(level) {
+		if (level === 0) return false;
+		return {
+			level,
+			hasBasic: true,
+			has256: level >= 2,
+			has16m: level >= 3
+		};
+	}
+	function supportsColor(haveStream, streamIsTTY) {
+		if (forceColor === 0) return 0;
+		if (hasFlag("color=16m") || hasFlag("color=full") || hasFlag("color=truecolor")) return 3;
+		if (hasFlag("color=256")) return 2;
+		if (haveStream && !streamIsTTY && forceColor === void 0) return 0;
+		const min = forceColor || 0;
+		if (env.TERM === "dumb") return min;
+		if (process.platform === "win32") {
+			const osRelease = os.release().split(".");
+			if (Number(osRelease[0]) >= 10 && Number(osRelease[2]) >= 10586) return Number(osRelease[2]) >= 14931 ? 3 : 2;
+			return 1;
+		}
+		if ("CI" in env) {
+			if ([
+				"TRAVIS",
+				"CIRCLECI",
+				"APPVEYOR",
+				"GITLAB_CI",
+				"GITHUB_ACTIONS",
+				"BUILDKITE"
+			].some((sign) => sign in env) || env.CI_NAME === "codeship") return 1;
+			return min;
+		}
+		if ("TEAMCITY_VERSION" in env) return /^(9\.(0*[1-9]\d*)\.|\d{2,}\.)/.test(env.TEAMCITY_VERSION) ? 1 : 0;
+		if (env.COLORTERM === "truecolor") return 3;
+		if ("TERM_PROGRAM" in env) {
+			const version = parseInt((env.TERM_PROGRAM_VERSION || "").split(".")[0], 10);
+			switch (env.TERM_PROGRAM) {
+				case "iTerm.app": return version >= 3 ? 3 : 2;
+				case "Apple_Terminal": return 2;
+			}
+		}
+		if (/-256(color)?$/i.test(env.TERM)) return 2;
+		if (/^screen|^xterm|^vt100|^vt220|^rxvt|color|ansi|cygwin|linux/i.test(env.TERM)) return 1;
+		if ("COLORTERM" in env) return 1;
+		return min;
+	}
+	function getSupportLevel(stream) {
+		return translateLevel(supportsColor(stream, stream && stream.isTTY));
+	}
+	module.exports = {
+		supportsColor: getSupportLevel,
+		stdout: translateLevel(supportsColor(true, tty.isatty(1))),
+		stderr: translateLevel(supportsColor(true, tty.isatty(2)))
+	};
+}));
 // node_modules/debug/src/node.js
 var require_node = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	/**
@@ -1133,7 +1211,7 @@ var require_node = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 		1
 	];
 	try {
-		const supportsColor = __require("supports-color");
+		const supportsColor = require_supports_color();
 		if (supportsColor && (supportsColor.stderr || supportsColor).level >= 2) exports.colors = [
 			20,
 			21,
@@ -38429,343 +38507,6 @@ function addLog(state, key, params, visibility = "public") {
 		visibility
 	});
 }
-// src/engine/deaths.ts
-/** Whether a dying Hunter takes the picked player along. */
-function takesAlong(state, cause) {
-	const { hunterAlwaysShoots, hunterLynch } = state.config.rules;
-	if ((cause === "poison" || cause === "lover") && !hunterAlwaysShoots) return false;
-	return state.phase === "night" || hunterLynch;
-}
-/**
-* Kills the living among `ids` (all different) at once, then those who follow: two bitten lovers both
-* die from the bite. Returns all new deaths.
-*/
-function killPlayers(state, ids, cause) {
-	const dying = ids.map((id) => playerOf(state, id)).filter((player) => player.alive);
-	const deaths = dying.map((player) => player.id);
-	for (const player of dying) {
-		const { id, role } = player;
-		player.alive = false;
-		addLog(state, "died", {
-			id,
-			cause
-		}, "secret");
-		if (role === "wolfCub") state.pending.double = true;
-		if (role === "diseased" && cause === "wolf") state.pending.blocked = true;
-		if (role === "seer") state.pending.seerDied = true;
-	}
-	for (const { id, role, loverId } of dying) {
-		if (loverId !== null) deaths.push(...killPlayers(state, [loverId], "lover"));
-		const pick = state.hunterPick;
-		if (role === "hunter" && pick !== null && playerOf(state, pick).alive && takesAlong(state, cause)) {
-			addLog(state, "hunterShot", {
-				by: id,
-				id: pick
-			}, "secret");
-			deaths.push(...killPlayers(state, [pick], "shot"));
-		}
-	}
-	return deaths;
-}
-/** By seat, so that the order does not hint at the cause. */
-function bySeat(ids) {
-	return [...ids].sort((a, b) => a - b);
-}
-function announceDeaths(state, ids) {
-	const deaths = bySeat(ids);
-	state.phase = "dawn";
-	state.queue = state.config.rules.nightLastWords ? [...deaths] : [];
-	if (deaths.length > 0) addLog(state, "dawnDeaths", {
-		day: state.night,
-		ids: deaths
-	});
-	else addLog(state, "dawnPeace", { day: state.night });
-	state.announcement = {
-		deaths,
-		mayorLost: loseTitle(state)
-	};
-}
-/** Takes the title from a Mayor who died or lost the vote. Call it after the announcement in the log. */
-function loseTitle(state) {
-	const mayor = state.mayorId === null ? null : playerOf(state, state.mayorId);
-	if (!mayor || mayor.alive && mayor.canVote) return false;
-	state.mayorId = null;
-	if (state.config.rules.mayorSuccessor) state.heirFrom = mayor.id;
-	addLog(state, "mayorNone", {});
-	return true;
-}
-/** A revealed Fool can never become Mayor. */
-function eligibleHeirs(state) {
-	return state.players.filter((p) => p.alive && !p.revealed).map((p) => p.id);
-}
-/** The vote of the heir counts twice from the next round on. */
-function submitHeir(state, actorId, target, rng) {
-	if (state.heirFrom !== actorId) return "wrongActor";
-	const heirs = eligibleHeirs(state);
-	if (target !== null && !heirs.includes(target)) return "badTarget";
-	const id = target ?? heirs[Math.floor(rng() * heirs.length)];
-	state.mayorId = id;
-	state.mayorSince = state.night + 1;
-	state.heirFrom = null;
-	addLog(state, "mayorNamed", { id });
-	state.phase = "result";
-	state.result = {
-		kind: "succession",
-		totals: [],
-		outcome: {
-			type: "heir",
-			id,
-			random: target === null
-		},
-		verdict: null,
-		mayorLost: false
-	};
-	return null;
-}
-// src/engine/day.ts
-function startPoll(state, kind, candidates) {
-	const alive = state.players.filter((p) => p.alive);
-	state.phase = kind === "election" ? "election" : "vote";
-	state.result = null;
-	state.announcement = null;
-	state.poll = {
-		round: candidates ? 2 : 1,
-		candidates: candidates ?? alive.filter((p) => kind === "lynch" || !p.revealed).map((p) => p.id),
-		voters: alive.filter((p) => kind === "election" || p.canVote).map((p) => p.id),
-		ballots: []
-	};
-}
-/** A new Mayor who was named by the last one has the double vote from the next round on. */
-function voteWeight(state, id) {
-	return id === state.mayorId && state.night >= state.mayorSince ? 2 : 1;
-}
-/** Lovers may not lynch each other, but may vote for each other as Mayor. */
-function isLoverVote(state, voter, target) {
-	return state.phase === "vote" && playerOf(state, voter).loverId === target;
-}
-function submitBallot(state, actorId, target, rng) {
-	const poll = state.poll;
-	if (!poll.voters.includes(actorId)) return "wrongActor";
-	if (poll.ballots.some((ballot) => ballot.by === actorId)) return "alreadySubmitted";
-	if (target !== null) {
-		if (!poll.candidates.includes(target)) return "badTarget";
-		if (isLoverVote(state, actorId, target)) return "loverVote";
-	}
-	poll.ballots.push({
-		by: actorId,
-		to: target
-	});
-	if (poll.ballots.length === poll.voters.length) closePoll(state, rng);
-	return null;
-}
-/** The table voted by hand: one choice instead of ballots, so there are no totals. */
-function decidePoll(state, target, rng) {
-	const poll = state.poll;
-	if (poll.ballots.length > 0) return "alreadySubmitted";
-	if (target === null ? state.phase === "election" : !poll.candidates.includes(target)) return "badTarget";
-	endPoll(state, [], target === null ? [] : [target], "agreed", rng);
-	return null;
-}
-function closePoll(state, rng) {
-	const votes = /* @__PURE__ */ new Map();
-	for (const { by, to } of state.poll.ballots) {
-		if (to === null) continue;
-		const weight = state.phase === "vote" ? voteWeight(state, by) : 1;
-		votes.set(to, (votes.get(to) ?? 0) + weight);
-	}
-	const totals = [...votes].map(([id, count]) => ({
-		id,
-		votes: count
-	})).sort((a, b) => b.votes - a.votes || a.id - b.id);
-	endPoll(state, totals, totals.filter((entry) => entry.votes === totals[0].votes).map((entry) => entry.id), "blank", rng);
-}
-/** `none` is the reason when a lynch has no leader. */
-function endPoll(state, totals, leaders, none, rng) {
-	if (state.phase === "election") showResult(state, {
-		kind: "election",
-		totals,
-		outcome: electMayor(state, leaders, rng),
-		verdict: null,
-		mayorLost: false
-	});
-	else nominate(state, totals, leaders, none);
-}
-function showResult(state, result) {
-	state.phase = "result";
-	state.result = result;
-}
-function electMayor(state, leaders, rng) {
-	const poll = state.poll;
-	const tied = leaders.length > 0 ? leaders : poll.candidates;
-	if (leaders.length !== 1 && poll.round === 1) {
-		poll.candidates = tied;
-		addLog(state, "mayorRevote", {});
-		return { type: "revote" };
-	}
-	const random = leaders.length !== 1;
-	const id = tied[random ? Math.floor(rng() * tied.length) : 0];
-	state.mayorId = id;
-	state.mayorSince = state.night;
-	addLog(state, "mayorElected", {
-		id,
-		random
-	});
-	return {
-		type: "mayor",
-		id,
-		random
-	};
-}
-/** One leader goes to the gallows. Without one the day ends here. */
-function nominate(state, totals, leaders, none) {
-	state.afterQueue = "night";
-	if (leaders.length !== 1) {
-		const reason = leaders.length > 1 ? "tie" : none;
-		addLog(state, "nobodyLynched", {
-			day: state.night,
-			reason
-		});
-		showResult(state, {
-			kind: "lynch",
-			totals,
-			outcome: {
-				type: "nobody",
-				reason
-			},
-			verdict: null,
-			mayorLost: false
-		});
-		return;
-	}
-	const id = leaders[0];
-	state.phase = "gallows";
-	state.trial = {
-		id,
-		totals,
-		voters: [],
-		votes: []
-	};
-	addLog(state, "accused", {
-		day: state.night,
-		id
-	});
-}
-function startVerdict(state) {
-	state.phase = "verdict";
-	state.trial.voters = state.players.filter((p) => p.alive && p.canVote).map((p) => p.id);
-}
-/** The vote of a lover of the accused is taken like any other, but counts as no vote. */
-function canCondemn(state, voter) {
-	return playerOf(state, voter).loverId !== state.trial.id;
-}
-function submitJudgement(state, actorId, vote) {
-	const { voters, votes } = state.trial;
-	if (!voters.includes(actorId)) return "wrongActor";
-	if (votes.some((entry) => entry.by === actorId)) return "alreadySubmitted";
-	votes.push({
-		by: actorId,
-		vote
-	});
-	if (votes.length === voters.length) closeVerdict(state);
-	return null;
-}
-function closeVerdict(state) {
-	const votes = state.trial.votes.map(({ by, vote }) => ({
-		by,
-		vote: canCondemn(state, by) ? vote : "skip"
-	})).sort((a, b) => a.by - b.by);
-	const group = (vote) => votes.filter((entry) => entry.vote === vote).map((entry) => entry.by);
-	const weigh = (ids) => ids.reduce((sum, id) => sum + voteWeight(state, id), 0);
-	const live = group("live");
-	const die = group("die");
-	const liveVotes = weigh(live);
-	const dieVotes = weigh(die);
-	endTrial(state, dieVotes > liveVotes, {
-		live,
-		die,
-		skip: group("skip"),
-		liveVotes,
-		dieVotes
-	});
-}
-/** The table voted by hand: only the decision, so nobody's vote is known. */
-function sentence(state, hang) {
-	if (state.trial.votes.length > 0) return "alreadySubmitted";
-	endTrial(state, hang, null);
-	return null;
-}
-function endTrial(state, hang, verdict) {
-	const { id, totals } = state.trial;
-	showResult(state, {
-		kind: "lynch",
-		totals,
-		outcome: hang ? execute(state, id) : spare(state, id),
-		verdict,
-		mayorLost: loseTitle(state)
-	});
-}
-function spare(state, id) {
-	addLog(state, "spared", {
-		day: state.night,
-		id
-	});
-	return {
-		type: "spared",
-		id
-	};
-}
-function execute(state, id) {
-	const { rules } = state.config;
-	const day = state.night;
-	const player = playerOf(state, id);
-	if (player.role === "fool" && !player.revealed && rules.fool !== "win") {
-		const losesVote = rules.fool === "noVote";
-		player.revealed = true;
-		if (losesVote) player.canVote = false;
-		addLog(state, "foolRevealed", {
-			id,
-			losesVote
-		});
-		return {
-			type: "foolRevealed",
-			id,
-			losesVote
-		};
-	}
-	if (player.role === "fool" && rules.fool === "win" || player.role === "tanner" && rules.tanner === "end") {
-		player.alive = false;
-		addLog(state, "died", {
-			id,
-			cause: "lynch"
-		}, "secret");
-		state.instantWinner = player.role;
-		addLog(state, "lynched", {
-			day,
-			id,
-			ids: [id]
-		});
-		return {
-			type: "lynched",
-			id,
-			deaths: [id]
-		};
-	}
-	if (player.role === "tanner") {
-		state.sideWinners.push(id);
-		addLog(state, "tannerSideWin", { id }, "secret");
-	}
-	const deaths = bySeat(killPlayers(state, [id], "lynch"));
-	addLog(state, "lynched", {
-		day,
-		id,
-		ids: deaths
-	});
-	return {
-		type: "lynched",
-		id,
-		deaths
-	};
-}
 // src/engine/roles.ts
 var ROLES = {
 	werewolf: {
@@ -38778,7 +38519,7 @@ var ROLES = {
 		actionType: "pickOne",
 		defaultCount: 1,
 		minPlayers: 4,
-		houseRuleNotes: "Điều kiện thắng: số Sói ≥ số người còn lại, hoặc hết Dân."
+		houseRuleNotes: "Điều kiện thắng: số Sói ≥ số người còn lại, hoặc hết Dân. Online và Phòng tập chỉnh được: Sói được cắn Sói, Sói phải cắn 1 người."
 	},
 	wolfCub: {
 		id: "wolfCub",
@@ -38790,7 +38531,7 @@ var ROLES = {
 		actionType: "pickOne",
 		defaultCount: 0,
 		minPlayers: 4,
-		houseRuleNotes: "Chết vì lý do nào cũng tính. Đêm kế tiếp bị Người bệnh chặn thì mất quyền cắn 2."
+		houseRuleNotes: "Chết vì lý do nào cũng tính. Đêm kế tiếp bị Người bệnh chặn thì mất quyền cắn 2; Online và Phòng tập chỉnh được để vẫn cắn 1."
 	},
 	seer: {
 		id: "seer",
@@ -38957,6 +38698,371 @@ function isWolfRole(role) {
 function teamOf(player) {
 	return player.turned ? "wolf" : ROLES[player.role].team;
 }
+// src/engine/win.ts
+/** Call only when all deaths of a chain are done. */
+function checkWin(state) {
+	if (state.instantWinner) return state.instantWinner;
+	const alive = state.players.filter((p) => p.alive);
+	if (alive.length === 0) return "draw";
+	const wolves = alive.filter((p) => teamOf(p) === "wolf").length;
+	const [a, b] = alive;
+	if (alive.length === 2 && a.loverId === b.id && wolves === 1) return "lovers";
+	if (wolves === 0) return "village";
+	if (state.config.rules.wolfWin === "parity") return wolves >= alive.length - wolves ? "wolf" : null;
+	return alive.some((p) => teamOf(p) === "village") ? null : "wolf";
+}
+/** Ends a decided game at once: no last words, no new Mayor, no day. The deaths stay in `announcement` or `result`. */
+function endIfWon(state) {
+	const winner = checkWin(state);
+	if (!winner) return false;
+	state.winner = winner;
+	state.phase = "end";
+	state.queue = [];
+	state.heirFrom = null;
+	addLog(state, "gameEnded", { winner });
+	return true;
+}
+// src/engine/deaths.ts
+/** Whether a dying Hunter takes the picked player along. */
+function takesAlong(state, cause) {
+	const { hunterAlwaysShoots, hunterLynch } = state.config.rules;
+	if ((cause === "poison" || cause === "lover") && !hunterAlwaysShoots) return false;
+	return state.phase === "night" || hunterLynch;
+}
+/**
+* Kills the living among `ids` (all different) at once, then those who follow: two bitten lovers both
+* die from the bite. Returns all new deaths.
+*/
+function killPlayers(state, ids, cause) {
+	const dying = ids.map((id) => playerOf(state, id)).filter((player) => player.alive);
+	const deaths = dying.map((player) => player.id);
+	for (const player of dying) {
+		const { id, role } = player;
+		player.alive = false;
+		addLog(state, "died", {
+			id,
+			cause
+		}, "secret");
+		if (role === "wolfCub") state.pending.double = true;
+		if (role === "diseased" && cause === "wolf") state.pending.blocked = true;
+		if (role === "seer") state.pending.seerDied = true;
+	}
+	for (const { id, role, loverId } of dying) {
+		if (loverId !== null) deaths.push(...killPlayers(state, [loverId], "lover"));
+		const pick = state.hunterPick;
+		if (role === "hunter" && pick !== null && playerOf(state, pick).alive && takesAlong(state, cause)) {
+			addLog(state, "hunterShot", {
+				by: id,
+				id: pick
+			}, "secret");
+			deaths.push(...killPlayers(state, [pick], "shot"));
+		}
+	}
+	return deaths;
+}
+/** By seat, so that the order does not hint at the cause. */
+function bySeat(ids) {
+	return [...ids].sort((a, b) => a - b);
+}
+function announceDeaths(state, ids) {
+	const deaths = bySeat(ids);
+	state.phase = "dawn";
+	state.queue = state.config.rules.nightLastWords ? [...deaths] : [];
+	if (deaths.length > 0) addLog(state, "dawnDeaths", {
+		day: state.night,
+		ids: deaths
+	});
+	else addLog(state, "dawnPeace", { day: state.night });
+	state.announcement = {
+		deaths,
+		mayorLost: loseTitle(state)
+	};
+	endIfWon(state);
+}
+/** Takes the title from a Mayor who died or lost the vote. Call it after the announcement in the log. */
+function loseTitle(state) {
+	const mayor = state.mayorId === null ? null : playerOf(state, state.mayorId);
+	if (!mayor || mayor.alive && mayor.canVote) return false;
+	state.mayorId = null;
+	if (state.config.rules.mayorSuccessor) state.heirFrom = mayor.id;
+	addLog(state, "mayorNone", {});
+	return true;
+}
+/** A revealed Fool can never become Mayor. */
+function eligibleHeirs(state) {
+	return state.players.filter((p) => p.alive && !p.revealed).map((p) => p.id);
+}
+/** The vote of the heir counts twice from the next round on. */
+function submitHeir(state, actorId, target, rng) {
+	if (state.heirFrom !== actorId) return "wrongActor";
+	const heirs = eligibleHeirs(state);
+	if (target !== null && !heirs.includes(target)) return "badTarget";
+	const id = target ?? heirs[Math.floor(rng() * heirs.length)];
+	state.mayorId = id;
+	state.mayorSince = state.night + 1;
+	state.heirFrom = null;
+	addLog(state, "mayorNamed", { id });
+	state.phase = "result";
+	state.result = {
+		kind: "succession",
+		totals: [],
+		outcome: {
+			type: "heir",
+			id,
+			random: target === null
+		},
+		verdict: null,
+		mayorLost: false
+	};
+	return null;
+}
+// src/engine/day.ts
+function startPoll(state, kind, candidates) {
+	const alive = state.players.filter((p) => p.alive);
+	state.phase = kind === "election" ? "election" : "vote";
+	state.result = null;
+	state.announcement = null;
+	state.poll = {
+		round: candidates ? 2 : 1,
+		candidates: candidates ?? alive.filter((p) => kind === "lynch" || !p.revealed).map((p) => p.id),
+		voters: alive.filter((p) => kind === "election" || p.canVote).map((p) => p.id),
+		ballots: []
+	};
+}
+/** A new Mayor who was named by the last one has the double vote from the next round on. */
+function voteWeight(state, id) {
+	return id === state.mayorId && state.night >= state.mayorSince ? 2 : 1;
+}
+/** Lovers cannot lynch each other: such a vote is taken like any other, but counts as blank. As Mayor it counts. */
+function isLoverVote(state, voter, target) {
+	return state.phase === "vote" && playerOf(state, voter).loverId === target;
+}
+function submitBallot(state, actorId, target, rng) {
+	const poll = state.poll;
+	if (!poll.voters.includes(actorId)) return "wrongActor";
+	if (poll.ballots.some((ballot) => ballot.by === actorId)) return "alreadySubmitted";
+	if (target !== null && !poll.candidates.includes(target)) return "badTarget";
+	poll.ballots.push({
+		by: actorId,
+		to: target
+	});
+	if (poll.ballots.length === poll.voters.length) closePoll(state, rng);
+	return null;
+}
+/** The table voted by hand: one choice instead of ballots, so there are no totals. */
+function decidePoll(state, target, rng) {
+	const poll = state.poll;
+	if (poll.ballots.length > 0) return "alreadySubmitted";
+	if (target === null ? state.phase === "election" : !poll.candidates.includes(target)) return "badTarget";
+	endPoll(state, [], target === null ? [] : [target], "agreed", rng);
+	return null;
+}
+function closePoll(state, rng) {
+	const poll = state.poll;
+	poll.ballots = poll.ballots.map(({ by, to }) => ({
+		by,
+		to: to !== null && isLoverVote(state, by, to) ? null : to
+	}));
+	const votes = /* @__PURE__ */ new Map();
+	for (const { by, to } of poll.ballots) {
+		if (to === null) continue;
+		const weight = state.phase === "vote" ? voteWeight(state, by) : 1;
+		votes.set(to, (votes.get(to) ?? 0) + weight);
+	}
+	const totals = [...votes].map(([id, count]) => ({
+		id,
+		votes: count
+	})).sort((a, b) => b.votes - a.votes || a.id - b.id);
+	endPoll(state, totals, totals.filter((entry) => entry.votes === totals[0].votes).map((entry) => entry.id), "blank", rng);
+}
+/** `none` is the reason when a lynch has no leader. */
+function endPoll(state, totals, leaders, none, rng) {
+	if (state.phase === "election") showResult(state, {
+		kind: "election",
+		totals,
+		outcome: electMayor(state, leaders, rng),
+		verdict: null,
+		mayorLost: false
+	});
+	else nominate(state, totals, leaders, none);
+}
+function showResult(state, result) {
+	state.phase = "result";
+	state.result = result;
+}
+function electMayor(state, leaders, rng) {
+	const poll = state.poll;
+	const tied = leaders.length > 0 ? leaders : poll.candidates;
+	if (leaders.length !== 1 && poll.round === 1) {
+		poll.candidates = tied;
+		addLog(state, "mayorRevote", {});
+		return { type: "revote" };
+	}
+	const random = leaders.length !== 1;
+	const id = tied[random ? Math.floor(rng() * tied.length) : 0];
+	state.mayorId = id;
+	state.mayorSince = state.night;
+	addLog(state, "mayorElected", {
+		id,
+		random
+	});
+	return {
+		type: "mayor",
+		id,
+		random
+	};
+}
+/** One leader goes to the gallows. Without one the day ends here. */
+function nominate(state, totals, leaders, none) {
+	state.afterQueue = "night";
+	if (leaders.length !== 1) {
+		const reason = leaders.length > 1 ? "tie" : none;
+		addLog(state, "nobodyLynched", {
+			day: state.night,
+			reason
+		});
+		showResult(state, {
+			kind: "lynch",
+			totals,
+			outcome: {
+				type: "nobody",
+				reason
+			},
+			verdict: null,
+			mayorLost: false
+		});
+		return;
+	}
+	const id = leaders[0];
+	state.phase = "gallows";
+	state.trial = {
+		id,
+		totals,
+		voters: [],
+		votes: []
+	};
+	addLog(state, "accused", {
+		day: state.night,
+		id
+	});
+}
+function startVerdict(state) {
+	state.phase = "verdict";
+	state.trial.voters = state.players.filter((p) => p.alive && p.canVote).map((p) => p.id);
+}
+/** The vote of a lover of the accused is taken like any other, but counts as no vote. */
+function canCondemn(state, voter) {
+	return playerOf(state, voter).loverId !== state.trial.id;
+}
+function submitJudgement(state, actorId, vote) {
+	const { voters, votes } = state.trial;
+	if (!voters.includes(actorId)) return "wrongActor";
+	if (votes.some((entry) => entry.by === actorId)) return "alreadySubmitted";
+	votes.push({
+		by: actorId,
+		vote
+	});
+	if (votes.length === voters.length) closeVerdict(state);
+	return null;
+}
+function closeVerdict(state) {
+	const votes = state.trial.votes.map(({ by, vote }) => ({
+		by,
+		vote: canCondemn(state, by) ? vote : "skip"
+	})).sort((a, b) => a.by - b.by);
+	const group = (vote) => votes.filter((entry) => entry.vote === vote).map((entry) => entry.by);
+	const weigh = (ids) => ids.reduce((sum, id) => sum + voteWeight(state, id), 0);
+	const live = group("live");
+	const die = group("die");
+	const liveVotes = weigh(live);
+	const dieVotes = weigh(die);
+	endTrial(state, dieVotes > liveVotes, {
+		live,
+		die,
+		skip: group("skip"),
+		liveVotes,
+		dieVotes
+	});
+}
+/** The table voted by hand: only the decision, so nobody's vote is known. */
+function sentence(state, hang) {
+	if (state.trial.votes.length > 0) return "alreadySubmitted";
+	endTrial(state, hang, null);
+	return null;
+}
+function endTrial(state, hang, verdict) {
+	const { id, totals } = state.trial;
+	showResult(state, {
+		kind: "lynch",
+		totals,
+		outcome: hang ? execute(state, id) : spare(state, id),
+		verdict,
+		mayorLost: loseTitle(state)
+	});
+	endIfWon(state);
+}
+function spare(state, id) {
+	addLog(state, "spared", {
+		day: state.night,
+		id
+	});
+	return {
+		type: "spared",
+		id
+	};
+}
+function execute(state, id) {
+	const { rules } = state.config;
+	const day = state.night;
+	const player = playerOf(state, id);
+	if (player.role === "fool" && !player.revealed && rules.fool !== "win") {
+		const losesVote = rules.fool === "noVote";
+		player.revealed = true;
+		if (losesVote) player.canVote = false;
+		addLog(state, "foolRevealed", {
+			id,
+			losesVote
+		});
+		return {
+			type: "foolRevealed",
+			id,
+			losesVote
+		};
+	}
+	if (player.role === "fool" && rules.fool === "win" || player.role === "tanner" && rules.tanner === "end") {
+		player.alive = false;
+		addLog(state, "died", {
+			id,
+			cause: "lynch"
+		}, "secret");
+		state.instantWinner = player.role;
+		addLog(state, "lynched", {
+			day,
+			id,
+			ids: [id]
+		});
+		return {
+			type: "lynched",
+			id,
+			deaths: [id]
+		};
+	}
+	if (player.role === "tanner") {
+		state.sideWinners.push(id);
+		addLog(state, "tannerSideWin", { id }, "secret");
+	}
+	const deaths = bySeat(killPlayers(state, [id], "lynch"));
+	addLog(state, "lynched", {
+		day,
+		id,
+		ids: deaths
+	});
+	return {
+		type: "lynched",
+		id,
+		deaths
+	};
+}
 // src/engine/night.ts
 var MAIN_JOBS = {
 	seer: "seer",
@@ -38989,12 +39095,14 @@ function noPending() {
 		seerDied: false
 	};
 }
-/** What the deaths since the last night change. A blocked double bite is lost, not postponed. */
+/** What the deaths since the last night change. A blocked double bite is lost, not postponed; `diseasedCub` may leave one bite. */
 function applyPending(state) {
 	const { double, blocked, seerDied } = state.pending;
 	state.pending = noPending();
-	state.biteLimit = blocked ? 0 : double ? 2 : 1;
-	if (blocked) addLog(state, "wolvesBlocked", {}, "secret");
+	state.cubLost = blocked && double && state.config.rules.diseasedCub === "cubOnly";
+	state.biteLimit = state.cubLost ? 1 : blocked ? 0 : double ? 2 : 1;
+	if (state.cubLost) addLog(state, "wolvesCubLost", {}, "secret");
+	else if (blocked) addLog(state, "wolvesBlocked", {}, "secret");
 	else if (double) addLog(state, "wolvesDouble", {}, "secret");
 	for (const player of state.players) {
 		if (!player.alive) continue;
@@ -39046,7 +39154,7 @@ function nightTargets(state, id, job) {
 	switch (job) {
 		case "cupid": return alive.map((p) => p.id);
 		case "guard": return alive.filter((p) => (rules.guardSelf || p.id !== id) && !(rules.guardNoRepeat && p.id === state.lastGuarded)).map((p) => p.id);
-		case "wolf": return alive.filter((p) => teamOf(p) !== "wolf").map((p) => p.id);
+		case "wolf": return alive.filter((p) => rules.wolfBiteWolf || teamOf(p) !== "wolf").map((p) => p.id);
 		case "seer":
 		case "hunter":
 		case "witch": return alive.filter((p) => p.id !== id).map((p) => p.id);
@@ -39191,6 +39299,29 @@ function resolveWolfVotes(votes, limit, tie, rng) {
 	while (tied.length > 0 && bites.length < limit) bites.push(...tied.splice(Math.floor(rng() * tied.length), 1));
 	return bites;
 }
+var samePick = (a, b) => a.length === b.length && a.every((id) => b.includes(id));
+/** Every living wolf has confirmed the same. Before that the night step does not end by itself. */
+function packSettled({ biteLimit, config }, votes) {
+	const [first] = votes;
+	if (biteLimit === 0 || !first) return true;
+	if (config.rules.wolfMustBite && first.targets.length === 0) return false;
+	return votes.every(({ targets, confirmed }) => confirmed && samePick(targets, first.targets));
+}
+/**
+* Whom the pack bites when the step ends, settled or not. Picks count without a confirmation, except for a wolf:
+* that one is bitten only when every living wolf has confirmed the name.
+*/
+function settleBites(state, votes, tie, rng) {
+	const { biteLimit, players, config } = state;
+	const { wolfMustBite } = config.rules;
+	if (biteLimit === 0) return [];
+	const isWolf = (id) => isWolfRole(playerOf(state, id).role);
+	const byAll = (id) => votes.every(({ targets, confirmed }) => confirmed && targets.includes(id));
+	const bites = resolveWolfVotes(votes.map(({ targets }) => targets.filter((id) => !isWolf(id) || byAll(id))), biteLimit, wolfMustBite ? "random" : tie, rng);
+	if (bites.length > 0 || !wolfMustBite) return bites;
+	const others = players.filter(({ id, alive }) => alive && !isWolf(id));
+	return others.slice(Math.floor(rng() * others.length)).slice(0, 1).map(({ id }) => id);
+}
 function resolveNight(state) {
 	const { guard, bites, hunter, heal, poison } = state.nightData;
 	state.hunterPick = hunter;
@@ -39264,7 +39395,10 @@ function defaultRules() {
 		hunterLynch: false,
 		nightLastWords: false,
 		mayorSuccessor: false,
-		wolfWin: "parity"
+		wolfWin: "parity",
+		wolfBiteWolf: false,
+		wolfMustBite: false,
+		diseasedCub: "block"
 	};
 }
 function defaultTimers() {
@@ -39366,19 +39500,6 @@ function dealRoles(counts, rng) {
 		};
 	}
 }
-// src/engine/win.ts
-/** Call only when nobody has to speak any more. */
-function checkWin(state) {
-	if (state.instantWinner) return state.instantWinner;
-	const alive = state.players.filter((p) => p.alive);
-	if (alive.length === 0) return "draw";
-	const wolves = alive.filter((p) => teamOf(p) === "wolf").length;
-	const [a, b] = alive;
-	if (alive.length === 2 && a.loverId === b.id && wolves === 1) return "lovers";
-	if (wolves === 0) return "village";
-	if (state.config.rules.wolfWin === "parity") return wolves >= alive.length - wolves ? "wolf" : null;
-	return alive.some((p) => teamOf(p) === "village") ? null : "wolf";
-}
 // src/engine/game.ts
 function clone(value) {
 	return JSON.parse(JSON.stringify(value));
@@ -39423,6 +39544,7 @@ function createGame(config, rng) {
 		nightData: emptyNightData(),
 		hunterPick: null,
 		biteLimit: 1,
+		cubLost: false,
 		pending: noPending(),
 		submitted: [],
 		queue: [],
@@ -39450,13 +39572,7 @@ function settle(state) {
 		state.phase = "lastWords";
 		return;
 	}
-	const winner = checkWin(state);
-	if (winner) {
-		state.winner = winner;
-		state.phase = "end";
-		addLog(state, "gameEnded", { winner });
-		return;
-	}
+	if (endIfWon(state)) return;
 	if (state.heirFrom !== null && eligibleHeirs(state).length > 0) {
 		state.phase = "successor";
 		return;
@@ -39538,7 +39654,10 @@ function upgradeRules(rules, running) {
 		mayor: rules.mayor ?? running,
 		hunterLynch: rules.hunterLynch ?? false,
 		nightLastWords: rules.nightLastWords ?? false,
-		mayorSuccessor: rules.mayorSuccessor ?? false
+		mayorSuccessor: rules.mayorSuccessor ?? false,
+		wolfBiteWolf: rules.wolfBiteWolf ?? false,
+		wolfMustBite: rules.wolfMustBite ?? false,
+		diseasedCub: rules.diseasedCub ?? "block"
 	};
 }
 function upgradeState(state) {
@@ -39558,6 +39677,7 @@ function upgradeState(state) {
 			hunter: state.nightData.hunter ?? null
 		},
 		hunterPick: state.hunterPick ?? null,
+		cubLost: state.cubLost ?? false,
 		queue: isOld && state.phase !== "lastWords" ? [] : queue.map((turn) => typeof turn === "number" ? turn : turn.id),
 		trial: state.trial ?? null,
 		log: [...state.log]
@@ -39603,6 +39723,7 @@ function nightTask(state, id) {
 			pack: state.players.filter((p) => isWolfRole(p.role) && p.id !== id).map((p) => p.id),
 			current: [...state.nightData.bites],
 			limit: state.biteLimit,
+			cubLost: state.cubLost,
 			isNew
 		};
 		case "seer": {
@@ -39707,6 +39828,16 @@ function hasWon(state, player) {
 		default: return false;
 	}
 }
+function lastEvent({ announcement, result }) {
+	if (result?.kind === "lynch") return {
+		kind: "lynch",
+		result
+	};
+	return announcement && {
+		kind: "night",
+		deaths: [...announcement.deaths]
+	};
+}
 /** What everybody may see. Roles and the secret log appear only at the end. */
 function publicView(state) {
 	const over = state.phase === "end";
@@ -39749,6 +39880,7 @@ function publicView(state) {
 		log: state.log.filter((entry) => over || entry.visibility === "public"),
 		ending: over ? {
 			winner: state.winner,
+			last: lastEvent(state),
 			sideWinners: [...state.sideWinners],
 			players: state.players.map((player) => ({
 				id: player.id,
@@ -39907,23 +40039,33 @@ var RULES = {
 	hunterLynch: [true, false],
 	nightLastWords: [true, false],
 	mayorSuccessor: [true, false],
-	wolfWin: ["parity", "wipe"]
+	wolfWin: ["parity", "wipe"],
+	wolfBiteWolf: [true, false],
+	wolfMustBite: [true, false],
+	diseasedCub: ["block", "cubOnly"]
 };
-/** An app that was opened before `key` became an option does not send it: the option is off then. */
-function withOption(options, key) {
+/** An app that was opened before `key` became an option does not send it: `value` counts then. */
+function withOption(options, key, value) {
 	return typeof options === "object" && options !== null && !Object.hasOwn(options, key) ? {
 		...options,
-		[key]: false
+		[key]: value
 	} : options;
 }
 var LATER_RULES = [
 	"mayor",
 	"hunterLynch",
 	"nightLastWords",
-	"mayorSuccessor"
+	"mayorSuccessor",
+	"wolfBiteWolf",
+	"wolfMustBite",
+	"diseasedCub"
 ];
+function withLaterRules(rules) {
+	const defaults = defaultRules();
+	return LATER_RULES.reduce((all, key) => withOption(all, key, defaults[key]), rules);
+}
 function parseSettings(value) {
-	const all = fields(withOption(value, "nightWaitsForAll"), [
+	const all = fields(withOption(value, "nightWaitsForAll", false), [
 		"counts",
 		"rules",
 		"timers",
@@ -39932,7 +40074,7 @@ function parseSettings(value) {
 		"keepAwake",
 		"nightWaitsForAll"
 	]);
-	const rules = fields(LATER_RULES.reduce(withOption, all.rules), Object.keys(defaultRules()));
+	const rules = fields(withLaterRules(all.rules), Object.keys(defaultRules()));
 	for (const [key, allowed] of Object.entries(RULES)) oneOf(rules[key], allowed);
 	const timers = fields(all.timers, Object.keys(defaultTimers()));
 	for (const seconds of Object.values(timers)) integer(seconds, 0, 3600);
@@ -40075,6 +40217,11 @@ function drawOne(items, rng) {
 function maybeOne(items, rng) {
 	return items.length > 0 && rng() < .5 ? drawOne(items, rng) : null;
 }
+/** Up to `limit` different players for a pack of bots. `mustBite`: at least one. */
+function drawBites(targets, limit, mustBite, rng) {
+	const names = Array.from({ length: limit }, (_, i) => drawOne(mustBite && i === 0 ? targets : [null, ...targets], rng));
+	return [...new Set(names)].filter((id) => id !== null);
+}
 function nightChoice(task, rng) {
 	switch (task.kind) {
 		case "idle":
@@ -40099,13 +40246,10 @@ function nightChoice(task, rng) {
 			kind: task.kind,
 			target: drawOne([null, ...task.targets], rng)
 		};
-		case "wolf": {
-			const targets = Array.from({ length: task.limit }, () => drawOne([null, ...task.targets], rng));
-			return {
-				kind: "wolf",
-				targets: [...new Set(targets)].filter((id) => id !== null)
-			};
-		}
+		case "wolf": return {
+			kind: "wolf",
+			targets: drawBites(task.targets, task.limit, false, rng)
+		};
 		case "witch": {
 			const heal = maybeOne(task.healable, rng);
 			return {
@@ -40204,7 +40348,9 @@ function createRoom(code, uid, name, avatarId, now) {
 		pausedAt: null,
 		advanceFrom: null,
 		drafts: {},
-		wolfPicks: {}
+		wolfPicks: {},
+		lastPicks: {},
+		botVotes: {}
 	};
 }
 /** Last words used to be a private turn, and the Hunter idle at night. */
@@ -40240,6 +40386,8 @@ function upgradeRoom(room) {
 		game,
 		drafts,
 		wolfPicks: room.wolfPicks ?? confirmedPicks(drafts),
+		lastPicks: room.lastPicks ?? room.wolfPicks ?? confirmedPicks(drafts),
+		botVotes: room.botVotes ?? {},
 		pausedAt: room.pausedAt ?? (pausedLeft === null ? null : stepStartedAt),
 		advanceFrom: room.advanceFrom ?? (game?.phase === "night" ? stepStartedAt + 15e3 : null)
 	};
@@ -40310,38 +40458,81 @@ function waitsForAll(room, game) {
 	return game.phase === "night" && room.settings.nightWaitsForAll;
 }
 var livingWolves = (game) => game.players.filter((player) => player.alive && isWolfRole(player.role)).map((player) => player.id);
-var samePick = (a, b) => a.length === b.length && a.every((id) => b.includes(id));
-/** The whole pack points at `targets`. */
-function packAgrees(room, game, targets) {
-	return livingWolves(game).every((id) => room.wolfPicks[id] !== void 0 && samePick(room.wolfPicks[id], targets));
+var isMainRound = (game) => game.phase === "night" && game.rounds[game.roundIndex] === "main";
+function packVotes$1(room, game) {
+	return livingWolves(game).map((by) => {
+		const draft = room.drafts[by];
+		const confirmed = draft?.type === "night" && draft.choice.kind === "wolf" ? draft.choice.targets : null;
+		return {
+			by,
+			targets: confirmed ?? room.wolfPicks[by] ?? [],
+			confirmed: confirmed !== null
+		};
+	});
 }
 /**
-* Stores what a wolf points at. A change takes back every confirmation of the pack. The bots follow the last
-* person who picked, and confirm as soon as the pack agrees.
+* Stores what a wolf points at. When a person moves to other names, the whole pack has to confirm again. A first
+* pick, or letting go of the names (null), takes nothing back: what this wolf has confirmed counts until then.
+* The bots follow the last person who picked, but each of them may refuse a wolf: then it stays with its last
+* pick, or has none.
 */
-function pickBites(room, game, seat, targets) {
-	const old = room.wolfPicks[seat];
-	if (targets === null ? old === void 0 : old !== void 0 && samePick(old, targets)) return room;
+function pickBites(room, game, seat, targets, rng) {
 	const pack = livingWolves(game);
 	const bots = pack.filter((id) => room.players[id].bot);
 	const wolfPicks = { ...room.wolfPicks };
-	for (const id of [seat, ...bots]) if (targets === null) delete wolfPicks[id];
-	else wolfPicks[id] = targets;
+	if (targets === null) {
+		if (room.drafts[seat]) return room;
+		for (const id of [seat, ...bots]) if (!room.drafts[id]) delete wolfPicks[id];
+		return {
+			...room,
+			wolfPicks
+		};
+	}
+	const old = room.wolfPicks[seat];
+	if (old && samePick(old, targets)) return room;
 	const drafts = { ...room.drafts };
-	for (const id of pack) delete drafts[id];
-	const picked = {
+	const last = room.lastPicks[seat];
+	if (last && !samePick(last, targets)) for (const id of pack) delete drafts[id];
+	wolfPicks[seat] = targets;
+	const botVotes = { ...room.botVotes };
+	for (const id of bots) {
+		const agreed = targets.filter((target) => !pack.includes(target) || (botVotes[`${id}:${target}`] ??= rng() < .5));
+		if (agreed.length === 0 && targets.length > 0) continue;
+		if (wolfPicks[id] && !samePick(wolfPicks[id], agreed)) delete drafts[id];
+		wolfPicks[id] = agreed;
+	}
+	return {
 		...room,
 		wolfPicks,
+		lastPicks: {
+			...room.lastPicks,
+			[seat]: targets
+		},
+		botVotes,
 		drafts
 	};
-	if (targets !== null && packAgrees(picked, game, targets)) for (const id of bots) drafts[id] = {
-		type: "night",
-		choice: {
-			kind: "wolf",
-			targets
-		}
+}
+/** Always taken, also while the pack disagrees: a refusal would tell the neighbours who is a wolf. */
+function confirmBites(room, game, seat, action, targets, rng) {
+	const picked = pickBites(room, game, seat, targets, rng);
+	const drafts = {
+		...picked.drafts,
+		[seat]: action
 	};
-	return picked;
+	for (const id of livingWolves(game)) {
+		const own = picked.wolfPicks[id];
+		if (room.players[id].bot && own && samePick(own, targets)) drafts[id] = {
+			type: "night",
+			choice: {
+				kind: "wolf",
+				targets
+			}
+		};
+	}
+	return {
+		...picked,
+		drafts
+	};
 }
 /** The bots answer the moment a step begins, from what their seats may see. Their answer may end the step. */
 function playBots(room, game, rng) {
@@ -40354,7 +40545,14 @@ function playBots(room, game, rng) {
 		const view = privateView(game, seat);
 		if (view.kind === "night" && view.task.kind === "wolf") {
 			if (packWaits) return;
-			bites ??= botAction(view, rng);
+			const targets = view.task.targets.filter((id) => !pack.includes(id));
+			bites ??= {
+				type: "night",
+				choice: {
+					kind: "wolf",
+					targets: drawBites(targets, game.biteLimit, game.config.rules.wolfMustBite, rng)
+				}
+			};
 			drafts[seat] = bites;
 			return;
 		}
@@ -40390,7 +40588,9 @@ function advance(room, begun, { now, rng }) {
 		pausedAt: null,
 		advanceFrom: game.phase === "night" ? now + NIGHT_MIN_MS + Math.floor(rng() * NIGHT_MIN_SPREAD_MS) : null,
 		drafts,
-		wolfPicks: {}
+		wolfPicks: {},
+		lastPicks: {},
+		botVotes: {}
 	};
 }
 /** Back to the lobby with the same people and settings. The step goes on: phones pair their data by it. */
@@ -40405,7 +40605,9 @@ function restart(room, now) {
 		pausedAt: null,
 		advanceFrom: null,
 		drafts: {},
-		wolfPicks: {}
+		wolfPicks: {},
+		lastPicks: {},
+		botVotes: {}
 	});
 }
 function start(room, settings, ctx) {
@@ -40448,7 +40650,7 @@ function submit(room, game, seat, action, ctx) {
 			}
 		}, ctx.rng);
 		if (!allowed.ok) return fail(allowed.error);
-		return done(game.biteLimit === 0 ? room : pickBites(room, game, seat, action.targets));
+		return done(game.biteLimit === 0 ? room : pickBites(room, game, seat, action.targets, ctx.rng));
 	}
 	const result = applyAction(game, {
 		...action,
@@ -40458,15 +40660,10 @@ function submit(room, game, seat, action, ctx) {
 	switch (action.type) {
 		case "night": {
 			const { choice } = action;
-			let base = room;
-			if (choice.kind === "wolf" && game.biteLimit > 0) {
-				base = pickBites(room, game, seat, choice.targets);
-				if (!packAgrees(base, game, choice.targets)) return fail("packDisagrees");
-			}
-			const stored = {
-				...base,
+			const stored = choice.kind === "wolf" && game.biteLimit > 0 ? confirmBites(room, game, seat, action, choice.targets, ctx.rng) : {
+				...room,
 				drafts: {
-					...base.drafts,
+					...room.drafts,
 					[seat]: action
 				}
 			};
@@ -40515,27 +40712,25 @@ function defaultChoice(task, rng) {
 		};
 	}
 }
-/** Every living player has confirmed a night choice. The dead only watch. */
+/** Every living player has confirmed a night choice, and the pack the same one. The dead only watch. */
 function allConfirmed(room, game) {
-	return game.players.every(({ id, alive }) => !alive || room.drafts[id]?.type === "night");
+	if (!game.players.every(({ id, alive }) => !alive || room.drafts[id]?.type === "night")) return false;
+	return !isMainRound(game) || packSettled(game, packVotes$1(room, game));
 }
 /** Everybody has confirmed and the minimum is over. */
 function canLeaveNight(room, game, now) {
 	return allConfirmed(room, game) && now >= room.advanceFrom;
 }
+/** The same for the end of the time and for a skip. */
 function endNightRound(room, game, rng) {
 	const choices = game.players.map(({ id }) => {
 		const draft = room.drafts[id];
 		if (draft?.type === "night") return draft.choice;
 		const view = privateView(game, id);
 		if (view.kind !== "night") throw new Error("No night turn");
-		if (view.task.kind === "wolf") return {
-			kind: "wolf",
-			targets: room.wolfPicks[id] ?? []
-		};
 		return defaultChoice(view.task, rng);
 	});
-	const targets = resolveWolfVotes(choices.flatMap((choice) => choice.kind === "wolf" ? [choice.targets] : []), game.biteLimit, room.settings.wolfTie, rng);
+	const targets = isMainRound(game) ? settleBites(game, packVotes$1(room, game), room.settings.wolfTie, rng) : [];
 	return choices.reduce((state, choice, actorId) => must(state, {
 		type: "night",
 		actorId,
@@ -41016,8 +41211,8 @@ function connect({ VITE_FIREBASE_DATABASE_URL: databaseUrl, FIREBASE_SERVICE_ACC
 		store: firebaseStore(databaseUrl, accessToken)
 	};
 }
-function createHandler(env) {
-	const firebase = connect(env);
+/** `firebase`: only tests pass their own. Null: not configured. */
+function createHandler(env, firebase = connect(env)) {
 	return async (request) => {
 		if (!firebase) return reply({
 			ok: false,

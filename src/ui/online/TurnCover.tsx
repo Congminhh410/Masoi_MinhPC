@@ -10,8 +10,8 @@ interface TurnFooterProps {
   busy: boolean;
   /** The current choice is the one that the server has. */
   confirmed: boolean;
-  /** The server has a choice, maybe an older one. */
-  stored: boolean;
+  /** The player is changing a confirmed choice. Not what the server has: that would differ for a wolf. */
+  changing: boolean;
   /** The choice cannot be confirmed yet. */
   locked?: boolean;
   /** Shown once confirmed. The same for every role. */
@@ -22,11 +22,11 @@ interface TurnFooterProps {
 }
 
 /** The player's own buttons. */
-export function TurnFooter({ paused, busy, confirmed, stored, locked = false, status, notice, onConfirm, onChange }: TurnFooterProps) {
+export function TurnFooter({ paused, busy, confirmed, changing, locked = false, status, notice, onConfirm, onChange }: TurnFooterProps) {
   return (
     <>
       {notice}
-      {!confirmed && stored && !busy && <Waiting>{text.stillCounts}</Waiting>}
+      {!confirmed && changing && !busy && <Waiting>{text.confirmAgain}</Waiting>}
       <Choices paused={paused}>
         {confirmed ? (
           <div className="sent">

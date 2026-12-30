@@ -152,8 +152,8 @@ export type Fact =
   | { kind: 'foolShown'; canVote: boolean }
   | { kind: 'becameWolf' }
   | { kind: 'wolves'; count: number }
-  /** Two bites, or none, because of a death. */
-  | { kind: 'double' | 'blocked'; tonight: boolean };
+  /** Two bites, none, or one instead of two, because of a death. */
+  | { kind: 'double' | 'blocked' | 'cubLost'; tonight: boolean };
 
 /** What the user knows about the own role. `all`: also what only the wolves know. */
 export function situationFacts({ game: state, drafts }: Room, all: boolean): Fact[] {
@@ -190,7 +190,9 @@ export function situationFacts({ game: state, drafts }: Room, all: boolean): Fac
     if (isWolfRole(role) && changedNight !== null) facts.push({ kind: 'becameWolf' });
     facts.push({ kind: 'wolves', count: players.filter((player) => player.alive && isWolfRole(player.role)).length });
     const tonight = phase === 'night';
-    if (tonight ? biteLimit === 0 : pending.blocked) facts.push({ kind: 'blocked', tonight });
+    const keepsOne = game.config.rules.diseasedCub === 'cubOnly' && pending.blocked && pending.double;
+    if (tonight ? game.cubLost : keepsOne) facts.push({ kind: 'cubLost', tonight });
+    else if (tonight ? biteLimit === 0 : pending.blocked) facts.push({ kind: 'blocked', tonight });
     else if (tonight ? biteLimit === 2 : pending.double) facts.push({ kind: 'double', tonight });
   }
   return facts;

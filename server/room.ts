@@ -6,13 +6,15 @@ import {
   defaultRules,
   defaultTimers,
   isWolfRole,
+  packSettled,
   privateView,
   publicView,
-  resolveWolfVotes,
+  samePick,
+  settleBites,
   suggestRoles,
   upgradeState,
 } from '../src/engine';
-import type { Action, GameState, NightChoice, NightTask, PlayerId, Rng, SetupError } from '../src/engine';
+import type { Action, GameState, NightChoice, NightTask, PackVote, PlayerId, Rng, SetupError } from '../src/engine';
 import {
   AVATAR_COUNT,
   CODE_LENGTH,
@@ -27,7 +29,7 @@ import {
 } from '../src/online/protocol';
 import type { ApiError, RoomRequest, RoomSettings, SeatAction } from '../src/online/protocol';
 import { upgradeSettings } from '../src/online/upgrade';
-import { botAction, drawOne } from './bots';
+import { botAction, drawBites, drawOne } from './bots';
 
 /** Plain JSON. The whole room is only ever read by the server. */
 export interface Room {
@@ -50,6 +52,10 @@ export interface Room {
   drafts: Record<PlayerId, SeatAction>;
   /** What the living wolves point at in this step, confirmed or not. A wolf who has not picked is missing. */
   wolfPicks: Record<PlayerId, PlayerId[]>;
+  /** Like `wolfPicks`, but kept when a wolf lets go of the names: only other names count as a change. */
+  lastPicks: Record<PlayerId, PlayerId[]>;
+  /** Whether a bot agrees to bite a wolf, by `bot:target`. Drawn once per step, so that asking again does not help. */
+  botVotes: Record<string, boolean>;
 }
 
 export interface RoomContext {
@@ -113,6 +119,8 @@ export function createRoom(code: string, uid: string, name: string, avatarId: nu
     advanceFrom: null,
     drafts: {},
     wolfPicks: {},
+    lastPicks: {},
+    botVotes: {},
   };
 }
 
@@ -152,6 +160,8 @@ export function upgradeRoom(room: Room): Room {
     game,
     drafts,
     wolfPicks: room.wolfPicks ?? confirmedPicks(drafts),
+    lastPicks: room.lastPicks ?? room.wolfPicks ?? confirmedPicks(drafts),
+    botVotes: room.botVotes ?? {},
     pausedAt: room.pausedAt ?? (pausedLeft === null ? null : stepStartedAt),
     advanceFrom:
       room.advanceFrom ?? (game?.phase === 'night' ? stepStartedAt + NIGHT_MIN_MAX_MS : null),
@@ -218,41 +228,65 @@ function waitsForAll(room: Room, game: GameState): boolean {
 const livingWolves = (game: GameState): PlayerId[] =>
   game.players.filter((player) => player.alive && isWolfRole(player.role)).map((player) => player.id);
 
-const samePick = (a: PlayerId[], b: PlayerId[]) => a.length === b.length && a.every((id) => b.includes(id));
+const isMainRound = (game: GameState) => game.phase === 'night' && game.rounds[game.roundIndex] === 'main';
 
-/** The whole pack points at `targets`. */
-function packAgrees(room: Room, game: GameState, targets: PlayerId[]): boolean {
-  return livingWolves(game).every((id) => room.wolfPicks[id] !== undefined && samePick(room.wolfPicks[id], targets));
+function packVotes(room: Room, game: GameState): PackVote[] {
+  return livingWolves(game).map((by) => {
+    const draft = room.drafts[by];
+    const confirmed = draft?.type === 'night' && draft.choice.kind === 'wolf' ? draft.choice.targets : null;
+    return { by, targets: confirmed ?? room.wolfPicks[by] ?? [], confirmed: confirmed !== null };
+  });
 }
 
 /**
- * Stores what a wolf points at. A change takes back every confirmation of the pack. The bots follow the last
- * person who picked, and confirm as soon as the pack agrees.
+ * Stores what a wolf points at. When a person moves to other names, the whole pack has to confirm again. A first
+ * pick, or letting go of the names (null), takes nothing back: what this wolf has confirmed counts until then.
+ * The bots follow the last person who picked, but each of them may refuse a wolf: then it stays with its last
+ * pick, or has none.
  */
-function pickBites(room: Room, game: GameState, seat: PlayerId, targets: PlayerId[] | null): Room {
-  const old = room.wolfPicks[seat];
-  if (targets === null ? old === undefined : old !== undefined && samePick(old, targets)) return room;
+function pickBites(room: Room, game: GameState, seat: PlayerId, targets: PlayerId[] | null, rng: Rng): Room {
   const pack = livingWolves(game);
   const bots = pack.filter((id) => room.players[id]!.bot);
   const wolfPicks = { ...room.wolfPicks };
-  for (const id of [seat, ...bots]) {
-    if (targets === null) delete wolfPicks[id];
-    else wolfPicks[id] = targets;
+  if (targets === null) {
+    if (room.drafts[seat]) return room;
+    for (const id of [seat, ...bots]) if (!room.drafts[id]) delete wolfPicks[id];
+    return { ...room, wolfPicks };
   }
+  const old = room.wolfPicks[seat];
+  if (old && samePick(old, targets)) return room;
+
   const drafts = { ...room.drafts };
-  for (const id of pack) delete drafts[id];
-  const picked = { ...room, wolfPicks, drafts };
-  if (targets !== null && packAgrees(picked, game, targets)) {
-    for (const id of bots) drafts[id] = { type: 'night', choice: { kind: 'wolf', targets } };
+  const last = room.lastPicks[seat];
+  if (last && !samePick(last, targets)) for (const id of pack) delete drafts[id];
+  wolfPicks[seat] = targets;
+  const botVotes = { ...room.botVotes };
+  for (const id of bots) {
+    const agreed = targets.filter((target) => !pack.includes(target) || (botVotes[`${id}:${target}`] ??= rng() < 0.5));
+    if (agreed.length === 0 && targets.length > 0) continue;
+    // A bot confirms with a person only, so its own confirmation goes with its old pick.
+    if (wolfPicks[id] && !samePick(wolfPicks[id], agreed)) delete drafts[id];
+    wolfPicks[id] = agreed;
   }
-  return picked;
+  return { ...room, wolfPicks, lastPicks: { ...room.lastPicks, [seat]: targets }, botVotes, drafts };
+}
+
+/** Always taken, also while the pack disagrees: a refusal would tell the neighbours who is a wolf. */
+function confirmBites(room: Room, game: GameState, seat: PlayerId, action: SeatAction, targets: PlayerId[], rng: Rng): Room {
+  const picked = pickBites(room, game, seat, targets, rng);
+  const drafts = { ...picked.drafts, [seat]: action };
+  for (const id of livingWolves(game)) {
+    const own = picked.wolfPicks[id];
+    if (room.players[id]!.bot && own && samePick(own, targets)) drafts[id] = { type: 'night', choice: { kind: 'wolf', targets } };
+  }
+  return { ...picked, drafts };
 }
 
 /** The bots answer the moment a step begins, from what their seats may see. Their answer may end the step. */
 function playBots(room: Room, game: GameState, rng: Rng): Pick<Room, 'drafts'> & { game: GameState } {
   const drafts: Room['drafts'] = {};
   const pack = game.phase === 'night' ? livingWolves(game) : [];
-  // With a person in the pack its bots wait for the pick of that person, see `pickBites`.
+  // With a person in the pack its bots wait for that person, see `pickBites` and `confirmBites`.
   const packWaits = game.biteLimit > 0 && pack.some((id) => !room.players[id]!.bot);
   let bites: SeatAction | null = null;
   room.players.forEach(({ bot }, seat) => {
@@ -260,7 +294,9 @@ function playBots(room: Room, game: GameState, rng: Rng): Pick<Room, 'drafts'> &
     const view = privateView(game, seat);
     if (view.kind === 'night' && view.task.kind === 'wolf') {
       if (packWaits) return;
-      bites ??= botAction(view, rng)!;
+      // Bots alone never bite a wolf.
+      const targets = view.task.targets.filter((id) => !pack.includes(id));
+      bites ??= { type: 'night', choice: { kind: 'wolf', targets: drawBites(targets, game.biteLimit, game.config.rules.wolfMustBite, rng) } };
       drafts[seat] = bites;
       return;
     }
@@ -289,6 +325,8 @@ function advance(room: Room, begun: GameState, { now, rng }: RoomContext): Room 
     advanceFrom: game.phase === 'night' ? now + NIGHT_MIN_MS + Math.floor(rng() * NIGHT_MIN_SPREAD_MS) : null,
     drafts,
     wolfPicks: {},
+    lastPicks: {},
+    botVotes: {},
   };
 }
 
@@ -305,6 +343,8 @@ function restart(room: Room, now: number): RoomResult {
     advanceFrom: null,
     drafts: {},
     wolfPicks: {},
+    lastPicks: {},
+    botVotes: {},
   });
 }
 
@@ -335,7 +375,7 @@ function submit(room: Room, game: GameState, seat: PlayerId, action: SeatAction,
     const allowed = applyAction(game, { type: 'night', actorId: seat, choice }, ctx.rng);
     if (!allowed.ok) return fail(allowed.error);
     // Nothing to agree on when the pack cannot bite.
-    return done(game.biteLimit === 0 ? room : pickBites(room, game, seat, action.targets));
+    return done(game.biteLimit === 0 ? room : pickBites(room, game, seat, action.targets, ctx.rng));
   }
   const result = applyAction(game, { ...action, actorId: seat }, ctx.rng);
   if (!result.ok) return fail(result.error);
@@ -343,13 +383,11 @@ function submit(room: Room, game: GameState, seat: PlayerId, action: SeatAction,
   switch (action.type) {
     case 'night': {
       const { choice } = action;
-      let base = room;
-      if (choice.kind === 'wolf' && game.biteLimit > 0) {
-        base = pickBites(room, game, seat, choice.targets);
-        if (!packAgrees(base, game, choice.targets)) return fail('packDisagrees');
-      }
       // Only a dry run: the choice may change until the step ends.
-      const stored = { ...base, drafts: { ...base.drafts, [seat]: action } };
+      const stored =
+        choice.kind === 'wolf' && game.biteLimit > 0
+          ? confirmBites(room, game, seat, action, choice.targets, ctx.rng)
+          : { ...room, drafts: { ...room.drafts, [seat]: action } };
       return done(waiting && canLeaveNight(stored, game, ctx.now) ? endStep(stored, game, ctx) : stored);
     }
     case 'inspect':
@@ -385,9 +423,10 @@ function defaultChoice(task: NightTask, rng: Rng): NightChoice {
   }
 }
 
-/** Every living player has confirmed a night choice. The dead only watch. */
+/** Every living player has confirmed a night choice, and the pack the same one. The dead only watch. */
 export function allConfirmed(room: Room, game: GameState): boolean {
-  return game.players.every(({ id, alive }) => !alive || room.drafts[id]?.type === 'night');
+  if (!game.players.every(({ id, alive }) => !alive || room.drafts[id]?.type === 'night')) return false;
+  return !isMainRound(game) || packSettled(game, packVotes(room, game));
 }
 
 /** Everybody has confirmed and the minimum is over. */
@@ -395,18 +434,16 @@ function canLeaveNight(room: Room, game: GameState, now: number): boolean {
   return allConfirmed(room, game) && now >= room.advanceFrom!;
 }
 
+/** The same for the end of the time and for a skip. */
 function endNightRound(room: Room, game: GameState, rng: Rng): GameState {
   const choices = game.players.map(({ id }) => {
     const draft = room.drafts[id];
     if (draft?.type === 'night') return draft.choice;
     const view = privateView(game, id);
     if (view.kind !== 'night') throw new Error('No night turn');
-    // A pick that was not confirmed counts as a vote.
-    if (view.task.kind === 'wolf') return { kind: 'wolf' as const, targets: room.wolfPicks[id] ?? [] };
     return defaultChoice(view.task, rng);
   });
-  const votes = choices.flatMap((choice) => (choice.kind === 'wolf' ? [choice.targets] : []));
-  const targets = resolveWolfVotes(votes, game.biteLimit, room.settings.wolfTie, rng);
+  const targets = isMainRound(game) ? settleBites(game, packVotes(room, game), room.settings.wolfTie, rng) : [];
   return choices.reduce(
     (state, choice, actorId) =>
       must(state, { type: 'night', actorId, choice: choice.kind === 'wolf' ? { kind: 'wolf', targets } : choice }, rng),

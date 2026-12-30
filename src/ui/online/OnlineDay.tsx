@@ -191,7 +191,6 @@ export function Poll(props: GameProps) {
   }
 
   const sent = seat.sent !== null;
-  const lover = view.options.find((option) => option.isLover)?.id;
   const cast = (target: PlayerId | null) =>
     void send({ op: 'act', code: room.code, step: room.step, action: { type: 'ballot', target } });
   return (
@@ -232,8 +231,7 @@ export function Poll(props: GameProps) {
           players={view.options.map(({ id }) => game.players[id]!)}
           picked={picked === null ? [] : [picked]}
           onPick={(id) => setPicked(picked === id ? null : id)}
-          isDisabled={(id) => sent || busy || id === lover}
-          tag={(id) => (id === lover ? T.poll.lover : '')}
+          isDisabled={() => sent || busy}
         />
       </Choices>
       {count}
@@ -425,7 +423,7 @@ export function End({ client, room, seat, onExit }: GameProps) {
   return (
     <Frame
       title={T.end.title}
-      menu={<RolesButton game={game} />}
+      menu={<RolesButton game={game} ownPhone />}
       footer={
         <>
           <ReplayButton label={T.end.flip} onReplay={() => setRun(run + 1)} />

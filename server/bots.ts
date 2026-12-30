@@ -1,4 +1,4 @@
-import type { JudgeVote, NightChoice, NightTask, PrivateView, Rng } from '../src/engine';
+import type { JudgeVote, NightChoice, NightTask, PlayerId, PrivateView, Rng } from '../src/engine';
 import type { SeatAction } from '../src/online/protocol';
 
 export function drawOne<T>(items: T[], rng: Rng): T {
@@ -8,6 +8,12 @@ export function drawOne<T>(items: T[], rng: Rng): T {
 /** `null` when there is nothing to draw, and half of the time otherwise. */
 function maybeOne<T>(items: T[], rng: Rng): T | null {
   return items.length > 0 && rng() < 0.5 ? drawOne(items, rng) : null;
+}
+
+/** Up to `limit` different players for a pack of bots. `mustBite`: at least one. */
+export function drawBites(targets: PlayerId[], limit: number, mustBite: boolean, rng: Rng): PlayerId[] {
+  const names = Array.from({ length: limit }, (_, i) => drawOne(mustBite && i === 0 ? targets : [null, ...targets], rng));
+  return [...new Set(names)].filter((id) => id !== null);
 }
 
 function nightChoice(task: NightTask, rng: Rng): NightChoice {
@@ -24,10 +30,8 @@ function nightChoice(task: NightTask, rng: Rng): NightChoice {
     case 'guard':
     case 'hunter':
       return { kind: task.kind, target: drawOne([null, ...task.targets], rng) };
-    case 'wolf': {
-      const targets = Array.from({ length: task.limit }, () => drawOne([null, ...task.targets], rng));
-      return { kind: 'wolf', targets: [...new Set(targets)].filter((id) => id !== null) };
-    }
+    case 'wolf':
+      return { kind: 'wolf', targets: drawBites(task.targets, task.limit, false, rng) };
     case 'witch': {
       const heal = maybeOne(task.healable, rng);
       const canPoison = task.poisonLeft && (heal === null || task.bothAllowed);

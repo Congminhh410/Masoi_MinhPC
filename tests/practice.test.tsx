@@ -44,7 +44,7 @@ function setupOf({ players = 8, role, cards = [], wolves = 2, rules, options }: 
     },
     avatars: Array.from({ length: players }, (_, i) => i % 12),
     role,
-    options: cleanOptions({ ...defaultOptions(), ...options }, role, counts),
+    options: cleanOptions({ ...defaultOptions(), ...options }, role, { counts, rules: { ...defaultRules(), ...rules } }),
   };
 }
 
@@ -62,6 +62,7 @@ describe('prepared situations', () => {
     { witchHideVictim: true, witchSkipEmpty: true, witchSelfHeal: 'off', guardSelf: false, hunterLynch: true },
     { fool: 'win' },
     { fool: 'noMayor', elderArmour: 2 },
+    { wolfBiteWolf: true, wolfMustBite: true, diseasedCub: 'cubOnly' },
   ];
   const NEEDED: Partial<Record<SituationId, RoleId[]>> = {
     cubDead: ['wolfCub'],
@@ -382,7 +383,7 @@ describe('options of the night', () => {
     expect(lastLog(table, 'wolvesChose')).toEqual({ ids: [b] });
   });
 
-  it('mates who differ or stay silent keep the user from confirming', () => {
+  it('mates who differ or stay silent are not bound by what the user confirms', () => {
     forSeeds((seed) => {
       const table = start({ role: 'wolfCub', wolves: 3, players: 9, options: { mates: 'differ' } }, seed);
       const mates = () => Object.entries(table.room().wolfPicks).filter(([id]) => id !== '0').map(([, picks]) => picks);
@@ -392,7 +393,7 @@ describe('options of the night', () => {
         expect(mates()).toHaveLength(2);
         expect(mates()[0]).toEqual(mates()[1]);
         expect(mates()[0]).not.toContain(target);
-        expect(confirm(table, { kind: 'wolf', targets: [target] })).toEqual({ ok: false, error: 'packDisagrees' });
+        expect(confirm(table, { kind: 'wolf', targets: [target] })).toEqual({ ok: true });
       }
       // Two against one.
       const wanted = mates()[0];
@@ -401,12 +402,69 @@ describe('options of the night', () => {
 
       const silent = start({ role: 'werewolf', options: { mates: 'silent' } }, seed);
       const [target] = biteable(silent);
-      expect(confirm(silent, { kind: 'wolf', targets: [target!] })).toEqual({ ok: false, error: 'packDisagrees' });
-      expect(Object.keys(silent.room().wolfPicks)).toEqual([]);
-      send(silent, { type: 'wolfPick', targets: [target!] });
+      expect(confirm(silent, { kind: 'wolf', targets: [target!] })).toEqual({ ok: true });
+      expect(silent.room().wolfPicks).toEqual({ 0: [target] });
       silent.nextStep();
       expect(lastLog(silent, 'wolvesChose')).toEqual({ ids: [target] });
     });
+  });
+
+  it('mates agree to bite a wolf, refuse, or draw once per step', () => {
+    const rules = { wolfBiteWolf: true };
+    const pack = (table: PracticeTable) => gameOf(table).players.filter(({ id }) => isWolfSeat(table, id)).map(({ id }) => id);
+    const bite = (matesOnWolf: PracticeOptions['matesOnWolf'], isConfirmed: boolean, seed: number) => {
+      const table = start({ role: 'werewolf', wolves: 3, players: 12, rules, options: { matesOnWolf } }, seed);
+      const mate = pack(table)[1]!;
+      send(table, { type: 'wolfPick', targets: [mate] });
+      const picks = JSON.stringify(table.room().wolfPicks);
+      send(table, { type: 'wolfPick', targets: null });
+      send(table, { type: 'wolfPick', targets: [mate] });
+      expect(JSON.stringify(table.room().wolfPicks)).toBe(picks);
+      if (isConfirmed) confirm(table, { kind: 'wolf', targets: [mate] });
+      table.nextStep();
+      const chosen = gameOf(table).log.findLast(({ key }) => key === 'wolvesChose')?.params.ids;
+      expect([undefined, JSON.stringify([mate])]).toContain(chosen && JSON.stringify(chosen));
+      return chosen !== undefined;
+    };
+    const drawn = new Set<boolean>();
+    forSeeds((seed) => {
+      expect([bite('agree', true, seed), bite('refuse', true, seed)]).toEqual([true, false]);
+      // Without the confirmation of the user the pack is not complete.
+      expect(bite('agree', false, seed)).toBe(false);
+      drawn.add(bite('random', true, seed));
+    });
+    expect(drawn.size).toBe(2);
+  });
+
+  it('forces a wolf only with the rule, and a bite when there must be one', () => {
+    forSeeds((seed) => {
+      for (const role of ['werewolf', 'villager'] as const) {
+        const force = (rules: Partial<HouseRules>, bites: (wolf: PlayerId) => PlayerId[]) => {
+          const table = start({ role, wolves: 3, players: 12, rules }, seed);
+          const wolf = gameOf(table).players.findLast(({ id }) => isWolfSeat(table, id))!.id;
+          table.forceVictim(bites(wolf));
+          table.nextStep();
+          const ids = (gameOf(table).log.findLast(({ key }) => key === 'wolvesChose')?.params.ids ?? []) as PlayerId[];
+          return ids.map((id) => (id === wolf ? 'forced' : isWolfSeat(table, id) ? 'wolf' : 'other'));
+        };
+        expect(force({ wolfBiteWolf: true }, (wolf) => [wolf])).toEqual(['forced']);
+        expect(force({}, (wolf) => [wolf])).toEqual(['other']);
+        expect(force({}, () => [])).toEqual([]);
+        expect(force({ wolfMustBite: true, wolfBiteWolf: true }, () => [])).toEqual(['other']);
+      }
+    });
+  });
+
+  it('tells about the one bite that is left when the Diseased and the Wolf Cub fall together', () => {
+    const table = start({ role: 'werewolf', cards: ['wolfCub', 'diseased'], wolves: 3, players: 12, rules: { diseasedCub: 'cubOnly' } });
+    table.forceVictim([seatWith(table, 'diseased')]);
+    const cub = seatWith(table, 'wolfCub');
+    table.setOptions({ ...table.options(), votes: cub });
+    expect(goToStep(table, 1, 'result', cub)).toBeNull();
+    expect(situationFacts(table.room(), false)).toContainEqual({ kind: 'cubLost', tonight: false });
+    expect(goToStep(table, 2, 'main')).toBeNull();
+    expect(gameOf(table).biteLimit).toBe(1);
+    expect(situationFacts(table.room(), false)).toContainEqual({ kind: 'cubLost', tonight: true });
   });
 
   it('a confirmed bite survives a change of the options and the next step', () => {
@@ -1180,8 +1238,9 @@ describe('the prepared roles play by the rules', () => {
   it('the hanged Tanner ends the game, or wins beside', () => {
     const hang = (tanner: 'end' | 'side') => {
       const table = start({ role: 'tanner', players: 10, rules: { tanner }, options: { target: 'notMe', votes: 'me' } });
-      expect(goToStep(table, 1, 'result', 0)).toBeNull();
+      expect(goToStep(table, 1, 'verdict', 0)).toBeNull();
       table.nextStep();
+      if (tanner === 'side') table.nextStep();
       return gameOf(table);
     };
     expect(hang('end')).toMatchObject({ phase: 'end', winner: 'tanner' });
@@ -1201,8 +1260,9 @@ describe('the prepared roles play by the rules', () => {
       table.forceVictim([]);
       const wolf = gameOf(table).players.find(({ id, alive }) => alive && isWolfSeat(table, id))!.id;
       table.setOptions({ ...table.options(), votes: wolf });
-      expect(goToStep(table, night, 'result', wolf)).toBeNull();
-      table.nextStep();
+      // The last hanging ends the game at once, so there is no result to stop at.
+      if (night === 1) expect(goToStep(table, night, 'result', wolf)).toBeNull();
+      else expect(goToStep(table, night, 'result', wolf)).toEqual({ reason: 'ended' });
     }
     expect(gameOf(table)).toMatchObject({ phase: 'end', winner: 'village' });
     expect(roomView(table.room()).game!.ending!.players[0]!.won).toBe(true);
@@ -1320,6 +1380,7 @@ describe('what the person who practises may see', () => {
 
 describe('the practice screens', () => {
   const TAP_GUARD = 400;
+  const MIN_BUSY = 700;
   let request: ReturnType<typeof vi.fn>;
   beforeEach(() => {
     vi.useFakeTimers();
@@ -1401,6 +1462,31 @@ describe('the practice screens', () => {
     expect(starts()).toEqual(['night1', 'justDied', 'mayor', 'guarded']);
   });
 
+  it('offers the rules of the wolves, and the answer of the mates only when wolves may be bitten', async () => {
+    const MATES = 'Khi bạn chọn cắn Sói, đồng bọn';
+    await open();
+    await press('Tiếp: chia vai');
+    expect(screen.queryByLabelText(MATES)).toBeNull();
+    await press('3. Luật');
+    fireEvent.click(screen.getByLabelText('Sói được cắn Sói'));
+    fireEvent.click(screen.getByLabelText('Sói phải cắn 1 người'));
+    select('Khi Người bệnh trùng Sói con', 'cubOnly');
+    await press('2. Vai');
+    expect((screen.getByLabelText(MATES) as HTMLSelectElement).value).toBe('random');
+    select(MATES, 'agree');
+    await press('Bắt đầu ván');
+    expect(find('Không chọn ai')).toBeNull();
+    // The own name asks twice here too.
+    fireEvent.click(button('Người 1'));
+    await press('Xác nhận');
+    expect(pageText()).toContain('Bạn đang chọn tên mình. Bấm lần nữa để xác nhận.');
+    await press('Xác nhận');
+    expect(find('Đổi lựa chọn')).not.toBeNull();
+    await press('Tùy chọn');
+    const force = screen.getByLabelText('Sói cắn đêm này') as HTMLSelectElement;
+    expect([...force.options].map(({ value }) => value)).not.toContain('nobody');
+  });
+
   it('forgets a named player when somebody leaves the setup', async () => {
     await open();
     await press('Tiếp: chia vai');
@@ -1421,7 +1507,11 @@ describe('the practice screens', () => {
     expect(pageText()).toContain('Đêm 2');
     fireEvent.click(button('Người 3'));
     await press('Xác nhận');
-    expect(pageText()).toContain('Người này đã được chọn đêm trước. Hãy chọn người khác.');
+    expect(pageText()).toContain('Đã ghi nhận.');
+    expect(pageText()).not.toContain('đêm trước');
+    fireEvent.keyDown(button(/^Lá bài của/), { key: 'Enter' });
+    expect(document.querySelector('.nc-alert')!.textContent).toBe('Đêm trước đã che người này: tính là không che ai. Hãy chọn người khác.');
+    fireEvent.keyUp(button(/Bảo vệ/), { key: 'Enter' });
     await press('Tùy chọn');
     expect(screen.getByRole('dialog').textContent).toContain('Đêm 1 bạn đã che Người 3.');
   });
@@ -1468,7 +1558,7 @@ describe('the practice screens', () => {
   it('leaves the button of a wolf in a real room lit while the pack disagrees', async () => {
     const table = start({ role: 'werewolf', options: { mates: 'differ' } });
     send(table, { type: 'wolfPick', targets: [biteable(table)[0]!] });
-    const client = { send: vi.fn().mockResolvedValue({ ok: false, error: 'packDisagrees' }), watch: () => () => undefined };
+    const client = { send: vi.fn().mockResolvedValue({ ok: true }), watch: () => () => undefined };
     const show = (code: string) => {
       const room = { ...table.room(), code };
       return <OnlineGame client={client} room={roomView(room)} seat={seatView(room, 0)} presence={null} now={() => 0} onExit={() => undefined} />;
@@ -1477,9 +1567,11 @@ describe('the practice screens', () => {
     expect(button('Xác nhận').disabled).toBe(false);
     expect(bar()).toBeUndefined();
     await press('Xác nhận');
-    expect(pageText()).toContain('Chưa xác nhận được. Giữ thẻ để xem lại.');
+    await wait(MIN_BUSY);
+    expect(screen.queryAllByRole('alert').map((node) => node.textContent).join('')).toBe('');
     fireEvent.keyDown(button(/^Lá bài của/), { key: 'Enter' });
     expect(document.querySelector('.nc-alert')!.textContent).toBe('Bầy chưa thống nhất');
+    await press(/Đổi lựa chọn/);
     rerender(show(''));
     expect(button('Xác nhận').disabled).toBe(true);
   });
@@ -1628,7 +1720,8 @@ describe('the practice screens', () => {
     while (!label()!.includes('Tiên tri')) await press('Qua bước');
     fireEvent.click(button('Người 1'));
     await press('Xác nhận');
-    expect(pageText()).toContain('Không chọn được chính mình. Hãy chọn người khác.');
+    expect(pageText()).toContain('Đã ghi nhận.');
+    await press('Đổi lựa chọn');
     fireEvent.click(button('Người 2'));
     await press('Xác nhận');
     expect(find('Đổi lựa chọn')).not.toBeNull();

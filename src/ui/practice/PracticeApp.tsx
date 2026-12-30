@@ -49,7 +49,7 @@ export function PracticeApp({ rng, onExit }: PracticeAppProps) {
 
   const setupWith = (wanted: PracticeOptions): PracticeSetup => {
     const config = toConfig(draft);
-    return { config, avatars: draft.avatars, role, options: cleanOptions(wanted, role, config.counts) };
+    return { config, avatars: draft.avatars, role, options: cleanOptions(wanted, role, config) };
   };
   const play = (wanted: PracticeOptions) => {
     const setup = setupWith(wanted);
@@ -107,6 +107,7 @@ export function PracticeApp({ rng, onExit }: PracticeAppProps) {
               names={draft.names}
               role={role}
               counts={setup.config.counts}
+              rules={setup.config.rules}
               isSetup
               onChange={setPicked}
             />
@@ -251,6 +252,7 @@ function factText(fact: Fact, name: (id: PlayerId) => string): string {
       return facts.wolves(fact.count);
     case 'double':
     case 'blocked':
+    case 'cubLost':
       return facts[fact.kind](fact.tonight);
   }
 }
@@ -270,11 +272,12 @@ function InsightDrawer({ table, isGod, onGod }: InsightProps) {
   const view = useMemo(() => (isGod ? godView(room, table.preview()) : null), [isGod, table, room, options, forced]);
   const game = room.game!;
   const { players } = game;
+  const { wolfBiteWolf, wolfMustBite } = game.config.rules;
   const { night, id } = stepOf(game);
   const facts = situationFacts(room, isGod).map((fact) => factText(fact, (seat) => players[seat]!.name));
   const problem = table.forceProblem();
   // Only a player who cannot be bitten is replaced.
-  const gone = forced?.filter((seat) => isWolfRole(players[seat]!.role)) ?? [];
+  const gone = forced?.filter((seat) => !wolfBiteWolf && isWolfRole(players[seat]!.role)) ?? [];
   return (
     <details className="flow drawer" open>
       <summary>
@@ -301,7 +304,7 @@ function InsightDrawer({ table, isGod, onGod }: InsightProps) {
               }}
             >
               <option value="none">{text.forceNone}</option>
-              <option value="nobody">{text.forceNobody}</option>
+              {!wolfMustBite && <option value="nobody">{text.forceNobody}</option>}
               {players
                 .filter(({ alive }) => alive)
                 .map(({ id: seat, name }) => (
@@ -343,6 +346,7 @@ function PracticeSheet({ table, isGod, onGod, onAgain, onExit, onClose }: Practi
           names={names}
           role={game.players[0]!.role}
           counts={game.config.counts}
+          rules={game.config.rules}
           isSetup={false}
           onChange={table.setOptions}
         />

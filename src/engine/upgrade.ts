@@ -15,6 +15,9 @@ export function upgradeRules(rules: HouseRules, running: boolean): HouseRules {
     hunterLynch: rules.hunterLynch ?? false,
     nightLastWords: rules.nightLastWords ?? false,
     mayorSuccessor: rules.mayorSuccessor ?? false,
+    wolfBiteWolf: rules.wolfBiteWolf ?? false,
+    wolfMustBite: rules.wolfMustBite ?? false,
+    diseasedCub: rules.diseasedCub ?? 'block',
   };
 }
 
@@ -36,6 +39,7 @@ export function upgradeState(state: GameState): GameState {
     heirFrom: state.heirFrom ?? null,
     nightData: { ...state.nightData, hunter: state.nightData.hunter ?? null },
     hunterPick: state.hunterPick ?? null,
+    cubLost: state.cubLost ?? false,
     // A turn in progress becomes plain last words.
     queue: isOld && state.phase !== 'lastWords' ? [] : queue.map((turn) => (typeof turn === 'number' ? turn : turn.id)),
     trial: state.trial ?? null,

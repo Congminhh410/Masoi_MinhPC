@@ -1,5 +1,5 @@
 import { botAction, drawOne } from '../../server/bots';
-import { ROLES, isWolfRole, privateView, resolveWolfVotes } from '../engine';
+import { ROLES, isWolfRole, privateView, settleBites } from '../engine';
 import type { GameState, JudgeVote, NightChoice, NightTask, PlayerId, Rng } from '../engine';
 import type { SeatAction } from '../online/protocol';
 import { must, shuffled } from './situations';
@@ -13,7 +13,15 @@ const without = (ids: PlayerId[], ...removed: PlayerId[]) => ids.filter((id) => 
 const livingWolves = ({ players }: GameState) => players.filter(({ alive, role }) => alive && isWolfRole(role)).map(({ id }) => id);
 const biteable = ({ players }: GameState) => players.filter(({ alive, role }) => alive && !isWolfRole(role)).map(({ id }) => id);
 
-const canBite = (game: GameState, ids: PlayerId[]) => ids.every((id) => biteable(game).includes(id));
+/** What the user may force: also a wolf, or nobody, if the rules allow it. */
+function canForce(game: GameState, ids: PlayerId[]): boolean {
+  const { wolfBiteWolf, wolfMustBite } = game.config.rules;
+  if (ids.length === 0) return !wolfMustBite;
+  return ids.every((id) => (wolfBiteWolf ? game.players[id]!.alive : biteable(game).includes(id)));
+}
+
+/** Whether a mate joins the user in biting the wolf `target`. */
+export type MateAnswer = (mate: PlayerId, target: PlayerId) => boolean;
 
 /** As many bites as the night allows, the wanted player first. */
 function drawBites(pool: PlayerId[], target: PracticeOptions['target'], limit: number, rng: Rng): PlayerId[] {
@@ -25,12 +33,12 @@ function drawBites(pool: PlayerId[], target: PracticeOptions['target'], limit: n
 
 /** Whom the wolves bite when the user forces it. A player who cannot be bitten is replaced by a random one. */
 export function forcedBites(game: GameState, forced: PlayerId[], rng: Rng): PlayerId[] {
-  return canBite(game, forced) ? forced : drawBites(biteable(game), 'random', game.biteLimit, rng);
+  return canForce(game, forced) ? forced : drawBites(biteable(game), 'random', game.biteLimit, rng);
 }
 
 /** The forced bites go before the options. Null: nothing is forced, or it cannot be done. */
 function wantedBites(game: GameState, { target }: PracticeOptions, forced: PlayerId[] | null) {
-  const bites = forced && canBite(game, forced) ? forced : null;
+  const bites = forced && canForce(game, forced) ? forced : null;
   return { bites, target: forced && !bites ? ('random' as const) : target };
 }
 
@@ -44,7 +52,7 @@ function otherBites(game: GameState, mine: PlayerId[], current: PlayerId[] | und
 }
 
 /** The other wolves react at once while the user is choosing. A confirmed choice is never touched. */
-export function syncPack(desk: Desk, options: PracticeOptions, forced: PlayerId[] | null): void {
+export function syncPack(desk: Desk, options: PracticeOptions, forced: PlayerId[] | null, agrees: MateAnswer): void {
   const { room, rng } = desk;
   const game = room.game!;
   if (game.phase !== 'night' || game.rounds[game.roundIndex] !== 'main' || game.biteLimit === 0 || room.pausedAt !== null) return;
@@ -56,7 +64,12 @@ export function syncPack(desk: Desk, options: PracticeOptions, forced: PlayerId[
   const { bites, target } = wantedBites(game, options, forced);
   let targets = bites ?? (mates === 'follow' ? mine : null);
   if (!bites && mates === 'differ' && others.length > 0) targets = otherBites(game, mine ?? [], room.wolfPicks[others[0]!], target, rng);
-  for (const id of others) must(desk.act(id, { type: 'wolfPick', targets }));
+  for (const id of others) {
+    // A mate who refuses a wolf stays with the last other name, or has none.
+    const joined = bites ?? targets?.filter((target) => !pack.includes(target) || agrees(id, target)) ?? null;
+    if (joined?.length === 0 && targets!.length > 0) continue;
+    must(desk.act(id, { type: 'wolfPick', targets: joined }));
+  }
 }
 
 /** Confirms for the simulated wolves, and returns whom the pack bites. */
@@ -68,17 +81,21 @@ function answerPack(desk: Desk, options: PracticeOptions, forced: PlayerId[] | n
   const isWolf = pack.includes(USER);
   let targets: PlayerId[] = [];
   if (game.biteLimit > 0 && pack.length > 0) {
-    if (isWolf && room.drafts[USER]) {
-      targets = room.wolfPicks[USER]!;
-    } else {
-      const waits = isWolf && options.mates === 'follow' && others.length > 0 && room.wolfPicks[USER] === undefined;
-      const votes = pack.map((id) => room.wolfPicks[id] ?? []);
-      const { bites, target } = wantedBites(game, options, forced);
-      if (bites) targets = bites;
-      else if (!isWolf || waits) targets = drawBites(biteable(game), target, game.biteLimit, rng);
-      else targets = resolveWolfVotes(votes, game.biteLimit, room.settings.wolfTie, rng);
-      // Settled now, so that the Guard may know the victims.
-      for (const id of pack) must(desk.act(id, { type: 'wolfPick', targets }));
+    const hasConfirmed = isWolf && room.drafts[USER] !== undefined;
+    const waits = isWolf && options.mates === 'follow' && others.length > 0 && room.wolfPicks[USER] === undefined;
+    // The mates confirm what they point at. Without the user's own confirmation no wolf is bitten.
+    const votes = pack.map((id) => ({ by: id, targets: room.wolfPicks[id] ?? [], confirmed: id !== USER || hasConfirmed }));
+    const { bites, target } = wantedBites(game, options, forced);
+    // What the user has confirmed is one vote, also when the mates want something else.
+    const isForced = bites !== null && !hasConfirmed;
+    if (isForced) targets = bites;
+    else if (!isWolf || waits) targets = drawBites(biteable(game), target, game.biteLimit, rng);
+    else targets = settleBites(game, votes, room.settings.wolfTie, rng);
+    // Settled now, so that the Guard may know the victims.
+    for (const id of pack) must(desk.act(id, { type: 'wolfPick', targets }));
+    // A forced wolf needs every confirmation, also that of the user.
+    if (isForced && isWolf && targets.some((id) => pack.includes(id))) {
+      must(desk.act(USER, { type: 'night', choice: { kind: 'wolf', targets } }));
     }
   }
   for (const id of others) must(desk.act(id, { type: 'night', choice: { kind: 'wolf', targets } }));

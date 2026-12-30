@@ -66,6 +66,12 @@ export interface HouseRules {
   mayorSuccessor: boolean;
   /** parity: wolves >= everyone else. wipe: no village-team player left. */
   wolfWin: 'parity' | 'wipe';
+  /** The pack may bite a wolf, if every living wolf has confirmed that name. Not on a shared device. */
+  wolfBiteWolf: boolean;
+  /** A night in which the pack can bite never ends without a bite. Not on a shared device. */
+  wolfMustBite: boolean;
+  /** When the Wolf Cub and the Diseased change the same night. block: no bite. cubOnly: one bite instead of two. */
+  diseasedCub: 'block' | 'cubOnly';
 }
 
 /** Online only: what a tied pack does. */
@@ -195,6 +201,7 @@ export type LogKey =
   | 'wolvesNone'
   | 'wolvesDouble'
   | 'wolvesBlocked'
+  | 'wolvesCubLost'
   | 'cursedTurned'
   | 'apprenticeRose'
   | 'inspected'
@@ -253,12 +260,15 @@ export interface GameState {
   hunterPick: PlayerId | null;
   /** How many players the wolves may bite this night. */
   biteLimit: 0 | 1 | 2;
+  /** The Diseased took the second bite of the Wolf Cub away tonight, see `diseasedCub`. */
+  cubLost: boolean;
   /** Deaths since the last night started that change the next one: Wolf Cub, Diseased, Seer. */
   pending: { double: boolean; blocked: boolean; seerDied: boolean };
   /** Players who finished the current night round. */
   submitted: PlayerId[];
   /** Players who still have to say their last words, by seat. */
   queue: PlayerId[];
+  /** Also kept at the end of the game, like `result`: it tells who died last. */
   announcement: Announcement | null;
   /** What follows once nobody has to speak or to name a Mayor. */
   afterQueue: 'day' | 'night';
@@ -315,7 +325,6 @@ export type ActionError =
   | 'noVictim'
   | 'selfHeal'
   | 'onePotion'
-  | 'samePlayer'
-  | 'loverVote';
+  | 'samePlayer';
 
 export type ActionResult = { ok: true; state: GameState } | { ok: false; error: ActionError };

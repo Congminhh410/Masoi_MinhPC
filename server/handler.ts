@@ -75,7 +75,13 @@ function reply(body: ApiReply): Response {
 /** Strong random numbers: roles must not be predictable from earlier draws. */
 const secureRng: Rng = () => crypto.getRandomValues(new Uint32Array(1))[0]! / 2 ** 32;
 
-function connect({ VITE_FIREBASE_DATABASE_URL: databaseUrl, FIREBASE_SERVICE_ACCOUNT: account }: ServerEnv) {
+/** The login and the database behind the API. */
+export interface Backend {
+  auth: { verifyIdToken(token: string): Promise<{ uid: string }> };
+  store: RoomStore;
+}
+
+function connect({ VITE_FIREBASE_DATABASE_URL: databaseUrl, FIREBASE_SERVICE_ACCOUNT: account }: ServerEnv): Backend | null {
   if (!databaseUrl || !account) return null;
   let credential: ReturnType<typeof cert>;
   try {
@@ -98,8 +104,8 @@ function connect({ VITE_FIREBASE_DATABASE_URL: databaseUrl, FIREBASE_SERVICE_ACC
   return { auth: getAuth(app), store: firebaseStore(databaseUrl, accessToken) };
 }
 
-export function createHandler(env: ServerEnv): (request: Request) => Promise<Response> {
-  const firebase = connect(env);
+/** `firebase`: only tests pass their own. Null: not configured. */
+export function createHandler(env: ServerEnv, firebase: Backend | null = connect(env)): (request: Request) => Promise<Response> {
   return async (request) => {
     if (!firebase) return reply({ ok: false, error: 'notConfigured' });
 

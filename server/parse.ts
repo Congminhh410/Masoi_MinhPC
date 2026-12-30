@@ -115,19 +115,35 @@ const RULES: { [K in keyof HouseRules]: readonly HouseRules[K][] } = {
   nightLastWords: [true, false],
   mayorSuccessor: [true, false],
   wolfWin: ['parity', 'wipe'],
+  wolfBiteWolf: [true, false],
+  wolfMustBite: [true, false],
+  diseasedCub: ['block', 'cubOnly'],
 };
 
-/** An app that was opened before `key` became an option does not send it: the option is off then. */
-function withOption(options: unknown, key: string): unknown {
-  return typeof options === 'object' && options !== null && !Object.hasOwn(options, key) ? { ...options, [key]: false } : options;
+/** An app that was opened before `key` became an option does not send it: `value` counts then. */
+function withOption(options: unknown, key: string, value: unknown): unknown {
+  return typeof options === 'object' && options !== null && !Object.hasOwn(options, key) ? { ...options, [key]: value } : options;
 }
 
-const LATER_RULES: (keyof HouseRules)[] = ['mayor', 'hunterLynch', 'nightLastWords', 'mayorSuccessor'];
+const LATER_RULES: (keyof HouseRules)[] = [
+  'mayor',
+  'hunterLynch',
+  'nightLastWords',
+  'mayorSuccessor',
+  'wolfBiteWolf',
+  'wolfMustBite',
+  'diseasedCub',
+];
+
+function withLaterRules(rules: unknown): unknown {
+  const defaults = defaultRules();
+  return LATER_RULES.reduce((all, key) => withOption(all, key, defaults[key]), rules);
+}
 
 function parseSettings(value: unknown): RoomSettings {
   const keys = ['counts', 'rules', 'timers', 'wolfTie', 'continueWithoutHost', 'keepAwake', 'nightWaitsForAll'];
-  const all = fields(withOption(value, 'nightWaitsForAll'), keys);
-  const rules = fields(LATER_RULES.reduce(withOption, all.rules), Object.keys(defaultRules()));
+  const all = fields(withOption(value, 'nightWaitsForAll', false), keys);
+  const rules = fields(withLaterRules(all.rules), Object.keys(defaultRules()));
   for (const [key, allowed] of Object.entries(RULES)) oneOf<unknown>(rules[key], allowed);
   const timers = fields(all.timers, Object.keys(defaultTimers()));
   // The exact limits are checked by `validateSetup`, which can explain them.

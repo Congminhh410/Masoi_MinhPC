@@ -11,7 +11,8 @@ export const ROLES: Record<RoleId, RoleDef> = {
     actionType: 'pickOne',
     defaultCount: 1,
     minPlayers: 4,
-    houseRuleNotes: 'Điều kiện thắng: số Sói ≥ số người còn lại, hoặc hết Dân.',
+    houseRuleNotes:
+      'Điều kiện thắng: số Sói ≥ số người còn lại, hoặc hết Dân. Online và Phòng tập chỉnh được: Sói được cắn Sói, Sói phải cắn 1 người.',
   },
   wolfCub: {
     id: 'wolfCub',
@@ -23,7 +24,7 @@ export const ROLES: Record<RoleId, RoleDef> = {
     actionType: 'pickOne',
     defaultCount: 0,
     minPlayers: 4,
-    houseRuleNotes: 'Chết vì lý do nào cũng tính. Đêm kế tiếp bị Người bệnh chặn thì mất quyền cắn 2.',
+    houseRuleNotes: 'Chết vì lý do nào cũng tính. Đêm kế tiếp bị Người bệnh chặn thì mất quyền cắn 2; Online và Phòng tập chỉnh được để vẫn cắn 1.',
   },
   seer: {
     id: 'seer',

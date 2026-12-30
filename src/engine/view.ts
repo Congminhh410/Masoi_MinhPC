@@ -33,6 +33,8 @@ export type NightTask =
       current: PlayerId[];
       /** 0: the Diseased was bitten last night. 2: the Wolf Cub died. */
       limit: 0 | 1 | 2;
+      /** The Wolf Cub died, but the bitten Diseased leaves the pack one bite. */
+      cubLost: boolean;
       /** The player became a wolf this night. */
       isNew: boolean;
     }
@@ -105,6 +107,8 @@ export interface PublicView {
   /** Filled only when the game is over. */
   ending: {
     winner: Winner;
+    /** What decided the game. Null: not known, from an older version. */
+    last: { kind: 'night'; deaths: PlayerId[] } | { kind: 'lynch'; result: PollResult } | null;
     sideWinners: PlayerId[];
     players: {
       id: PlayerId;
@@ -135,7 +139,7 @@ function nightTask(state: GameState, id: PlayerId): NightTask {
     case 'wolf': {
       // By role, not by team: a turned Cursed who died before waking up stays unknown to the pack.
       const pack = state.players.filter((p) => isWolfRole(p.role) && p.id !== id).map((p) => p.id);
-      return { kind, targets, pack, current: [...state.nightData.bites], limit: state.biteLimit, isNew };
+      return { kind, targets, pack, current: [...state.nightData.bites], limit: state.biteLimit, cubLost: state.cubLost, isNew };
     }
     case 'seer': {
       const { inspected } = state.nightData;
@@ -252,6 +256,11 @@ function hasWon(state: GameState, player: Player): boolean {
   }
 }
 
+function lastEvent({ announcement, result }: GameState): NonNullable<PublicView['ending']>['last'] {
+  if (result?.kind === 'lynch') return { kind: 'lynch', result };
+  return announcement && { kind: 'night', deaths: [...announcement.deaths] };
+}
+
 /** What everybody may see. Roles and the secret log appear only at the end. */
 export function publicView(state: GameState): PublicView {
   const over = state.phase === 'end';
@@ -299,6 +308,7 @@ export function publicView(state: GameState): PublicView {
     ending: over
       ? {
           winner: state.winner!,
+          last: lastEvent(state),
           sideWinners: [...state.sideWinners],
           players: state.players.map((player) => ({
             id: player.id,

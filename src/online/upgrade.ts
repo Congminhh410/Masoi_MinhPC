@@ -35,6 +35,7 @@ export function upgradeRoomView(room: RoomView): RoomView {
     result: old.result && { ...old.result, verdict: old.result.verdict ?? null, mayorLost: old.result.mayorLost ?? false },
     ending: old.ending && {
       ...old.ending,
+      last: old.ending.last ?? null,
       players: old.ending.players.map((player) => ({ ...player, cause: player.cause ?? null, won: player.won ?? false })),
     },
   };

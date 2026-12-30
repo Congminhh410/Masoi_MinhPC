@@ -55,6 +55,8 @@ export interface TurnReading {
   inspect: PlayerId | null;
   /** Lit names that the role cannot choose. */
   ignored: PlayerId[];
+  /** Why the choice is "nobody" in spite of the taps. For the held card only. */
+  problem: 'self' | 'repeat' | 'samePlayer' | null;
 }
 
 /** The legal part of the taps. `taps` is null until the first tap: then a choice the server has still stands. */
@@ -62,15 +64,22 @@ export function readTurn(task: NightTask, taps: Taps | null, stored?: NightChoic
   const { picks } = taps ?? NO_TAPS;
   const targets = 'targets' in task ? task.targets : picks;
   const valid = picks.filter((id) => targets.includes(id));
+  let problem: TurnReading['problem'] = refusedPick(task, picks);
+  let choice = taps === null && stored ? stored : draft(task, taps ?? NO_TAPS, problem ? [] : valid);
+  if (taps && choice?.kind === 'witch' && choice.heal !== null && choice.heal === choice.poison) {
+    problem = 'samePlayer';
+    choice = { kind: 'witch', heal: null, poison: null };
+  }
   return {
-    choice: taps === null && stored ? stored : draft(task, taps ?? NO_TAPS, valid),
-    inspect: task.kind === 'seer' && !task.inspected ? (valid.at(-1) ?? null) : null,
+    choice,
+    inspect: task.kind === 'seer' && !task.inspected && !problem ? (valid.at(-1) ?? null) : null,
     ignored: picks.filter((id) => !targets.includes(id)),
+    problem,
   };
 }
 
-/** Why the newest name cannot be sent. Other roles learn it from their card only. */
-export function refusedPick(task: NightTask, { picks }: Taps): 'self' | 'repeat' | null {
+/** The newest name decides: one that is not allowed means nobody, not an older name that is still lit. */
+function refusedPick(task: NightTask, picks: PlayerId[]): 'self' | 'repeat' | null {
   if (task.kind !== 'seer' && task.kind !== 'guard' && task.kind !== 'hunter') return null;
   const newest = picks.at(-1);
   if (newest === undefined || task.targets.includes(newest) || (task.kind === 'seer' && task.inspected)) return null;

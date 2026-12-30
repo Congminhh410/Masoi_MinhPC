@@ -11,7 +11,7 @@ import { Heading, Notice, Person, Portrait, Shell, TimerBar, clockText } from '.
 import { Icon } from './icons';
 import type { IconName } from './icons';
 import { useCue } from './sound';
-import { T, WINNER_STORY, WINNER_TEXT, causeText, mayorLostText, resultText } from './text';
+import { T, WINNER_STORY, WINNER_TEXT, causeText, mayorLostText, resultText, verdictText } from './text';
 
 /** Ways out of a running game on this device. */
 export interface LeaveGame {
@@ -354,6 +354,22 @@ const WINNER_ART: Record<Winner, { icon: IconName; team: string }> = {
   draw: { icon: 'moon', team: 'third' },
 };
 
+/** Who died last: the end follows at once, without the screen of the dawn or of the vote. */
+function LastEvent({ view, names }: { view: PublicView; names: string[] }) {
+  const { last } = view.ending!;
+  if (!last) return null;
+  if (last.kind === 'night') {
+    const dead = last.deaths.map((id) => names[id]).join(', ');
+    return <Notice>{dead ? T.end.nightDeaths(dead) : T.end.nightPeace}</Notice>;
+  }
+  const { verdict } = last.result;
+  return (
+    <Notice>
+      {resultText(last.result, names)} {verdict && `${verdictText(verdict)}.`}
+    </Notice>
+  );
+}
+
 /** `run`: a new number turns the cards over again. */
 export function EndDetails({ view, run }: { view: PublicView; run: number }) {
   const { winner, sideWinners, players } = view.ending!;
@@ -367,6 +383,7 @@ export function EndDetails({ view, run }: { view: PublicView; run: number }) {
         <Heading>{WINNER_TEXT[winner]}</Heading>
         <p>{WINNER_STORY[winner]}</p>
       </div>
+      <LastEvent view={view} names={names} />
       {sideWinners.length > 0 && (
         <Notice kind="warn">{T.end.sideWin(sideWinners.map((id) => names[id]).join(', '))}</Notice>
       )}

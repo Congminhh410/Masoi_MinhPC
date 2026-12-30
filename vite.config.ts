@@ -2,7 +2,7 @@ import react from '@vitejs/plugin-react';
 import { loadEnv } from 'vite';
 import type { Connect, Plugin } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
-import { defineConfig } from 'vitest/config';
+import { configDefaults, defineConfig } from 'vitest/config';
 
 async function readBody(incoming: Connect.IncomingMessage): Promise<string> {
   const chunks: Uint8Array[] = [];
@@ -78,6 +78,8 @@ function devRoomApi(): Plugin {
 export default defineConfig(({ mode }) => ({
   // Tests and the local playtest must not depend on the keys of the developer.
   envDir: mode === 'test' || mode === 'devroom' ? (false as const) : undefined,
+  // Those need the Firebase emulators, see `vitest.rules.config.ts`.
+  test: { exclude: [...configDefaults.exclude, 'tests/rules/**'] },
   plugins: [
     react(),
     mode === 'devroom' ? devRoomApi() : devApi(mode),

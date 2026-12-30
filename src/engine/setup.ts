@@ -31,6 +31,9 @@ export function defaultRules(): HouseRules {
     nightLastWords: false,
     mayorSuccessor: false,
     wolfWin: 'parity',
+    wolfBiteWolf: false,
+    wolfMustBite: false,
+    diseasedCub: 'block',
   };
 }
 

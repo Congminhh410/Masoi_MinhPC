@@ -34,12 +34,14 @@ export function noPending(): GameState['pending'] {
   return { double: false, blocked: false, seerDied: false };
 }
 
-/** What the deaths since the last night change. A blocked double bite is lost, not postponed. */
+/** What the deaths since the last night change. A blocked double bite is lost, not postponed; `diseasedCub` may leave one bite. */
 function applyPending(state: GameState): void {
   const { double, blocked, seerDied } = state.pending;
   state.pending = noPending();
-  state.biteLimit = blocked ? 0 : double ? 2 : 1;
-  if (blocked) addLog(state, 'wolvesBlocked', {}, 'secret');
+  state.cubLost = blocked && double && state.config.rules.diseasedCub === 'cubOnly';
+  state.biteLimit = state.cubLost ? 1 : blocked ? 0 : double ? 2 : 1;
+  if (state.cubLost) addLog(state, 'wolvesCubLost', {}, 'secret');
+  else if (blocked) addLog(state, 'wolvesBlocked', {}, 'secret');
   else if (double) addLog(state, 'wolvesDouble', {}, 'secret');
 
   for (const player of state.players) {
@@ -102,7 +104,7 @@ export function nightTargets(state: GameState, id: PlayerId, job: NightJob): Pla
         .filter((p) => (rules.guardSelf || p.id !== id) && !(rules.guardNoRepeat && p.id === state.lastGuarded))
         .map((p) => p.id);
     case 'wolf':
-      return alive.filter((p) => teamOf(p) !== 'wolf').map((p) => p.id);
+      return alive.filter((p) => rules.wolfBiteWolf || teamOf(p) !== 'wolf').map((p) => p.id);
     case 'seer':
     case 'hunter':
     case 'witch':
@@ -249,6 +251,40 @@ export function resolveWolfVotes(votes: PlayerId[][], limit: number, tie: WolfTi
     bites.push(...tied.splice(Math.floor(rng() * tied.length), 1));
   }
   return bites;
+}
+
+/** What one living wolf points at, where every wolf has a device. []: nobody, or not picked yet. */
+export interface PackVote {
+  by: PlayerId;
+  targets: PlayerId[];
+  confirmed: boolean;
+}
+
+export const samePick = (a: PlayerId[], b: PlayerId[]): boolean => a.length === b.length && a.every((id) => b.includes(id));
+
+/** Every living wolf has confirmed the same. Before that the night step does not end by itself. */
+export function packSettled({ biteLimit, config }: GameState, votes: PackVote[]): boolean {
+  const [first] = votes;
+  if (biteLimit === 0 || !first) return true;
+  if (config.rules.wolfMustBite && first.targets.length === 0) return false;
+  return votes.every(({ targets, confirmed }) => confirmed && samePick(targets, first.targets));
+}
+
+/**
+ * Whom the pack bites when the step ends, settled or not. Picks count without a confirmation, except for a wolf:
+ * that one is bitten only when every living wolf has confirmed the name.
+ */
+export function settleBites(state: GameState, votes: PackVote[], tie: WolfTie, rng: Rng): PlayerId[] {
+  const { biteLimit, players, config } = state;
+  const { wolfMustBite } = config.rules;
+  if (biteLimit === 0) return [];
+  const isWolf = (id: PlayerId) => isWolfRole(playerOf(state, id).role);
+  const byAll = (id: PlayerId) => votes.every(({ targets, confirmed }) => confirmed && targets.includes(id));
+  const counted = votes.map(({ targets }) => targets.filter((id) => !isWolf(id) || byAll(id)));
+  const bites = resolveWolfVotes(counted, biteLimit, wolfMustBite ? 'random' : tie, rng);
+  if (bites.length > 0 || !wolfMustBite) return bites;
+  const others = players.filter(({ id, alive }) => alive && !isWolf(id));
+  return others.slice(Math.floor(rng() * others.length)).slice(0, 1).map(({ id }) => id);
 }
 
 export function resolveNight(state: GameState): void {

@@ -89,8 +89,6 @@ export type RoomError =
   | 'staleStep'
   | 'tooEarly'
   | 'paused'
-  /** A wolf can confirm only what the whole pack has picked. */
-  | 'packDisagrees'
   | 'badSetup';
 
 export type ApiError = RoomError | ActionError;

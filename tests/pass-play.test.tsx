@@ -307,6 +307,22 @@ function readRoles(): string {
   return content;
 }
 
+describe('the rules for wolves with a phone each', () => {
+  it('are not offered on a shared device, nor is the way to tap on an own phone explained', () => {
+    // The suggested deck has a Witch.
+    open();
+    press('Ván mới');
+    press('Tiếp: chia vai');
+    press('3. Luật');
+    expect(pageText()).toContain('Chơi có Thị trưởng');
+    expect(pageText()).not.toMatch(/Sói được cắn Sói|Sói phải cắn|trùng Sói con/);
+    press('Bắt đầu ván');
+    const guide = readRoles();
+    expect(guide).toContain('Phù thủy');
+    expect(guide).not.toMatch(/Bấm thế nào|Trăng = cứu/);
+  });
+});
+
 describe('full Pass & Play game', () => {
   it('gives every seat the same turns, leaks nothing in public and reaches the end', { timeout: 30_000 }, () => {
     startGame();
@@ -326,6 +342,8 @@ describe('full Pass & Play game', () => {
         if (nights === 1) expect(first.filter(({ cards }) => cards[0] === 'Ma sói')).toHaveLength(2);
         expect(pageText()).toContain('Vòng 2/2');
         expectSameTurns(playRound());
+        // The last night leads to the end at once.
+        if (pageText().includes('Toàn bộ vai được lật')) break;
         expect(heading()).toBe('Trời sáng');
         expectCleanPublicScreen();
         deaths += document.querySelectorAll('.corpse').length;
@@ -337,6 +355,7 @@ describe('full Pass & Play game', () => {
     expect(nights).toBeGreaterThanOrEqual(3);
     expect(nightsWithDeadPlayers).toBeGreaterThanOrEqual(2);
     expect(heading()).toBe('Ma sói thắng');
+    expect(pageText()).toMatch(/Đêm qua: .+ đã chết\./);
     press('Xem nhật ký đầy đủ');
     expect(pageText()).toContain('Bầy Sói chọn');
     tap('Đóng');

@@ -1,5 +1,5 @@
 import { isWolfRole } from '../../engine';
-import type { RoleCounts, RoleId } from '../../engine';
+import type { HouseRules, RoleCounts, RoleId } from '../../engine';
 import { situationOf, situationsFor, usableOptions } from '../../practice/situations';
 import type { PracticeOptions } from '../../practice/table';
 import { T } from '../text';
@@ -13,6 +13,7 @@ interface PracticeOptionsFormProps {
   names: string[];
   role: RoleId;
   counts: RoleCounts;
+  rules: HouseRules;
   /** Before the game: also what is settled in the first night. */
   isSetup: boolean;
   onChange(options: PracticeOptions): void;
@@ -36,8 +37,8 @@ function Field({ label, value, choices, onPick }: { label: string; value: string
 }
 
 /** What the simulated players do. Only what can happen with this role and deck is shown. */
-export function PracticeOptionsForm({ options, names, role, counts, isSetup, onChange }: PracticeOptionsFormProps) {
-  const usable = usableOptions(role, counts);
+export function PracticeOptionsForm({ options, names, role, counts, rules, isSetup, onChange }: PracticeOptionsFormProps) {
+  const usable = usableOptions(role, counts, rules);
   const others = names.map((name, seat): Choice => [seat, name]).slice(1);
   const { target: startTarget, preset: isPreset = false } = situationOf(options.start);
   const starts = situationsFor(role);
@@ -74,6 +75,7 @@ export function PracticeOptionsForm({ options, names, role, counts, isSetup, onC
           ...others,
         ])}
       {usable.mates && field('mates', text.mates, Object.entries(text.mateOptions))}
+      {usable.matesOnWolf && field('matesOnWolf', text.matesOnWolf, Object.entries(text.matesOnWolfOptions))}
       {field('target', text.target, [
         ['random', text.random],
         ...(isWolfRole(role) ? [] : ([['me', text.me], ['notMe', text.notMe]] as Choice[])),

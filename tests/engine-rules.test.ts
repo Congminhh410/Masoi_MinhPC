@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyAction, createGame, defaultRules, defaultTimers, nightDeaths, privateView, publicView, rankWolfVotes, resolveWolfVotes, ROLE_IDS, rolesInGame, upgradeState } from '../src/engine';
+import { applyAction, createGame, defaultRules, defaultTimers, nightDeaths, packSettled, privateView, publicView, rankWolfVotes, resolveWolfVotes, ROLE_IDS, rolesInGame, settleBites, upgradeState } from '../src/engine';
 import type {
   Action,
   ActionError,
@@ -9,6 +9,7 @@ import type {
   JudgeVote,
   NightChoice,
   NightTask,
+  PackVote,
   PlayerId,
   RoleCounts,
   RoleId,
@@ -604,12 +605,10 @@ describe('last words', () => {
     expect(state.phase).toBe('election');
   });
 
-  it('come before the win check', () => {
+  it('are left out when the deaths of the night decide the game', () => {
     const roles: RoleId[] = ['werewolf', 'seer', 'villager', 'villager'];
     const start = toNight(playNight(started(roles, { nightLastWords: true }), { wolf: 2 }));
-    const speaking = next(playNight(start, { wolf: 3 }));
-    expect(speaking).toMatchObject({ phase: 'lastWords', winner: null });
-    expect(next(speaking)).toMatchObject({ phase: 'end', winner: 'wolf' });
+    expect(playNight(start, { wolf: 3 })).toMatchObject({ phase: 'end', winner: 'wolf', queue: [] });
   });
 
   it('are not given to the executed and those who die with them', () => {
@@ -617,6 +616,67 @@ describe('last words', () => {
     const state = voteAll(toVote(playNight(started(roles, { nightLastWords: true }), { cupid: [2, 3] }), 4), 2);
     expect(state.result!.outcome).toMatchObject({ deaths: [2, 3] });
     expect(next(state)).toMatchObject({ phase: 'night', night: 2 });
+  });
+});
+
+describe('the end of the game', () => {
+  const ALL_STEPS = { nightLastWords: true, mayorSuccessor: true, hunterLynch: true } as const;
+  const lastOf = (state: GameState) => publicView(state).ending!.last;
+  const keysOf = (state: GameState) => state.log.map(({ key }) => key);
+
+  it('comes right after a deciding night: no announcement, last words, new Mayor or day', () => {
+    const roles: RoleId[] = ['werewolf', 'seer', 'witch', 'villager', 'villager'];
+    // The Mayor 1 dies too, and would name the next one.
+    const start = toNight(toVote(playNight(started(roles, ALL_STEPS), { wolf: 4 }), 1));
+    const state = playNight(start, { wolf: 1, poison: 3 });
+    expect(state).toMatchObject({ phase: 'end', winner: 'wolf', queue: [], heirFrom: null, mayorId: null });
+    expect(lastOf(state)).toEqual({ kind: 'night', deaths: [1, 3] });
+    expect(keysOf(state).slice(-3)).toEqual(['dawnDeaths', 'mayorNone', 'gameEnded']);
+    for (const { id } of state.players) expect(privateView(state, id)).toEqual({ kind: 'none' });
+    expect(errorOf(state, { type: 'continue', actorId: 0, from: 'dawn' })).toBe('wrongPhase');
+  });
+
+  it('comes right after a deciding lynch, with the votes', () => {
+    const state = voteAll(toVote(playNight(started(['werewolf', 'seer', 'villager', 'villager'], ALL_STEPS)), 0), 0);
+    expect(state).toMatchObject({ phase: 'end', winner: 'village', heirFrom: null, mayorId: null });
+    expect(lastOf(state)).toMatchObject({
+      kind: 'lynch',
+      result: { outcome: { type: 'lynched', id: 0, deaths: [0] }, verdict: { die: [0, 1, 2, 3], dieVotes: 5, liveVotes: 0 } },
+    });
+  });
+
+  it('waits for the lovers and the Hunter who follow, by night and by day', () => {
+    const roles: RoleId[] = ['werewolf', 'cupid', 'hunter', 'villager', 'villager', 'villager'];
+    // The bite of 3 kills the lover 2, the Hunter, who takes the last wolf along.
+    const night = playNight(started(roles, ALL_STEPS), { cupid: [2, 3], wolf: 3, hunter: 0 });
+    expect(night).toMatchObject({ phase: 'end', winner: 'village' });
+    expect(lastOf(night)).toEqual({ kind: 'night', deaths: [0, 2, 3] });
+
+    const day = voteAll(toVote(playNight(started(roles, ALL_STEPS), { cupid: [2, 3], hunter: 0 }), 1), 3);
+    expect(day).toMatchObject({ phase: 'end', winner: 'village' });
+    expect(lastOf(day)).toMatchObject({ kind: 'lynch', result: { outcome: { id: 3, deaths: [0, 2, 3] } } });
+  });
+
+  it('can follow a night without a death: a bitten Cursed counts as a wolf at once', () => {
+    const state = playNight(started(['werewolf', 'cursed', 'villager', 'villager']), { wolf: 1 });
+    expect(state).toMatchObject({ phase: 'end', winner: 'wolf' });
+    expect(lastOf(state)).toEqual({ kind: 'night', deaths: [] });
+  });
+
+  it('leaves an undecided game as it was: dawn, last words, successor, day', () => {
+    const state = playNight(toNight(toVote(playNight(started(BASE, ALL_STEPS)), V1)), { wolf: V1 });
+    expect(state).toMatchObject({ phase: 'dawn', queue: [V1], heirFrom: V1, winner: null });
+    expect(next(state).phase).toBe('lastWords');
+    expect(next(next(state)).phase).toBe('successor');
+  });
+
+  it('comes with the next tap in a game that an older version stored at the dawn or the result', () => {
+    const night = playNight(toNight(playNight(started(['werewolf', 'seer', 'villager', 'villager']), { wolf: 2 })), { wolf: 3 });
+    const atDawn: GameState = { ...night, phase: 'dawn', winner: null, log: night.log.slice(0, -1) };
+    expect(next(atDawn)).toEqual(night);
+    const lynched = voteAll(toVote(playNight(started(['werewolf', 'seer', 'villager', 'villager'])), 1), 0);
+    const atResult: GameState = { ...lynched, phase: 'result', winner: null, log: lynched.log.slice(0, -1) };
+    expect(next(atResult)).toEqual(lynched);
   });
 });
 
@@ -754,7 +814,7 @@ describe('GĐ-6 Fool and Tanner', () => {
   });
 
   it('with "win" the lynched Fool wins at once', () => {
-    const state = next(voteAll(toVote(playNight(started(FOOL_DECK, { fool: 'win' })), 0), 1));
+    const state = voteAll(toVote(playNight(started(FOOL_DECK, { fool: 'win' })), 0), 1);
     expect(state).toMatchObject({ phase: 'end', winner: 'fool' });
   });
 
@@ -764,8 +824,7 @@ describe('GĐ-6 Fool and Tanner', () => {
 
   it('the lynched Tanner wins at once, before anybody else', () => {
     const voted = voteAll(toVote(playNight(started(TANNER_DECK)), 0), 1);
-    expect(publicView(voted).result?.outcome).toEqual({ type: 'lynched', id: 1, deaths: [1] });
-    expect(next(voted)).toMatchObject({ phase: 'end', winner: 'tanner' });
+    expect(voted).toMatchObject({ phase: 'end', winner: 'tanner', result: { outcome: { type: 'lynched', id: 1, deaths: [1] } } });
   });
 
   it('with "side" the Tanner is a side winner and the game goes on', () => {
@@ -885,13 +944,19 @@ describe('GĐ-9 day votes', () => {
     expect(errorOf(voted, { type: 'ballot', actorId: V2, target: V1 })).toBe('alreadySubmitted');
   });
 
-  it('forbids lovers to lynch each other, but not to elect each other (D2)', () => {
+  it('counts a vote to lynch the own lover as blank, but lets lovers elect each other (D2)', () => {
     const roles: RoleId[] = ['werewolf', 'cupid', 'villager', 'villager', 'villager'];
     const state = next(playNight(started(roles), { cupid: [2, 3] }));
     const ballot: Action = { type: 'ballot', actorId: 2, target: 3 };
     expect(errorOf(state, ballot)).toBeNull();
     const vote = toVote(voteAll(state, 0), 0);
-    expect(errorOf(vote, ballot)).toBe('loverVote');
+    // Taken like any other: the voter's own screen still shows the name.
+    expect(must(vote, ballot).poll!.ballots).toEqual([{ by: 2, to: 3 }]);
+    const closed = voteAll(vote, (voter) => (voter === 2 ? 3 : null));
+    expect(closed.result).toMatchObject({ totals: [], outcome: { type: 'nobody', reason: 'blank' } });
+    expect(closed.poll!.ballots).toContainEqual({ by: 2, to: null });
+    // The others can still bring that player to the gallows.
+    expect(voteAll(vote, 3).trial).toMatchObject({ id: 3, totals: [{ id: 3, votes: 5 }] });
     expect(privateView(vote, 2)).toMatchObject({ options: expect.arrayContaining([{ id: 3, isLover: true }]) });
   });
 
@@ -1600,12 +1665,87 @@ describe('Diseased', () => {
     expect(bitesTonight(toNight(playNight(state)))).toBe(1);
   });
 
+  it('leaves one bite of the double with "cubOnly", for that night only', () => {
+    const cubOnly = (moves: Moves) => toNight(playNight(started(DECK, { diseasedCub: 'cubOnly' }), moves));
+    const state = cubOnly({ wolf: SICK, poison: CUB });
+    expect(state).toMatchObject({ biteLimit: 1, cubLost: true });
+    expect(taskOf(state, WOLF)).toMatchObject({ limit: 1, cubLost: true });
+    expect(secretKeys(state)).toContain('wolvesCubLost');
+    expect(secretKeys(state)).not.toContain('wolvesBlocked');
+    const later = playNight(state, { wolf: A });
+    expect(deadIds(later)).toEqual([CUB, SICK, A]);
+    expect(toNight(later)).toMatchObject({ biteLimit: 1, cubLost: false });
+    // One of the two alone is as before.
+    expect(cubOnly({ wolf: SICK })).toMatchObject({ biteLimit: 0, cubLost: false });
+    expect(cubOnly({ poison: CUB })).toMatchObject({ biteLimit: 2, cubLost: false });
+  });
+
+  it.each([['block', 0], ['cubOnly', 1]] as const)('counts a Wolf Cub hanged on the next day too, with "%s"', (diseasedCub, limit) => {
+    const day = toVote(playNight(started(DECK, { diseasedCub }), { wolf: SICK }), A);
+    expect(settle(voteAll(day, CUB))).toMatchObject({ phase: 'night', night: 2, biteLimit: limit, cubLost: limit === 1 });
+  });
+
   it('is bitten together with a lover in a double night and still blocks the next one', () => {
     const roles: RoleId[] = [...DECK, 'cupid', 'villager'];
     const start = toNight(playNight(started(roles), { cupid: [SICK, A], poison: CUB }));
     expect(bitesTonight(toNight(playNight(start, { bites: [A, SICK] })))).toBe(0);
     // Only following the lover is no bite.
     expect(bitesTonight(toNight(playNight(start, { bites: [A, B] })))).toBe(1);
+  });
+});
+
+describe('a pack that may bite wolves', () => {
+  const DECK: RoleId[] = ['werewolf', 'wolfCub', 'guard', 'witch', ...Array<RoleId>(6).fill('villager')];
+  const [WOLF, CUB, KEEPER, BREWER, A, B] = [0, 1, 2, 3, 4, 5];
+  const rules = { wolfBiteWolf: true };
+  const votes = (...list: [PlayerId[], boolean][]): PackVote[] => list.map(([targets, confirmed], by) => ({ by, targets, confirmed }));
+  const never = () => {
+    throw new Error('no draw');
+  };
+
+  it('may choose a mate or itself, only with the rule', () => {
+    const targets = (patch: Partial<HouseRules>) => taskOf(toRound(started(DECK, patch), 'main'), WOLF);
+    expect(targets(rules)).toMatchObject({ targets: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] });
+    expect(targets({})).toMatchObject({ targets: [2, 3, 4, 5, 6, 7, 8, 9] });
+  });
+
+  it('kills the wolf like anybody: Guard and Witch help, and the Wolf Cub gives two bites', () => {
+    const bitten = playNight(started(DECK, rules), { wolf: CUB });
+    expect([deadIds(bitten), causeOf(bitten, CUB)]).toEqual([[CUB], 'wolf']);
+    expect(bitesTonight(toNight(bitten))).toBe(2);
+    expect(deadIds(playNight(started(DECK, rules), { wolf: CUB, guard: CUB }))).toEqual([]);
+    expect(deadIds(playNight(started(DECK, rules), { wolf: CUB, heal: true }))).toEqual([]);
+    expect(taskOf(toRound(started(DECK, rules), 'witch', { wolf: WOLF }), BREWER)).toMatchObject({ victims: [WOLF], healable: [WOLF] });
+  });
+
+  it('settles only when every wolf has confirmed the same', () => {
+    const state = started(DECK, rules);
+    expect(packSettled(state, votes([[A], true], [[A], true]))).toBe(true);
+    expect(packSettled(state, votes([[A], true], [[A], false]))).toBe(false);
+    expect(packSettled(state, votes([[A], true], [[B], true]))).toBe(false);
+    expect(packSettled(state, votes([[], true], [[], true]))).toBe(true);
+    expect(packSettled(started(DECK, { wolfMustBite: true }), votes([[], true], [[], true]))).toBe(false);
+    expect(packSettled({ ...state, biteLimit: 0 }, votes([[], false], [[], true]))).toBe(true);
+    expect(packSettled(state, [])).toBe(true);
+  });
+
+  it('bites a wolf only with every confirmation, else the next name', () => {
+    const state = started(DECK, rules);
+    expect(settleBites(state, votes([[CUB], true], [[CUB], true]), 'none', never)).toEqual([CUB]);
+    expect(settleBites(state, votes([[CUB], true], [[CUB], false]), 'none', never)).toEqual([]);
+    expect(settleBites(state, votes([[CUB], true], [[A], false]), 'none', never)).toEqual([A]);
+    // Two bites: the shared wolf counts beside a name that only one has.
+    const two: GameState = { ...state, biteLimit: 2 };
+    expect(settleBites(two, votes([[WOLF, A], true], [[WOLF], true]), 'none', never)).toEqual([WOLF, A]);
+  });
+
+  it('that must bite draws a living player who is no wolf when nobody was picked, one also in a double night', () => {
+    const state: GameState = { ...started(DECK, { ...rules, wolfMustBite: true }), biteLimit: 2 };
+    state.players[KEEPER]!.alive = false;
+    const none = votes([[], true], [[CUB], true]);
+    expect(settleBites(state, none, 'none', () => 0)).toEqual([BREWER]);
+    expect(settleBites(state, none, 'none', () => 0.999)).toEqual([9]);
+    expect(settleBites({ ...state, biteLimit: 0 }, none, 'none', never)).toEqual([]);
   });
 });
 

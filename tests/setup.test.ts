@@ -167,6 +167,9 @@ describe('house rules and timers', () => {
       elderArmour: 1,
       hunterAlwaysShoots: true,
       wolfWin: 'parity',
+      wolfBiteWolf: false,
+      wolfMustBite: false,
+      diseasedCub: 'block',
     });
     expect(defaultTimers()).toEqual({ night: 30, discussion: 180, vote: 60, fakeWait: 3 });
   });

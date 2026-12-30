@@ -123,7 +123,7 @@ describe('one bot move', () => {
   });
 
   it.each([0, 1, 2] as const)('bites at most %i different players', (limit) => {
-    const task: NightTask = { kind: 'wolf', targets: [3, 4, 5], pack: [], current: [], limit, isNew: false };
+    const task: NightTask = { kind: 'wolf', targets: [3, 4, 5], pack: [], current: [], limit, cubLost: false, isNew: false };
     const bites = choices(task).map((choice) => (choice.kind === 'wolf' ? choice.targets : []));
     expect(Math.max(...bites.map((targets) => targets.length))).toBe(limit);
     for (const targets of bites) expect(new Set(targets).size).toBe(targets.length);
@@ -184,14 +184,17 @@ describe('bot wolves', () => {
   const act = (code: string, action: SeatAction) => errorOf(HOST, { op: 'act', code, step: viewOf(code).step, action });
   const wolf = (targets: number[]): SeatAction => ({ type: 'night', choice: { kind: 'wolf', targets } });
 
-  it('wait for a person in the pack, copy the pick and confirm with it', async () => {
+  it('wait for a person in the pack, copy the pick and confirm with the person', async () => {
     const code = await dealt(['werewolf', 'werewolf', 'wolfCub']);
     expect(roomOf(code).wolfPicks).toEqual({});
     expect(Object.keys(roomOf(code).drafts)).toEqual(['3', '4', '5', '6', '7']);
     expect(await act(code, { type: 'wolfPick', targets: [4] })).toBeNull();
     expect(roomOf(code).wolfPicks).toEqual({ 0: [4], 1: [4], 2: [4] });
-    expect(seatOf(code).packVotes!.map(({ by, confirmed }) => [by, confirmed])).toEqual([[0, false], [1, true], [2, true]]);
+    expect(seatOf(code).packVotes!.map(({ by, confirmed }) => [by, confirmed])).toEqual([[0, false], [1, false], [2, false]]);
+    expect(await act(code, wolf([4]))).toBeNull();
+    expect(seatOf(code).packVotes!.map(({ confirmed }) => confirmed)).toEqual([true, true, true]);
     expect(await act(code, { type: 'wolfPick', targets: [5] })).toBeNull();
+    expect(seatOf(code).packVotes!.map(({ confirmed }) => confirmed)).toEqual([false, false, false]);
     expect(roomOf(code).wolfPicks).toEqual({ 0: [5], 1: [5], 2: [5] });
     expect(await act(code, { type: 'wolfPick', targets: null })).toBeNull();
     expect(roomOf(code).wolfPicks).toEqual({});
@@ -201,6 +204,48 @@ describe('bot wolves', () => {
     clock = viewOf(code).deadline! + GRACE_MS + 1;
     expect(await errorOf(HOST, { op: 'tick', code, step: viewOf(code).step })).toBeNull();
     expect(viewOf(code).game!.announcement!.deaths).toEqual([6]);
+  });
+
+  it('agree to bite a wolf or refuse, once for the whole step', async () => {
+    const rules = { wolfBiteWolf: true };
+    const outcomes = new Set<string>();
+    for (let game = 0; game < 40; game++) {
+      const code = await dealt(['werewolf', 'werewolf', 'wolfCub'], rules);
+      expect(await act(code, { type: 'wolfPick', targets: [4] })).toBeNull();
+      const target = game % 3;
+      expect(await act(code, wolf([target]))).toBeNull();
+      const { wolfPicks, botVotes, drafts } = roomOf(code);
+      const agreed = [1, 2].filter((bot) => botVotes[`${bot}:${target}`]);
+      // Who refuses stays with the last other name, and does not confirm.
+      for (const bot of [1, 2]) {
+        expect(wolfPicks[bot]).toEqual(agreed.includes(bot) ? [target] : [4]);
+        expect(drafts[bot] !== undefined).toBe(agreed.includes(bot));
+      }
+      for (const again of [[5], [target]]) expect(await act(code, wolf(again))).toBeNull();
+      expect(roomOf(code).botVotes).toEqual(botVotes);
+      expect(store.node(code)!.public + store.node(code)!.secrets[HOST]).not.toContain('botVotes');
+      clock = viewOf(code).deadline! + GRACE_MS + 1;
+      expect(await errorOf(HOST, { op: 'tick', code, step: viewOf(code).step })).toBeNull();
+      expect(viewOf(code).game!.announcement!.deaths).toEqual([agreed.length === 2 ? target : 5]);
+      expect(roomOf(code).botVotes).toEqual({});
+      outcomes.add(String(agreed.length));
+    }
+    expect([...outcomes].sort()).toEqual(['0', '1', '2']);
+  });
+
+  it('without a person never bite a wolf, and always bite somebody when they must', async () => {
+    let quiet = 0;
+    for (let game = 0; game < 60; game++) {
+      const wolfMustBite = game % 2 === 0;
+      const { drafts } = roomOf(await dealt(['villager', 'werewolf', 'wolfCub', 'werewolf'], { wolfBiteWolf: true, wolfMustBite }));
+      const draft = drafts[1];
+      if (draft?.type !== 'night' || draft.choice.kind !== 'wolf') throw new Error('no bite');
+      const { targets } = draft.choice;
+      for (const id of [1, 2, 3]) expect(targets).not.toContain(id);
+      if (wolfMustBite) expect(targets).toHaveLength(1);
+      else if (targets.length === 0) quiet += 1;
+    }
+    expect(quiet).toBeGreaterThan(0);
   });
 
   it('without a person agree on one choice', async () => {

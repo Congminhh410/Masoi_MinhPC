@@ -3,6 +3,7 @@ import { ROLES } from '../../engine';
 import type { NightChoice, NightTask, PlayerId } from '../../engine';
 import { SeatAvatar } from '../Avatar';
 import { HoldToReveal } from '../components';
+import { witchGuide } from '../roleGuide';
 import { T, TEAM_NAMES } from '../text';
 import { Fit } from './Fit';
 import { gameOf, isPractice } from './OnlineGame';
@@ -22,8 +23,11 @@ interface NightCardProps extends Pick<GameProps, 'room' | 'seat' | 'check'> {
   taps: Taps;
   reading: TurnReading;
   confirmed: boolean;
+  changing: boolean;
   /** The choice that the server has. */
   stored: NightChoice | undefined;
+  /** A mate took back the confirmations of the pack. */
+  packChanged: boolean;
 }
 
 /** Role and everything private of a night step, only while held. The back must be the same for every role. */
@@ -55,6 +59,7 @@ export function NightCard(props: NightCardProps) {
 
 function Front(props: NightCardProps) {
   const { room, seat, task } = props;
+  const oldChoice = oldChoiceText(props);
   const role = seat.role!;
   const { name, team } = ROLES[role];
   return (
@@ -79,6 +84,7 @@ function Front(props: NightCardProps) {
           </span>
         </span>
         <Body {...props} />
+        {oldChoice && task.kind !== 'wolf' && <span className="nc-note">{oldChoice}</span>}
       </Fit>
       <span className="nc-strip">
         <Icon name="touch" />
@@ -87,20 +93,44 @@ function Front(props: NightCardProps) {
   );
 }
 
-function Body({ room, seat, check, task, taps, reading, confirmed, stored }: NightCardProps) {
+/** Whether the confirmed choice still counts while the player changes it. */
+function oldChoiceText({ confirmed, changing, stored, packChanged }: NightCardProps): string | null {
+  return changing && !confirmed && !packChanged ? text.oldChoice[stored ? 'kept' : 'lost'] : null;
+}
+
+function Alert({ kind = '', children }: { kind?: '' | 'bad'; children: ReactNode }) {
+  return (
+    <span className={`nc-alert ${kind}`.trim()}>
+      <Icon name="warn" />
+      {children}
+    </span>
+  );
+}
+
+function Body(props: NightCardProps) {
+  const { room, seat, check, task, taps, reading, confirmed, stored, packChanged } = props;
   // Nobody was chosen on purpose, or it is too late to choose.
   const isNobody = confirmed || taps.none;
-  const { players, nightRound } = gameOf(room);
+  const { players, nightRound, roles, rules } = gameOf(room);
   const name = (id: PlayerId) => players[id]!.name;
   // The stored choice may differ from the taps: a missing one was drawn.
   const choice = confirmed && stored ? stored : reading.choice;
   const ignored = reading.ignored.length > 0 && (
     <span className="nc-note warn">{text.ignored(reading.ignored.map(name).join(', '))}</span>
   );
+  const problem = reading.problem && <Alert>{text.problems[reading.problem]}</Alert>;
 
   switch (task.kind) {
     case 'idle':
       if (check) return <CheckResult check={check} name={name} note={text.lastCheck} />;
+      if (nightRound!.kind === 'main' && (seat.potions?.heal || seat.potions?.poison)) {
+        return (
+          <>
+            <Big icon="moon" title={text.idle} hint={text.idleName} />
+            <span className="nc-note guide">{text.witchWait}</span>
+          </>
+        );
+      }
       return <Big icon="moon" title={text.idle} hint={nightRound!.kind === 'thief' ? text.idleSpare : text.idleName} />;
 
     case 'thief': {
@@ -142,6 +172,7 @@ function Body({ room, seat, check, task, taps, reading, confirmed, stored }: Nig
       const none = isNobody ? text.guardNone : text.guard;
       return (
         <>
+          {problem}
           <Big slot icon="shield" face={target} title={target === null ? none : name(target)} hint={text.guardHint} />
           {task.lastGuarded !== null && (
             <Row label={text.lastNight}>
@@ -158,6 +189,7 @@ function Body({ room, seat, check, task, taps, reading, confirmed, stored }: Nig
       const none = isNobody ? text.hunterNone : text.hunter;
       return (
         <>
+          {problem}
           <Big slot icon="target" face={target} title={target === null ? none : name(target)} hint={text.hunterHint} />
           {ignored}
         </>
@@ -170,6 +202,7 @@ function Body({ room, seat, check, task, taps, reading, confirmed, stored }: Nig
       const none = isNobody ? text.seerNone : text.seer;
       return (
         <>
+          {problem}
           <Big
             slot
             icon="eye"
@@ -202,29 +235,54 @@ function Body({ room, seat, check, task, taps, reading, confirmed, stored }: Nig
 
       const mine = choice?.kind === 'wolf' ? choice.targets : null;
       const slot = (title: string, face?: PlayerId) => <Big slot icon="target" face={face} title={title} hint={text.wolfHint} />;
+      const me = seat.seat!;
+      const isWolf = (id: PlayerId | null) => id === me || (id !== null && task.pack.includes(id));
+      const isMissing = rules.wolfMustBite && !mine?.length;
+      const isSelfBite = mine?.includes(me) ?? false;
+      const oldChoice = oldChoiceText(props);
+      const news = (
+        <>
+          {isSelfBite && <Alert kind="bad">{text.selfBite}</Alert>}
+          {packChanged && <Alert>{text.packChanged}</Alert>}
+          {task.cubLost && <span className="nc-note warn">{text.cubLost}</span>}
+          {isMissing && <span className="nc-note warn">{text.mustBite}</span>}
+        </>
+      );
       if (mates.length === 0) {
         const names = mine && (mine.map(name).join(', ') || text.wolfNone);
         return (
           <>
+            {news}
             {slot(names ?? text.wolf[task.limit]!, mine?.[0])}
+            {oldChoice && <span className="nc-note">{oldChoice}</span>}
             {ignored}
           </>
         );
       }
 
-      const me = seat.seat!;
       const board = readPack(seat.packVotes ?? [], mates, me, mine, task.limit);
-      const { rows, tied, waiting, agreed, sure } = board;
+      const { rows, tied, waiting, sure } = board;
+      const agreed = board.agreed && !isMissing;
       const practice = isPractice(room) ? packState(board, mine) : null;
+      // One text: a line each would shrink the card until it cannot be read.
+      const isSplitNote = isSelfBite && !agreed && !practice && !packChanged;
+      const notes = [
+        isSplitNote && rows.length > 0 && `${text.disagree}.`,
+        oldChoice,
+        rows.some(({ target }) => isWolf(target)) && text.wholePack,
+        tied.length > 0 && `${text.tie[rules.wolfMustBite ? 'random' : room.settings.wolfTie]}.`,
+        rows.length > 0 && (sure > 0 ? text.wolvesSure(sure, mates.length + 1) : !oldChoice && !packChanged && text.wolfChange),
+      ].filter(Boolean);
       return (
         <>
+          {news}
           {rows.length > 0 && practice && (
             <span className={`nc-alert ${practice === 'empty' ? 'wait' : practice}`}>
               <Icon name={PACK_ICONS[practice]} />
               {T.practice.packCard[practice]}
             </span>
           )}
-          {rows.length > 0 && !practice && (
+          {rows.length > 0 && !practice && !isSplitNote && (agreed || !packChanged) && (
             <span className={agreed ? 'nc-alert ok' : 'nc-alert'}>
               <Icon name={agreed ? 'check' : 'warn'} />
               {agreed ? text.agreed : text.disagree}
@@ -238,6 +296,7 @@ function Body({ room, seat, check, task, taps, reading, confirmed, stored }: Nig
                   <b>
                     {target === null ? <Icon name="skip" /> : <SeatAvatar seat={target} />}
                     {target === null ? text.wolfNone : name(target)}
+                    {isWolf(target) && <span className="nc-chip bad">{text.wolfTag}</span>}
                   </b>
                   <span className="nc-voters">
                     {voters.map(({ by, confirmed: isSure }) => (
@@ -252,35 +311,30 @@ function Body({ room, seat, check, task, taps, reading, confirmed, stored }: Nig
           )}
           {rows.length > 0 && mine === null && !practice && <Chip kind="empty">{text.meWaiting}</Chip>}
           {waiting.length > 0 && <Row label={text.waiting}>{mateChips(waiting, 'empty')}</Row>}
-          {tied.length > 0 && <span className="nc-note">{text.tie[room.settings.wolfTie]}</span>}
-          {rows.length > 0 && <span className="nc-note">{sure > 0 ? text.wolvesSure(sure, mates.length + 1) : text.wolfChange}</span>}
+          {notes.length > 0 && <span className="nc-note">{notes.join(' ')}</span>}
           {ignored}
         </>
       );
     }
 
     case 'witch': {
-      const { victims, victimHidden, healable, healLeft, poisonLeft, bothAllowed } = task;
+      const { victims, victimHidden, healable, healLeft, poisonLeft } = task;
+      const guide = witchGuide({ heal: healLeft, poison: poisonLeft }, rules, roles);
       const { heal, poison } = choice?.kind === 'witch' ? choice : { heal: null, poison: null };
       let poisonHint = text.unused;
       if (!confirmed && taps.star) poisonHint = text.tapName;
       else if (!confirmed && taps.picks.length > 0) poisonHint = text.needsStar;
-      const notes = [
-        healLeft && victims.includes(seat.seat!) && !healable.includes(seat.seat!) && text.noSelfHeal,
-        healLeft && poisonLeft && !bothAllowed && text.onePotion,
-      ].filter(Boolean);
+      const isSelfBarred = healLeft && victims.includes(seat.seat!) && !healable.includes(seat.seat!);
       // A button cannot be locked for this, a neighbour would see it: the card says so instead.
       const warnings = [
-        taps.moon > 0 && heal === null && (!healLeft ? text.healUsed : healable.length > 0 ? text.healSkipped : text.healNobody),
+        taps.moon > 0 && heal === null && !reading.problem && (!healLeft ? text.healUsed : healable.length > 0 ? text.healSkipped : text.healNobody),
         taps.star && !poisonLeft && text.poisonUsed,
       ].filter(Boolean);
       return (
         <>
+          {problem}
           {warnings.map((warning) => (
-            <span key={String(warning)} className="nc-alert">
-              <Icon name="warn" />
-              {warning}
-            </span>
+            <Alert key={String(warning)}>{warning}</Alert>
           ))}
           <Row label={text.victims}>
             {victims.map((id) => (
@@ -308,7 +362,8 @@ function Body({ room, seat, check, task, taps, reading, confirmed, stored }: Nig
               hint={poisonHint}
             />
           </span>
-          {notes.length > 0 && <span className="nc-note">{notes.join(' · ')}</span>}
+          {isSelfBarred && <span className="nc-note">{text.noSelfHeal}</span>}
+          {guide && <span className="nc-note guide">{guide}</span>}
           {taps.star && poisonLeft && ignored}
         </>
       );

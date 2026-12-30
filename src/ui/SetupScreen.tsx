@@ -122,7 +122,14 @@ export function SetupScreen({ draft, restarted, onChange, onStart, onBack, pract
       {step === 0 && <PlayersStep draft={draft} onChange={onChange} />}
       {step === 1 && practice?.options}
       {step === 1 && <RolesStep draft={draft} playerCount={draft.names.length} counts={config.counts} onChange={onChange} />}
-      {step === 2 && <RulesStep draft={draft} hiddenTimer={practice ? 'fakeWait' : 'vote'} onChange={onChange} />}
+      {step === 2 && (
+        <RulesStep
+          draft={draft}
+          hiddenTimer={practice ? 'fakeWait' : 'vote'}
+          onChange={onChange}
+          extra={practice && <WolfRules rules={draft.rules} onChange={(rules) => onChange({ ...draft, rules })} />}
+        />
+      )}
     </Shell>
   );
 }
@@ -287,6 +294,60 @@ export function RolesStep({ draft, playerCount, counts, onChange }: RolesStepPro
 type BooleanRule = { [K in keyof HouseRules]: HouseRules[K] extends boolean ? K : never }[keyof HouseRules];
 type ChoiceRule = Exclude<keyof HouseRules, BooleanRule>;
 
+interface RuleFieldsProps {
+  rules: HouseRules;
+  onChange(rules: HouseRules): void;
+}
+
+function RuleToggle({ rules, onChange, name, hint }: RuleFieldsProps & { name: BooleanRule; hint?: string }) {
+  return (
+    <>
+      <label className="switch">
+        <input type="checkbox" checked={rules[name]} onChange={(event) => onChange({ ...rules, [name]: event.target.checked })} />
+        {text[name]}
+      </label>
+      {hint && <p className="muted">{hint}</p>}
+    </>
+  );
+}
+
+interface RuleChoiceProps<K extends ChoiceRule> extends RuleFieldsProps {
+  name: K;
+  options: Record<HouseRules[K], string>;
+}
+
+function RuleChoice<K extends ChoiceRule>({ rules, onChange, name, options }: RuleChoiceProps<K>) {
+  return (
+    <label>
+      {text[name]}
+      <select
+        value={rules[name]}
+        onChange={({ target }) => onChange({ ...rules, [name]: name === 'elderArmour' ? Number(target.value) : target.value })}
+      >
+        {Object.entries<string>(options).map(([value, label]) => (
+          <option key={value} value={value}>
+            {label}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+/** Only for wolves with a device each, so never on a shared one. */
+export function WolfRules({ rules, onChange, children }: RuleFieldsProps & { children?: ReactNode }) {
+  const fields = { rules, onChange };
+  return (
+    <div className="card">
+      <h2>{text.wolves}</h2>
+      <RuleToggle {...fields} name="wolfBiteWolf" hint={text.wolfBiteWolfHint} />
+      <RuleToggle {...fields} name="wolfMustBite" hint={text.wolfMustBiteHint} />
+      {children}
+      <RuleChoice {...fields} name="diseasedCub" options={text.diseasedCubOptions} />
+    </div>
+  );
+}
+
 interface RulesStepProps extends StepProps {
   /** Cards shown before the common ones. */
   extra?: ReactNode;
@@ -296,31 +357,10 @@ interface RulesStepProps extends StepProps {
 
 export function RulesStep({ draft, onChange, extra, hiddenTimer }: RulesStepProps) {
   const { rules, timers } = draft;
-  const setRule = (patch: Partial<HouseRules>) => onChange({ ...draft, rules: { ...rules, ...patch } });
-
-  const toggle = (key: BooleanRule, hint?: string) => (
-    <>
-      <label className="switch">
-        <input type="checkbox" checked={rules[key]} onChange={(event) => setRule({ [key]: event.target.checked })} />
-        {text[key]}
-      </label>
-      {hint && <p className="muted">{hint}</p>}
-    </>
-  );
-  const choice = <K extends ChoiceRule>(key: K, options: Record<HouseRules[K], string>) => (
-    <label>
-      {text[key]}
-      <select
-        value={rules[key]}
-        onChange={({ target }) => setRule({ [key]: key === 'elderArmour' ? Number(target.value) : target.value })}
-      >
-        {Object.entries<string>(options).map(([value, label]) => (
-          <option key={value} value={value}>
-            {label}
-          </option>
-        ))}
-      </select>
-    </label>
+  const fields = { rules, onChange: (next: HouseRules) => onChange({ ...draft, rules: next }) };
+  const toggle = (name: BooleanRule, hint?: string) => <RuleToggle {...fields} name={name} hint={hint} />;
+  const choice = <K extends ChoiceRule>(name: K, options: Record<HouseRules[K], string>) => (
+    <RuleChoice {...fields} name={name} options={options} />
   );
   /** `unit` is the number of seconds in one displayed unit. */
   const slider = (key: keyof Timers, step: number, unit: 1 | 60 = 1) => (

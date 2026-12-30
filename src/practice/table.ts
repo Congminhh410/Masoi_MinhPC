@@ -7,8 +7,9 @@ import type { ClientReply } from '../online/client';
 import { NIGHT_MIN_MAX_MS } from '../online/protocol';
 import type { ApiError, RoomRequest, SeatAction } from '../online/protocol';
 import { dealFor, drawSeed, playScript, seededBy } from './situations';
-import type { Deal, SituationId } from './situations';
+import type { Deal, Script, SituationId } from './situations';
 import { USER, answerHeir, answerNight, answerPoll, forcedBites, syncPack } from './simulate';
+import type { MateAnswer } from './simulate';
 import { isBefore, stepOf } from './steps';
 import type { Step } from './steps';
 
@@ -20,6 +21,8 @@ export interface PracticeOptions {
   votes: 'random' | 'follow' | 'me' | 'tie' | PlayerId;
   /** What the other wolves do while the user is one. */
   mates: 'follow' | 'differ' | 'silent';
+  /** Whether mates who follow the user also bite a wolf. */
+  matesOnWolf: 'random' | 'agree' | 'refuse';
   /** Used in night 1 only. */
   couple: 'random' | 'meVillage' | 'meWolf' | 'withoutMe';
   start: SituationId;
@@ -33,6 +36,7 @@ export const defaultOptions = (): PracticeOptions => ({
   witch: 'random',
   votes: 'random',
   mates: 'follow',
+  matesOnWolf: 'random',
   couple: 'random',
   start: 'night1',
   startWith: 1,
@@ -178,13 +182,26 @@ const MAX_TRIES = 12;
 /** Far more than one round can have. */
 const MAX_STEPS = 200;
 
+/** The past of a situation is settled, so its wolves may stay hungry whatever the rules say. */
+function prepare(desk: Desk, script: Script): void {
+  const { wolfMustBite } = desk.room.game!.config.rules;
+  const withRule = (value: boolean) => {
+    const game = desk.room.game!;
+    const rules = { ...game.config.rules, wolfMustBite: value };
+    desk.room = { ...desk.room, game: { ...game, config: { ...game.config, rules } } };
+  };
+  withRule(false);
+  playScript(desk, script);
+  withRule(wolfMustBite);
+}
+
 /** Expects a setup without a `practiceProblem`. */
 export function createTable(setup: PracticeSetup, rng: Rng): PracticeTable {
   const deal = dealFor(setup, rng);
   if (!deal) throw new Error('This practice situation cannot be dealt');
   const desk = createDesk(dealtRoom(setup, deal, rng), rng);
   const { script } = deal;
-  if (script) playScript(desk, script);
+  if (script) prepare(desk, script);
 
   let { options } = setup;
   let history = [desk.room];
@@ -192,7 +209,15 @@ export function createTable(setup: PracticeSetup, rng: Rng): PracticeTable {
   let stepSeed = drawSeed(rng);
   let forced: PlayerId[] | null = null;
   const listeners = new Set<() => void>();
-  const sync = () => syncPack(desk, options, forced);
+  /** Drawn once per step, so that asking a mate again does not help. */
+  const answersOnWolf = new Map<string, boolean>();
+  const agrees: MateAnswer = (mate, target) => {
+    if (options.matesOnWolf !== 'random') return options.matesOnWolf === 'agree';
+    const key = `${desk.room.step}:${mate}:${target}`;
+    if (!answersOnWolf.has(key)) answersOnWolf.set(key, rng() < 0.5);
+    return answersOnWolf.get(key)!;
+  };
+  const sync = () => syncPack(desk, options, forced, agrees);
   const changed = () => {
     sync();
     listeners.forEach((listener) => listener());

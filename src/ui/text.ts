@@ -81,7 +81,6 @@ const ERRORS: Record<ActionError, string> = {
   onePotion: 'Mỗi đêm chỉ được dùng 1 bình.',
   selfTarget: 'Không chọn được chính mình.',
   samePlayer: 'Không chọn cùng một người cho cả hai. Hãy chọn lại.',
-  loverVote: 'Không được bỏ phiếu treo người trong Cặp đôi của mình.',
 };
 
 export function errorText(error: ActionError): string {
@@ -104,7 +103,6 @@ const ROOM_ERRORS: Record<RoomError | 'network', string> = {
   staleStep: 'Bước này đã qua. Lựa chọn của bạn không được ghi.',
   tooEarly: 'Chưa sang bước tiếp được. Hãy thử lại sau ít giây.',
   paused: 'Ván đang tạm dừng. Hãy thử lại khi ván chạy tiếp.',
-  packDisagrees: 'Chưa xác nhận được. Giữ thẻ để xem lại.',
   badSetup: 'Thiết lập ván chưa hợp lệ.',
 };
 
@@ -167,6 +165,8 @@ export function formatLog({ key, params }: LogEntry, names: string[]): string {
       return 'Sói con đã chết: đêm nay bầy Sói được cắn 2 người.';
     case 'wolvesBlocked':
       return 'Bầy Sói đã cắn Người bệnh: đêm nay không cắn được ai.';
+    case 'wolvesCubLost':
+      return 'Sói con đã chết, nhưng bầy Sói đã cắn Người bệnh: đêm nay chỉ cắn được 1 người.';
     case 'cursedTurned':
       return `${name(params.id)} (Kẻ bị nguyền) bị cắn và thành Ma sói.`;
     case 'apprenticeRose':
@@ -369,6 +369,13 @@ export const T = {
     elderArmour: 'Giáp Già làng',
     elderArmourOptions: { 1: 'Đỡ 1 lần cắn', 2: 'Đỡ 2 lần cắn' },
     hunterAlwaysShoots: 'Thợ săn kéo theo cả khi chết vì độc / cặp đôi',
+    wolfBiteWolf: 'Sói được cắn Sói',
+    wolfMustBite: 'Sói phải cắn 1 người',
+    wolves: 'Ma sói',
+    wolfBiteWolfHint: 'Cả bầy phải cùng chọn và xác nhận. Ai chọn tên mình ban đêm đều phải bấm Xác nhận 2 lần.',
+    wolfMustBiteHint: 'Ẩn "Không chọn ai" với mọi người ở bước Sói. Bầy chưa chọn ai thì cắn ngẫu nhiên 1 người không phải Sói.',
+    diseasedCub: 'Khi Người bệnh trùng Sói con',
+    diseasedCubOptions: { block: 'Sói không được cắn', cubOnly: 'Chỉ mất chức năng Sói con' },
     wolfWin: 'Sói thắng khi',
     wolfWinOptions: { parity: 'Số Sói ≥ số người còn lại', wipe: 'Hết Dân' },
     timers: 'Thời gian',
@@ -509,7 +516,6 @@ export const T = {
     lynchHint: 'Người nhiều phiếu nhất lên giàn, rồi cả làng chọn sống hay chết. Hòa phiếu thì không ai lên giàn.',
     second: 'Đây là lượt bầu lại.',
     double: 'Bạn là Thị trưởng: phiếu tính 2.',
-    lover: 'Cặp đôi',
     timeout: 'Hết giờ tính là phiếu trắng.',
     confirm: 'Xác nhận phiếu',
     blank: 'Bỏ phiếu trắng',
@@ -580,6 +586,8 @@ export const T = {
 
   end: {
     title: 'Kết thúc',
+    nightDeaths: (names: string) => `Đêm qua: ${names} đã chết.`,
+    nightPeace: 'Đêm qua không ai chết.',
     open: 'Toàn bộ vai được lật. Nhật ký đầy đủ đã mở.',
     sideWin: (names: string) => `${names} (Kẻ chán đời) thắng phụ.`,
     alive: 'Sống sót',
@@ -643,6 +651,7 @@ export const T = {
     ],
     what: 'Làm gì',
     when: 'Khi nào',
+    how: 'Bấm thế nào',
     tip: 'Người mới:',
     mayor: 'Thị trưởng',
     mayorTeam: 'Chức danh, không phải lá bài',
@@ -701,6 +710,8 @@ export const T = {
     notMe: 'Không cắn bạn',
     mates: 'Đồng bọn',
     mateOptions: { follow: 'Theo bạn', differ: 'Chọn khác bạn', silent: 'Chưa chọn' },
+    matesOnWolf: 'Khi bạn chọn cắn Sói, đồng bọn',
+    matesOnWolfOptions: { random: 'Đồng ý hoặc từ chối ngẫu nhiên', agree: 'Luôn đồng ý', refuse: 'Luôn từ chối' },
     guard: 'Bảo vệ',
     guardOptions: { random: 'Ngẫu nhiên', cover: 'Đỡ đúng nạn nhân' },
     witch: 'Phù thủy',
@@ -839,6 +850,7 @@ export const T = {
       wolves: (count: number) => `Còn ${count} Sói`,
       double: (tonight: boolean) => `Sói con đã chết: ${tonight ? 'đêm nay' : 'đêm tới'} cắn 2`,
       blocked: (tonight: boolean) => `${tonight ? 'Đêm nay' : 'Đêm tới'} Sói không cắn được`,
+      cubLost: (tonight: boolean) => `Sói con chết trùng Người bệnh: ${tonight ? 'đêm nay' : 'đêm tới'} chỉ cắn 1`,
     },
 
     god: 'Nhìn xuyên bài',
@@ -952,7 +964,6 @@ export const T = {
       missing: (count: number) => `Cần từ ${MIN_PLAYERS} người. Còn thiếu ${count}.`,
       start: 'Bắt đầu ván',
       starting: 'Đang chia vai…',
-      wolves: 'Ma sói',
       wolfTie: 'Khi phiếu cắn bị hòa',
       wolfTieOptions: { random: 'Ngẫu nhiên trong nhóm hòa', none: 'Không cắn ai' } satisfies Record<WolfTie, string>,
       room: 'Phòng',
@@ -970,6 +981,9 @@ export const T = {
           tie === 'random' ? 'cắn ngẫu nhiên trong nhóm hòa' : 'không cắn ai'
         }.`,
       withMayor: 'Có Thị trưởng.',
+      withWolfBite: 'Sói được cắn Sói khi cả bầy cùng xác nhận.',
+      withMustBite: 'Sói phải cắn 1 người.',
+      withCubOnly: 'Người bệnh trùng Sói con: Sói vẫn cắn được 1 người.',
       withWait: 'Đêm không đếm ngược, đợi mọi người chọn xong.',
     },
 
@@ -984,12 +998,14 @@ export const T = {
       card: (name: string) => `Lá bài của ${name}`,
       lover: (name: string) => `Cặp đôi với ${name}.`,
       loverTrial: 'Người trên giàn là Cặp đôi của bạn: chọn gì cũng tính là Không vote.',
+      loverBallot: 'Phiếu treo người này tính là Không vote.',
       potions: (heal: boolean, poison: boolean) =>
         `Bình cứu: ${heal ? 'còn' : 'đã dùng'} · Bình độc: ${poison ? 'còn' : 'đã dùng'}.`,
       lastCheck: (name: string, isWolf: boolean) => `Đêm qua soi: ${name} ${isWolf ? 'LÀ MA SÓI' : 'không phải Sói'}.`,
       confirm: 'Xác nhận',
       change: 'Đổi lựa chọn',
-      stillCounts: 'Chưa xác nhận lại thì lựa chọn cũ vẫn được tính.',
+      /** For every role alike. What counts may depend on the pack, so only the card tells it. */
+      confirmAgain: 'Nhớ bấm Xác nhận lại. Giữ lá bài để xem lựa chọn nào đang tính.',
       sent: 'Đã ghi nhận. Chờ hết giờ để sang bước tiếp.',
       paused: '❚❚ Đang tạm dừng',
       pausedHost: 'Mọi máy đang đứng yên. Bấm "Chạy tiếp" để chơi tiếp.',
@@ -1035,9 +1051,9 @@ export const T = {
     night: {
       title: (night: number, step: string) => `Đêm ${night} · ${step}`,
       /** Must not tell who has finished. */
-      sent: 'Đã ghi nhận. Chờ hết giờ hoặc chủ phòng bấm "Tiếp tục".',
+      sent: 'Đã ghi nhận. Giữ lá bài để kiểm tra. Chờ hết giờ hoặc chủ phòng bấm "Tiếp tục".',
       allSent: 'Mọi người đã xác nhận.',
-      sentWaiting: 'Đã ghi nhận. Chờ mọi người chọn xong.',
+      sentWaiting: 'Đã ghi nhận. Giữ lá bài để kiểm tra. Chờ mọi người chọn xong.',
       noClock: 'Đợi mọi người chọn xong, không đếm ngược.',
       steps: {
         thief: 'Bước Ăn trộm',
@@ -1048,11 +1064,8 @@ export const T = {
       moon: '① Trăng',
       star: '② Sao',
       none: 'Không chọn ai',
-      /** Why a choice was not sent. Must not name a role. */
-      refused: {
-        self: 'Không chọn được chính mình. Hãy chọn người khác.',
-        repeat: 'Người này đã được chọn đêm trước. Hãy chọn người khác.',
-      },
+      /** For every role, when a wolf may bite itself. */
+      ownName: 'Bạn đang chọn tên mình. Bấm lần nữa để xác nhận.',
       spare: (index: number) => `Lá ${index + 1}`,
       /** The held card. Everything here is seen by its owner only, except `hold`. */
       card: {
@@ -1060,9 +1073,22 @@ export const T = {
         isNew: 'Vai mới',
         lover: 'Cặp đôi với',
         ignored: (names: string) => `${names}: không tính`,
+        /** While the player changes a confirmed choice. */
+        oldChoice: {
+          kept: 'Chưa xác nhận lại: lựa chọn cũ vẫn được tính.',
+          lost: 'Xác nhận cũ không còn tính, hãy xác nhận lại.',
+        },
+        /** Why the choice is "nobody". Only here: outside it looks accepted, like every other. */
+        problems: {
+          self: 'Không chọn được chính mình: tính là không chọn ai. Hãy chọn người khác.',
+          repeat: 'Đêm trước đã che người này: tính là không che ai. Hãy chọn người khác.',
+          samePlayer: 'Cứu và độc cùng một người: không dùng bình nào. Hãy chọn lại.',
+        },
         idle: 'Đêm yên tĩnh',
         idleName: 'Chạm 1 tên cho giống mọi người',
         idleSpare: 'Chạm 1 lá cho giống mọi người',
+        /** For a living Witch with a potion, while the wolves choose. */
+        witchWait: 'Chờ Sói chọn xong, lượt của bạn ở bước kế tiếp. Giờ chạm 1 tên rồi Xác nhận cho giống mọi người.',
         lastCheck: 'Đêm nay bạn đã soi',
         thiefKeep: 'Không chọn: giữ nguyên, tính như Dân',
         thiefForced: 'Bắt buộc đổi: không chọn thì bốc ngẫu nhiên',
@@ -1088,6 +1114,12 @@ export const T = {
         wolfHint: 'Chạm tên bên dưới',
         wolfNone: 'Không giết ai',
         wolfChange: 'Chạm tên bên dưới để đổi.',
+        wolfTag: 'Sói',
+        selfBite: 'Bạn đang chọn cắn CHÍNH MÌNH',
+        wholePack: 'Cắn Sói: cả bầy phải cùng xác nhận.',
+        mustBite: 'Đêm nay phải cắn 1 người. Cả bầy không chọn thì app chọn ngẫu nhiên.',
+        packChanged: 'Bầy vừa đổi lựa chọn, hãy xác nhận lại',
+        cubLost: 'Sói con đã chết, nhưng bầy đã cắn Người bệnh: đêm nay chỉ cắn được 1 người.',
         wolvesSure: (count: number, total: number) => `Đã xác nhận ${count}/${total} Sói.`,
         me: 'Bạn',
         waiting: 'Chưa chọn',
@@ -1105,7 +1137,6 @@ export const T = {
         nextVictim: 'bấm để đổi người',
         needsStar: 'Bật Sao để tính',
         noSelfHeal: 'Không được tự cứu',
-        onePotion: 'Mỗi đêm 1 bình',
         /** Warnings: the lit symbol will do nothing. */
         healUsed: 'Bình cứu đã dùng: Trăng không cứu ai.',
         poisonUsed: 'Bình độc đã dùng: Sao không tính.',

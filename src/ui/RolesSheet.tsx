@@ -2,10 +2,11 @@ import { useState } from 'react';
 import { ROLES } from '../engine';
 import type { PublicView, Team } from '../engine';
 import { Sheet } from './components';
-import { dayFlow, nightFlow, roleGuide, winText } from './roleGuide';
+import { dayFlow, nightFlow, roleGuide, winText, witchGuide } from './roleGuide';
 import { T, TEAM_NAMES } from './text';
 
 const text = T.roleSheet;
+const ALL_POTIONS = { heal: true, poison: true };
 
 const TEAM_BADGES: Record<Team, string> = { wolf: 'dead', village: 'warn', third: 'third', special: '' };
 
@@ -22,7 +23,13 @@ function Steps({ items }: { items: string[] }) {
   );
 }
 
-export function RolesSheet({ game: { roles, rules }, onClose }: { game: GameRules; onClose(): void }) {
+interface RolesProps {
+  game: GameRules;
+  /** Everybody has an own phone: also explains the buttons of the night. */
+  ownPhone?: boolean;
+}
+
+export function RolesSheet({ game: { roles, rules }, ownPhone = false, onClose }: RolesProps & { onClose(): void }) {
   const guide = roleGuide(rules);
   return (
     <Sheet label={text.title} onClose={onClose}>
@@ -68,6 +75,16 @@ export function RolesSheet({ game: { roles, rules }, onClose }: { game: GameRule
               <dd>{what}</dd>
               <dt>{text.when}</dt>
               <dd>{when}</dd>
+              {ownPhone && id === 'witch' && (
+                <>
+                  <dt>{text.how}</dt>
+                  <dd>
+                    {T.online.night.card.witchWait}
+                    <br />
+                    {witchGuide(ALL_POTIONS, rules, roles)}
+                  </dd>
+                </>
+              )}
             </dl>
             <p className="tip">
               <b>{text.tip}</b> {tip}
@@ -93,14 +110,14 @@ export function RolesSheet({ game: { roles, rules }, onClose }: { game: GameRule
   );
 }
 
-export function RolesButton({ game }: { game: GameRules }) {
+export function RolesButton({ game, ownPhone }: RolesProps) {
   const [open, setOpen] = useState(false);
   return (
     <>
       <button type="button" className="small ghost" aria-haspopup="dialog" onClick={() => setOpen(true)}>
         {text.title}
       </button>
-      {open && <RolesSheet game={game} onClose={() => setOpen(false)} />}
+      {open && <RolesSheet game={game} ownPhone={ownPhone} onClose={() => setOpen(false)} />}
     </>
   );
 }

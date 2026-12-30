@@ -55,7 +55,7 @@ npm run dev:room
 - Mở địa chỉ **Local**, bấm **Tạo phòng**, bấm **+** ở "Máy chơi cho đủ người" đến khi đủ 4 người trở lên, bấm **Tiếp: chia roles**, rồi **Bắt đầu ván**.
 - Mỗi **tab** là một người chơi. Mở tab mới bằng link mời để thêm người thật; đừng nhân đôi tab đang chơi, vì tab đó sẽ thành cùng một người. Trình duyệt chỉ giữ được khoảng 5 tab cùng lúc, còn lại hãy thêm Máy.
 - Muốn chủ phòng nhận đúng một vai: mở app bằng `/?role=seer` rồi mới tạo phòng. Tên vai: `werewolf`, `wolfCub`, `seer`, `apprentice`, `guard`, `witch`, `hunter`, `cupid`, `elder`, `fool`, `thief`, `tanner`, `cursed`, `diseased`, `villager`. Vai đó phải có trong bộ bài của ván.
-- `npm test` cũng tự chơi trọn nhiều ván với Máy, qua đủ các vai.
+- `npm test` cũng tự chơi trọn nhiều ván với Máy, qua đủ các vai. Phần kiểm luật Firebase cần Java 21; cách chạy, danh sách test và các bước thử tay ở `docs/KIEM_THU.md`.
 
 ### Thử một ván với 4 người
 
@@ -100,6 +100,11 @@ Trong sảnh chờ, chủ phòng mở **Luật & giờ**:
   Khi bật, có thêm **Thị trưởng chọn người kế nhiệm** (mặc định tắt): Thị trưởng chết thì chỉ máy người đó hiện danh sách để chọn, chọn xong cả phòng được báo. Hết giờ thì app chọn ngẫu nhiên. Tắt thì Thị trưởng chết là mất chức.
 - Thẻ **Đêm**, công tắc **Người chết ban đêm được trăng trối** (mặc định tắt). Tắt thì công bố người chết xong vào thẳng thảo luận.
 - Thẻ **Thợ săn**, công tắc **Treo cổ Thợ săn vẫn kéo theo** (mặc định tắt). Bật thì Thợ săn bị treo kéo theo người đã chọn đêm liền trước.
+- Thẻ **Ma sói**:
+  - **Sói được cắn Sói** (mặc định tắt). Bật thì Sói chọn được đồng bọn hoặc chính mình, nhưng chỉ cắn được khi mọi Sói còn sống cùng chọn và xác nhận người đó. Khi bật, ai chọn tên mình ban đêm cũng phải bấm **Xác nhận** 2 lần.
+  - **Sói phải cắn 1 người** (mặc định tắt). Bật thì bước Sói không có "Không chọn ai", hòa phiếu luôn cắn ngẫu nhiên trong nhóm hòa. Hết giờ hoặc chủ phòng bấm **Bỏ qua** mà chưa Sói nào chọn thì cắn ngẫu nhiên 1 người không phải Sói.
+  - **Khi phiếu cắn bị hòa**: ngẫu nhiên trong nhóm hòa, hoặc không cắn ai.
+  - **Khi Người bệnh trùng Sói con**: Sói không được cắn (mặc định), hoặc chỉ mất chức năng Sói con, tức vẫn cắn được 1 người.
 
 Thẻ **Phòng**:
 
@@ -124,12 +129,13 @@ Trong ván, chỉ chủ phòng có các nút sau:
 ## 6. Cần biết khi chơi
 
 - Mặc định đêm không đếm ngược: đủ người còn sống Xác nhận thì tự sang bước sau. Tắt "Đêm đợi mọi người chọn xong" thì đêm chờ hết đồng hồ hoặc chủ phòng bấm **Tiếp tục**.
-- Ban đêm: **nhấn giữ yên lá bài** khoảng 1/4 giây để xem vai và thông tin đêm, thả ra là úp lại. Vuốt qua lá bài thì chỉ cuộn, không mở bài. Chạm tên ngay bên dưới rồi bấm **Xác nhận**. Khi không giữ lá bài, vai nào cũng thấy màn hình giống nhau; người bên cạnh có thể thấy tên đang sáng. Tên không hợp lệ thì không tính, app báo ngắn gọn và không nêu vai.
+- Ban đêm: **nhấn giữ yên lá bài** khoảng 1/4 giây để xem vai và thông tin đêm, thả ra là úp lại. Vuốt qua lá bài thì chỉ cuộn, không mở bài. Chạm tên ngay bên dưới rồi bấm **Xác nhận**. Khi không giữ lá bài, vai nào cũng thấy màn hình giống nhau; người bên cạnh có thể thấy tên đang sáng. Tên không hợp lệ thì tính là không chọn ai: bên ngoài vẫn hiện "Đã ghi nhận" như mọi người, lý do chỉ nằm trong lá bài. Vì vậy hãy giữ lá bài để kiểm tra; đổi lại được đến khi sang bước mới.
 - Bước Phù thủy: ai cũng có nút **① Trăng** và **② Sao**. Phù thủy bấm **① Trăng** để cứu trước, rồi **② Sao** và 1 tên để đầu độc; tên chỉ tính khi **Sao** bật. Một lần **Xác nhận** gửi cả hai.
 - Tiên tri chạm 1 tên, bấm **Xác nhận** rồi giữ lá bài để xem kết quả. Ban ngày giữ lá bài vẫn đọc lại được kết quả đêm qua; tải lại trang thì mất dòng này.
-- Ma sói giữ lá bài để xem đồng bọn chọn ai. Cả bầy phải chọn giống nhau (kể cả "Không chọn ai") thì mới **Xác nhận** được. Hết giờ mà chưa thống nhất thì tính theo số phiếu, hòa thì theo luật "Khi phiếu cắn bị hòa".
+- Ma sói giữ lá bài để xem đồng bọn chọn ai. Sói **Xác nhận** được cả khi bầy chưa thống nhất, nhưng đêm chỉ tự sang bước khi cả bầy xác nhận giống nhau. Đồng bọn chuyển sang tên khác thì mọi Sói phải xác nhận lại, lá bài sẽ báo. Hết giờ hoặc bị **Bỏ qua** mà chưa thống nhất thì cắn người bị nhắm nhiều nhất, hòa thì theo luật "Khi phiếu cắn bị hòa".
 - Thợ săn chọn sẵn người đi cùng vào ban đêm. Nếu chết trong đêm đó, người này chết theo.
-- Ban ngày: người nhiều phiếu nhất **lên giàn**, nói lời cuối, rồi cả làng chọn **Sống / Chết / Không vote**. Chỉ bị treo khi phiếu Chết nhiều hơn phiếu Sống. Ai chọn gì chỉ hiện sau khi chốt.
+- Ban ngày: người nhiều phiếu nhất **lên giàn**, nói lời cuối, rồi cả làng chọn **Sống / Chết / Không vote**. Chỉ bị treo khi phiếu Chết nhiều hơn phiếu Sống. Ai chọn gì chỉ hiện sau khi chốt. Phiếu treo người trong Cặp đôi của mình tính là Không vote.
+- Có phe thắng sau đêm hoặc sau treo cổ thì vào thẳng màn **Kết thúc**, có ghi ai vừa chết; bỏ qua thảo luận, bỏ phiếu, trăng trối và chọn Thị trưởng mới.
 - Nút **Menu** trên cùng có ở mọi bước trong ván: danh sách người chơi, nhật ký, luật vai. Nội dung luật vai giống nhau cho mọi người.
 - Avatar chọn lúc vào phòng, ai cũng thấy và không đổi được sau đó.
 - Nút loa trên cùng bật âm thanh và rung (mặc định tắt, máy tự nhớ). Chỉ kêu ở ba lúc công khai: công bố người chết, kết quả sống chết và kết thúc ván.

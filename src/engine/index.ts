@@ -1,5 +1,6 @@
 export { applyAction, createGame } from './game';
-export { rankWolfVotes, resolveWolfVotes } from './night';
+export { packSettled, rankWolfVotes, resolveWolfVotes, samePick, settleBites } from './night';
+export type { PackVote } from './night';
 export { ROLES, ROLE_IDS, isWolfRole, teamOf } from './roles';
 export {
   EXTRA_SECONDS,

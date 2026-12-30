@@ -4,7 +4,7 @@ import { emptyNightData, inspect, noPending, startNight, submitNight } from './n
 import { dealRoles, validateSetup } from './setup';
 import { addLog } from './state';
 import type { Action, ActionError, ActionResult, GameConfig, GameState, Rng, SetupError } from './types';
-import { checkWin } from './win';
+import { endIfWon } from './win';
 
 function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
@@ -48,6 +48,7 @@ export function createGame(
     nightData: emptyNightData(),
     hunterPick: null,
     biteLimit: 1,
+    cubLost: false,
     pending: noPending(),
     submitted: [],
     queue: [],
@@ -74,13 +75,8 @@ function settle(state: GameState): void {
     return;
   }
 
-  const winner = checkWin(state);
-  if (winner) {
-    state.winner = winner;
-    state.phase = 'end';
-    addLog(state, 'gameEnded', { winner });
-    return;
-  }
+  // Only a game stored by an older version is still undecided here.
+  if (endIfWon(state)) return;
   if (state.heirFrom !== null && eligibleHeirs(state).length > 0) {
     state.phase = 'successor';
     return;

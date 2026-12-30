@@ -1,6 +1,6 @@
 import { drawOne } from '../../server/bots';
 import { ROLES, ROLE_IDS, isWolfRole, privateView, validateSetup } from '../engine';
-import type { GameState, NightChoice, NightTask, PlayerId, RoleCounts, RoleId, Rng } from '../engine';
+import type { GameConfig, GameState, HouseRules, NightChoice, NightTask, PlayerId, RoleCounts, RoleId, Rng } from '../engine';
 import { dealRoles } from '../engine/setup';
 import type { SeatAction } from '../online/protocol';
 import type { Desk, PracticeOptions, PracticeSetup } from './table';
@@ -342,11 +342,13 @@ export const situationOf = (id: SituationId): Situation => SITUATIONS.find((situ
 export const situationsFor = (role: RoleId): Situation[] => SITUATIONS.filter(({ roles }) => !roles || roles.includes(role));
 
 /** Which options mean something for this role and deck. */
-export function usableOptions(role: RoleId, counts: RoleCounts) {
+export function usableOptions(role: RoleId, counts: RoleCounts, rules: HouseRules) {
   const isWolf = isWolfRole(role);
+  const mates = isWolf && cardsOf(counts, isWolfRole) > 1;
   return {
     targetMe: !isWolf,
-    mates: isWolf && cardsOf(counts, isWolfRole) > 1,
+    mates,
+    matesOnWolf: mates && rules.wolfBiteWolf,
     guard: counts.guard > 0 && role !== 'guard',
     witch: counts.witch > 0 && role !== 'witch',
     couple: counts.cupid > 0 && role !== 'cupid',
@@ -354,9 +356,9 @@ export function usableOptions(role: RoleId, counts: RoleCounts) {
 }
 
 /** Puts what does not apply, and so is not shown, back to its default. */
-export function cleanOptions(options: PracticeOptions, role: RoleId, counts: RoleCounts): PracticeOptions {
-  const usable = usableOptions(role, counts);
-  const { target, guard, witch, mates, couple, startWith } = options;
+export function cleanOptions(options: PracticeOptions, role: RoleId, { counts, rules }: Pick<GameConfig, 'counts' | 'rules'>): PracticeOptions {
+  const usable = usableOptions(role, counts, rules);
+  const { target, guard, witch, mates, matesOnWolf, couple, startWith } = options;
   const start = situationsFor(role).some(({ id }) => id === options.start) ? options.start : 'night1';
   return {
     ...options,
@@ -364,6 +366,7 @@ export function cleanOptions(options: PracticeOptions, role: RoleId, counts: Rol
     guard: usable.guard ? guard : 'random',
     witch: usable.witch ? witch : 'random',
     mates: usable.mates ? mates : 'follow',
+    matesOnWolf: usable.matesOnWolf ? matesOnWolf : 'random',
     couple: usable.couple ? couple : 'random',
     start,
     startWith: startWith === 0 && situationOf(start).target !== 'anyone' ? 1 : startWith,

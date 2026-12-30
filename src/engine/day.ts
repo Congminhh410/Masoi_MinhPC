@@ -1,6 +1,7 @@
 import { bySeat, killPlayers, loseTitle } from './deaths';
 import { addLog, playerOf } from './state';
 import type { ActionError, GameState, JudgeVote, PlayerId, PollOutcome, PollResult, Rng } from './types';
+import { endIfWon } from './win';
 
 export function startPoll(state: GameState, kind: 'election' | 'lynch', candidates?: PlayerId[]): void {
   const alive = state.players.filter((p) => p.alive);
@@ -20,7 +21,7 @@ export function voteWeight(state: GameState, id: PlayerId): 1 | 2 {
   return id === state.mayorId && state.night >= state.mayorSince ? 2 : 1;
 }
 
-/** Lovers may not lynch each other, but may vote for each other as Mayor. */
+/** Lovers cannot lynch each other: such a vote is taken like any other, but counts as blank. As Mayor it counts. */
 export function isLoverVote(state: GameState, voter: PlayerId, target: PlayerId): boolean {
   return state.phase === 'vote' && playerOf(state, voter).loverId === target;
 }
@@ -34,10 +35,7 @@ export function submitBallot(
   const poll = state.poll!;
   if (!poll.voters.includes(actorId)) return 'wrongActor';
   if (poll.ballots.some((ballot) => ballot.by === actorId)) return 'alreadySubmitted';
-  if (target !== null) {
-    if (!poll.candidates.includes(target)) return 'badTarget';
-    if (isLoverVote(state, actorId, target)) return 'loverVote';
-  }
+  if (target !== null && !poll.candidates.includes(target)) return 'badTarget';
   poll.ballots.push({ by: actorId, to: target });
   if (poll.ballots.length === poll.voters.length) closePoll(state, rng);
   return null;
@@ -53,8 +51,11 @@ export function decidePoll(state: GameState, target: PlayerId | null, rng: Rng):
 }
 
 function closePoll(state: GameState, rng: Rng): void {
+  const poll = state.poll!;
+  // Not before the close: until then the voter's own screen shows the name, like everybody's.
+  poll.ballots = poll.ballots.map(({ by, to }) => ({ by, to: to !== null && isLoverVote(state, by, to) ? null : to }));
   const votes = new Map<PlayerId, number>();
-  for (const { by, to } of state.poll!.ballots) {
+  for (const { by, to } of poll.ballots) {
     if (to === null) continue;
     const weight = state.phase === 'vote' ? voteWeight(state, by) : 1;
     votes.set(to, (votes.get(to) ?? 0) + weight);
@@ -160,6 +161,7 @@ function endTrial(state: GameState, hang: boolean, verdict: PollResult['verdict'
   const { id, totals } = state.trial!;
   const outcome = hang ? execute(state, id) : spare(state, id);
   showResult(state, { kind: 'lynch', totals, outcome, verdict, mayorLost: loseTitle(state) });
+  endIfWon(state);
 }
 
 function spare(state: GameState, id: PlayerId): PollOutcome {

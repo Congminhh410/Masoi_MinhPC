@@ -5,7 +5,7 @@ import { createRoom, upgradeRoom } from '../server/room';
 import type { Room } from '../server/room';
 import { firebaseStore } from '../server/store';
 import { ROLE_IDS, applyAction, defaultRules, defaultTimers, isWolfRole } from '../src/engine';
-import type { GameState, JudgeVote, NightChoice, NightTask, PlayerId, RoleCounts, RoleId } from '../src/engine';
+import type { GameState, HouseRules, JudgeVote, NightChoice, NightTask, PlayerId, RoleCounts, RoleId } from '../src/engine';
 import { AVATAR_COUNT, GRACE_MS, HOST_AWAY_MS, NIGHT_MIN_MAX_MS, NIGHT_MIN_MS, NIGHT_MIN_SPREAD_MS } from '../src/online/protocol';
 import type { RoomRequest, RoomSettings, RoomView, SeatAction, SeatState, SeatView } from '../src/online/protocol';
 import { upgradeRoomView, upgradeSeat } from '../src/online/upgrade';
@@ -930,38 +930,59 @@ describe('a pack that must agree', () => {
     expect(await pick(code, 0, [4])).toBe('wrongPhase');
   });
 
-  it('confirms only when all living wolves point at the same, nobody included', async () => {
-    const code = await started(PACK);
-    expect(await confirm(code, 0, [4])).toBe('packDisagrees');
-    for (const seat of [0, 1]) await pick(code, seat, [4]);
-    expect(await confirm(code, 0, [4])).toBe('packDisagrees');
-    await pick(code, 3, [5]);
-    expect(await confirm(code, 0, [4])).toBe('packDisagrees');
-    expect(roomOf(code).drafts).toEqual({});
-    await pick(code, 3, [4]);
+  /** Everybody outside the pack confirms, and the minimum of the step is over. */
+  async function onlyThePackIsMissing(code: string): Promise<void> {
+    expect(await choose(code, 2, { kind: 'seer' })).toBeNull();
+    for (const seat of [4, 5, 6, 7, 8]) expect(await choose(code, seat, { kind: 'idle' })).toBeNull();
+    clock = roomOf(code).advanceFrom!;
+  }
+  const tick = (code: string) => errorOf(uid(1), { op: 'tick', code, step: viewOf(code).step });
+
+  it('takes every confirmation like that of any other role, but the night waits until all are the same', async () => {
+    const code = await started(PACK, { nightWaitsForAll: true });
+    await onlyThePackIsMissing(code);
+    // Nobody else has picked yet, then the picks differ: no refusal tells the neighbours who is a wolf.
     expect(await confirm(code, 0, [4])).toBeNull();
-    expect(votes(code, 1)).toEqual([[0, [4], true], [1, [4], false], [3, [4], false]]);
+    expect(await confirm(code, 1, [5])).toBeNull();
+    expect(await confirm(code, 3, [])).toBeNull();
+    expect(votes(code, 1)).toEqual([[0, [4], true], [1, [5], true], [3, [], true]]);
+    expect(seatOf(code, 0)).toMatchObject({ sent: { choice: { targets: [4] } }, control: { sent: false } });
+    expect(await tick(code)).toBe('tooEarly');
+    for (const seat of WOLVES) expect(await confirm(code, seat, [6])).toBeNull();
+    // The last two changed a pick, so the first wolf has to confirm again.
+    expect(await tick(code)).toBe('tooEarly');
+    expect(votes(code)).toEqual([[0, [6], false], [1, [6], false], [3, [6], true]]);
+    for (const seat of [0, 1]) expect(await confirm(code, seat, [6])).toBeNull();
+    expect(viewOf(code).game!.announcement!.deaths).toEqual([6]);
+  });
 
-    for (const seat of WOLVES) await pick(code, seat, []);
-    for (const seat of WOLVES) expect(await confirm(code, seat, [])).toBeNull();
-    await sleep(code);
+  it('settles on nobody too, and never waits for a dead wolf', async () => {
+    const code = await started(PACK, { nightWaitsForAll: true });
+    await patchRoom(code, (_, game) => void (game.players[3]!.alive = false));
+    await onlyThePackIsMissing(code);
+    for (const seat of [0, 1]) expect(await confirm(code, seat, [])).toBeNull();
     expect(viewOf(code).game!.announcement!.deaths).toEqual([]);
+  });
 
-    const dead = await started(PACK);
-    await patchRoom(dead, (_, game) => void (game.players[3]!.alive = false));
-    for (const seat of [0, 1]) await pick(dead, seat, [4]);
-    expect(await confirm(dead, 1, [4])).toBeNull();
+  it('keeps the confirmation of a mate when another wolf picks for the first time', async () => {
+    const code = await started(PACK);
+    expect(await confirm(code, 0, [4])).toBeNull();
+    expect(await pick(code, 1, [5])).toBeNull();
+    expect(await confirm(code, 3, [4])).toBeNull();
+    expect(votes(code)).toEqual([[0, [4], true], [1, [5], false], [3, [4], true]]);
+    expect(await pick(code, 1, [4])).toBeNull();
+    expect(votes(code).map(([, , confirmed]) => confirmed)).toEqual([false, false, false]);
   });
 
   it('compares two bites without their order', async () => {
-    const code = await started(PACK);
+    const code = await started(PACK, { nightWaitsForAll: true });
     await patchRoom(code, (_, game) => void (game.biteLimit = 2));
-    await pick(code, 0, [4, 5]);
-    await pick(code, 1, [5, 4]);
-    await pick(code, 3, [4]);
-    expect(await confirm(code, 0, [4, 5])).toBe('packDisagrees');
-    await pick(code, 3, [5, 4]);
+    await onlyThePackIsMissing(code);
     expect(await confirm(code, 0, [4, 5])).toBeNull();
+    expect(await confirm(code, 1, [5, 4])).toBeNull();
+    expect(await tick(code)).toBe('tooEarly');
+    expect(await confirm(code, 3, [5, 4])).toBeNull();
+    expect(viewOf(code).game!.announcement!.deaths).toEqual([4, 5]);
   });
 
   it('loses every confirmation with a changed pick, but not with the same one', async () => {
@@ -982,6 +1003,59 @@ describe('a pack that must agree', () => {
     expect(viewOf(code).game!.announcement!.deaths).toEqual([5]);
   });
 
+  it('keeps every confirmation when a wolf lets go of the name, until it moves to another one', async () => {
+    const code = await started(PACK, { nightWaitsForAll: true });
+    await onlyThePackIsMissing(code);
+    clock -= 1;
+    for (const seat of WOLVES) expect(await confirm(code, seat, [4])).toBeNull();
+    const all = [[0, [4], true], [1, [4], true], [3, [4], true]];
+    // A confirmed wolf: its choice counts until there is another one, like that of any other role.
+    expect(await pick(code, 1, null)).toBeNull();
+    expect(votes(code)).toEqual(all);
+    expect(await pick(code, 1, [4])).toBeNull();
+    expect(votes(code)).toEqual(all);
+    expect(await pick(code, 1, null)).toBeNull();
+    expect(await pick(code, 1, [5])).toBeNull();
+    expect(votes(code)).toEqual([[0, [4], false], [1, [5], false], [3, [4], false]]);
+
+    // A wolf that has not confirmed: the mates keep theirs, but the night waits for this one.
+    for (const seat of [0, 3]) expect(await confirm(code, seat, [4])).toBeNull();
+    expect(await pick(code, 1, null)).toBeNull();
+    clock += 1;
+    expect(votes(code)).toEqual([[0, [4], true], [3, [4], true]]);
+    expect(await tick(code)).toBe('tooEarly');
+    // From 5 to 4 is another name, also with a pause in between.
+    expect(await pick(code, 1, [4])).toBeNull();
+    expect(votes(code).map(([, , confirmed]) => confirmed)).toEqual([false, false, false]);
+    for (const seat of WOLVES) expect(await confirm(code, seat, [4])).toBeNull();
+    expect(viewOf(code).game!.announcement!.deaths).toEqual([4]);
+  });
+
+  it('drops every confirmation when a wolf that let go confirms something else', async () => {
+    const code = await started(PACK);
+    for (const seat of WOLVES) expect(await confirm(code, seat, [4])).toBeNull();
+    expect(await pick(code, 1, null)).toBeNull();
+    expect(await confirm(code, 1, [])).toBeNull();
+    expect(votes(code)).toEqual([[0, [4], false], [1, [], true], [3, [4], false]]);
+  });
+
+  it('keeps the first person confirmed when a bot follows the first pick of a second one', async () => {
+    const code = await started(PACK, { nightWaitsForAll: true });
+    await patchRoom(code, (room) => void (room.players[3]!.bot = true));
+    await onlyThePackIsMissing(code);
+    expect(await confirm(code, 0, [4])).toBeNull();
+    expect(votes(code)).toEqual([[0, [4], true], [3, [4], true]]);
+    expect(await pick(code, 1, [5])).toBeNull();
+    expect(votes(code)).toEqual([[0, [4], true], [1, [5], false], [3, [5], false]]);
+    // 4 against 5 and 5: the stored choices differ, so nothing is settled.
+    expect(await confirm(code, 1, [5])).toBeNull();
+    expect(votes(code)).toEqual([[0, [4], true], [1, [5], true], [3, [5], true]]);
+    expect(await tick(code)).toBe('tooEarly');
+    expect(await confirm(code, 0, [5])).toBeNull();
+    expect(await confirm(code, 1, [5])).toBeNull();
+    expect(viewOf(code).game!.announcement!.deaths).toEqual([5]);
+  });
+
   it('needs no agreement in a blocked night', async () => {
     const code = await started(PACK);
     await patchRoom(code, (_, game) => void (game.biteLimit = 0));
@@ -998,6 +1072,120 @@ describe('a pack that must agree', () => {
     clock = roomOf(code).advanceFrom!;
     expect(await skip(code)).toBeNull();
     expect(viewOf(code).game!.announcement!.deaths).toEqual([4]);
+  });
+});
+
+describe('the bites when the pack is not settled', () => {
+  const PACK: RoleId[] = ['werewolf', 'werewolf', 'seer', 'wolfCub', 'villager', 'villager', 'villager', 'villager', 'villager'];
+  const WOLVES = [0, 1, 3];
+  const wolf = (targets: PlayerId[]): NightChoice => ({ kind: 'wolf', targets });
+
+  /** Ends the main step; the deaths follow at dawn. */
+  async function ended(code: string, by: 'skip' | 'time'): Promise<PlayerId[]> {
+    if (by === 'time') await expire(code);
+    else {
+      clock = roomOf(code).advanceFrom!;
+      expect(await skip(code)).toBeNull();
+    }
+    expect(viewOf(code).game!.phase).toBe('dawn');
+    return viewOf(code).game!.announcement!.deaths;
+  }
+  const night = (by: 'skip' | 'time', rules: Partial<HouseRules>, wolfTie: 'random' | 'none' = 'none') =>
+    started(PACK, { nightWaitsForAll: by === 'skip', wolfTie, rules: { ...defaultRules(), ...rules } });
+
+  describe.each(['skip', 'time'] as const)('by the %s', (by) => {
+    it.each([false, true])('are the name that most wolves point at, must bite: %s', async (wolfMustBite) => {
+      const code = await night(by, { wolfMustBite });
+      await pick(code, 0, [4]);
+      await pick(code, 1, [5]);
+      expect(await choose(code, 3, wolf([4]))).toBeNull();
+      expect(await ended(code, by)).toEqual([4]);
+    });
+
+    it('are nobody of a tie, or a random one of it, as the host set it', async () => {
+      const tied = async (wolfMustBite: boolean, wolfTie: 'random' | 'none') => {
+        const code = await night(by, { wolfMustBite }, wolfTie);
+        await pick(code, 0, [4]);
+        expect(await choose(code, 1, wolf([5]))).toBeNull();
+        return ended(code, by);
+      };
+      expect(await tied(false, 'none')).toEqual([]);
+      const drawn = new Set<number>();
+      for (let game = 0; game < 12; game++) {
+        for (const [must, tie] of [[false, 'random'], [true, 'none']] as const) {
+          const deaths = await tied(must, tie);
+          expect(deaths).toHaveLength(1);
+          drawn.add(deaths[0]!);
+        }
+      }
+      expect([...drawn].sort()).toEqual([4, 5]);
+    });
+
+    it('are nobody without a pick, or a random player who is no wolf', async () => {
+      expect(await ended(await night(by, {}), by)).toEqual([]);
+      const drawn = new Set<number>();
+      for (let game = 0; game < 30; game++) {
+        const code = await night(by, { wolfMustBite: true, wolfBiteWolf: true });
+        if (game % 2) for (const seat of WOLVES) expect(await choose(code, seat, wolf([]))).toBeNull();
+        const deaths = await ended(code, by);
+        expect(deaths).toHaveLength(1);
+        drawn.add(deaths[0]!);
+      }
+      expect(drawn.size).toBeGreaterThan(3);
+      for (const seat of WOLVES) expect(drawn).not.toContain(seat);
+    });
+
+    it('are nobody in a night that the Diseased blocks', async () => {
+      const code = await night(by, { wolfMustBite: true });
+      await patchRoom(code, (_, game) => void (game.biteLimit = 0));
+      expect(await ended(code, by)).toEqual([]);
+    });
+
+    it('leave out a wolf whom one living wolf did not confirm, and take the next name', async () => {
+      const code = await night(by, { wolfBiteWolf: true });
+      for (const seat of [0, 1]) expect(await choose(code, seat, wolf([3]))).toBeNull();
+      await pick(code, 3, [4]);
+      expect(await ended(code, by)).toEqual([4]);
+      // Picked by all, but the bitten wolf itself did not confirm.
+      const open = await night(by, { wolfBiteWolf: true });
+      for (const seat of WOLVES) await pick(open, seat, [3]);
+      for (const seat of [0, 1]) expect(await choose(open, seat, wolf([3]))).toBeNull();
+      expect(await ended(open, by)).toEqual([]);
+    });
+  });
+
+  it('do not let a pack that must bite settle on nobody', async () => {
+    const code = await night('skip', { wolfMustBite: true });
+    expect(await choose(code, 2, { kind: 'seer' })).toBeNull();
+    for (const seat of [4, 5, 6, 7, 8]) expect(await choose(code, seat, { kind: 'idle' })).toBeNull();
+    for (const seat of WOLVES) expect(await choose(code, seat, wolf([]))).toBeNull();
+    clock = roomOf(code).advanceFrom!;
+    expect(await errorOf(uid(1), { op: 'tick', code, step: viewOf(code).step })).toBe('tooEarly');
+  });
+
+  it('are a wolf once every living wolf has confirmed it, the bitten one included', async () => {
+    const code = await night('time', { wolfBiteWolf: true });
+    await agree(code, WOLVES, [3]);
+    expect(await ended(code, 'time')).toEqual([3]);
+    // The Wolf Cub counts like in any other death: two bites next night.
+    expect(roomOf(code).game!.pending).toMatchObject({ double: true });
+  });
+
+  it('follow the default rules when an older app does not send the new ones', async () => {
+    const code = await lobby(4);
+    const { wolfBiteWolf: _a, wolfMustBite: _b, diseasedCub: _c, ...rules } = defaultRules();
+    expect(await errorOf(uid(0), { op: 'start', code, settings: { ...settings(), rules } })).toBeNull();
+    expect(viewOf(code).game!.rules).toEqual(defaultRules());
+    const wrong = { ...settings(), rules: { ...defaultRules(), diseasedCub: false } };
+    expect(await errorOf(uid(0), { op: 'start', code, settings: wrong })).toBe('badRequest');
+  });
+
+  it('may be a wolf only with the rule', async () => {
+    const code = await night('time', {});
+    for (const target of WOLVES) {
+      expect(await pick(code, 0, [target])).toBe('badTarget');
+      expect(await choose(code, 0, wolf([target]))).toBe('badTarget');
+    }
   });
 });
 
@@ -1737,11 +1925,11 @@ describe('database requests', () => {
 const SECRET_KEYS = [
   'spareCards', 'thiefTook', 'thiefKept', 'lovers', 'guarded', 'wolvesChose', 'wolvesNone', 'inspected', 'healed',
   'poisoned', 'armourUsed', 'died', 'hunterShot', 'tannerSideWin', 'wolvesDouble', 'wolvesBlocked', 'cursedTurned',
-  'apprenticeRose',
+  'apprenticeRose', 'wolvesCubLost',
 ];
 
 /** Engine state that no client may receive, not even about the own seat. */
-const STATE_KEYS = ['wolfPicks', 'hunterPick', 'mayorSince', 'heirFrom', 'biteLimit', 'pending', 'turned', 'changedNight', 'advanceFrom'];
+const STATE_KEYS = ['wolfPicks', 'lastPicks', 'botVotes', 'hunterPick', 'mayorSince', 'heirFrom', 'biteLimit', 'pending', 'turned', 'changedNight', 'advanceFrom'];
 
 /** Every string value and key in `value`, with the path that leads to it. */
 function strings(value: unknown, path = ''): { path: string; text: string }[] {

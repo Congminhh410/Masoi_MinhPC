@@ -21,19 +21,45 @@ function foolText({ fool, mayor }: HouseRules): string {
     : 'Bị treo cổ lần đầu thì lật bài, sống tiếp và vẫn bỏ phiếu.';
 }
 
+/** What the Witch taps in her own step. Null without a potion. `roles`: the deck, the same for everybody. */
+export function witchGuide(
+  { heal, poison }: { heal: boolean; poison: boolean },
+  { witchBothPotions }: HouseRules,
+  roles: RoleId[],
+): string | null {
+  if (!heal && !poison) return null;
+  return [
+    heal && '① Trăng = cứu.',
+    heal && roles.includes('wolfCub') && 'Đêm có 2 nạn nhân: bấm ① lần nữa để cứu người thứ hai.',
+    poison && '② Sao = độc, chạm ② rồi chạm tên.',
+    heal && poison && !witchBothPotions && 'Mỗi đêm chỉ dùng 1 bình.',
+    'Không dùng bình thì chạm 1 tên. Xong bấm Xác nhận.',
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
+
 /** Explains every role under the rules of the group. The same for every reader. */
 export function roleGuide(rules: HouseRules): Record<RoleId, RoleGuide> {
   const sentences = (...parts: (string | false)[]) => parts.filter(Boolean).join(' ');
   return {
     werewolf: {
-      what: 'Cả bầy cùng chọn tối đa 1 người để cắn. Sói biết nhau và không cắn được Sói.',
+      what: sentences(
+        rules.wolfMustBite ? 'Cả bầy cùng chọn 1 người để cắn, đêm nào cũng phải cắn.' : 'Cả bầy cùng chọn tối đa 1 người để cắn.',
+        rules.wolfBiteWolf
+          ? 'Sói biết nhau. Chỉ cắn được một Sói (kể cả chính mình) khi mọi Sói còn sống cùng chọn và xác nhận người đó.'
+          : 'Sói biết nhau và không cắn được Sói.',
+      ),
       when: 'Mỗi đêm, ở bước của Sói.',
       tip: 'Ban ngày hãy cư xử như dân. Đừng bênh đồng bọn quá lộ liễu.',
     },
     wolfCub: {
       what: 'Cắn cùng bầy. Khi Sói con chết (vì bất cứ lý do gì), đêm kế tiếp bầy được cắn 2 người.',
       when: 'Mỗi đêm; quyền cắn 2 chỉ có ở đêm ngay sau khi chết.',
-      tip: 'Nếu đêm đó bầy bị Người bệnh chặn thì quyền cắn 2 mất luôn, không dời sang đêm sau.',
+      tip:
+        rules.diseasedCub === 'cubOnly'
+          ? 'Nếu đêm đó trùng với Người bệnh vừa bị cắn thì bầy chỉ cắn được 1 người, quyền cắn 2 không dời sang đêm sau.'
+          : 'Nếu đêm đó bầy bị Người bệnh chặn thì quyền cắn 2 mất luôn, không dời sang đêm sau.',
     },
     seer: {
       what: 'Soi 1 người để biết người đó có phải Sói không.',
@@ -76,7 +102,7 @@ export function roleGuide(rules: HouseRules): Record<RoleId, RoleGuide> {
     cupid: {
       what: 'Ghép 2 người thành Cặp đôi (có thể có chính mình). Một người chết, người kia chết theo.',
       when: 'Chỉ đêm 1.',
-      tip: 'Người trong Cặp đôi không được bỏ phiếu treo nhau; khi người kia trên giàn, phiếu của mình tính là Không vote. Cặp 1 Sói và 1 người khác phe thắng riêng khi chỉ còn hai người.',
+      tip: 'Người trong Cặp đôi không treo được nhau: phiếu treo người kia, và phiếu khi người kia trên giàn, tính là Không vote. Cặp 1 Sói và 1 người khác phe thắng riêng khi chỉ còn hai người.',
     },
     elder: {
       what: `Chịu được ${rules.elderArmour} lần Sói cắn.`,
@@ -109,7 +135,10 @@ export function roleGuide(rules: HouseRules): Record<RoleId, RoleGuide> {
     diseased: {
       what: 'Nếu chết vì Sói cắn, đêm kế tiếp Sói không cắn được ai.',
       when: 'Tự động, bạn không cần làm gì.',
-      tip: 'Chết vì lý do khác thì không có tác dụng.',
+      tip: sentences(
+        'Chết vì lý do khác thì không có tác dụng.',
+        rules.diseasedCub === 'cubOnly' && 'Trùng với Sói con vừa chết: Sói vẫn cắn được 1 người, chỉ mất quyền cắn 2.',
+      ),
     },
     villager: {
       what: 'Không có kỹ năng đêm. Suy luận và bỏ phiếu.',
