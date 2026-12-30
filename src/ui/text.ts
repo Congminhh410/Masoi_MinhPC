@@ -1116,6 +1116,8 @@ export const T = {
         wolfChange: 'Chạm tên bên dưới để đổi.',
         wolfTag: 'Sói',
         selfBite: 'Bạn đang chọn cắn CHÍNH MÌNH',
+        loverBite: 'Bạn đang chọn cắn NGƯỜI YÊU của mình',
+        loverAimed: 'Bầy đang nhắm người yêu của bạn',
         wholePack: 'Cắn Sói: cả bầy phải cùng xác nhận.',
         mustBite: 'Đêm nay phải cắn 1 người. Cả bầy không chọn thì app chọn ngẫu nhiên.',
         packChanged: 'Bầy vừa đổi lựa chọn, hãy xác nhận lại',

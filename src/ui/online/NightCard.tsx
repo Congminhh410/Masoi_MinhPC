@@ -239,10 +239,17 @@ function Body(props: NightCardProps) {
       const isWolf = (id: PlayerId | null) => id === me || (id !== null && task.pack.includes(id));
       const isMissing = rules.wolfMustBite && !mine?.length;
       const isSelfBite = mine?.includes(me) ?? false;
+      // Only the card of a wolf in love tells this, like the rest of its private news.
+      const lover = seat.loverId !== null && players[seat.loverId]!.alive ? seat.loverId : null;
+      const bitesLover = lover !== null && (mine?.includes(lover) ?? false);
+      const isLoverAimed =
+        lover !== null && (seat.packVotes ?? []).some(({ by, targets }) => by !== me && mates.includes(by) && targets?.includes(lover));
+      const loverNews = bitesLover ? text.loverBite : isLoverAimed ? text.loverAimed : null;
       const oldChoice = oldChoiceText(props);
       const news = (
         <>
           {isSelfBite && <Alert kind="bad">{text.selfBite}</Alert>}
+          {loverNews && <Alert kind="bad">{loverNews}</Alert>}
           {packChanged && <Alert>{text.packChanged}</Alert>}
           {task.cubLost && <span className="nc-note warn">{text.cubLost}</span>}
           {isMissing && <span className="nc-note warn">{text.mustBite}</span>}
@@ -265,7 +272,7 @@ function Body(props: NightCardProps) {
       const agreed = board.agreed && !isMissing;
       const practice = isPractice(room) ? packState(board, mine) : null;
       // One text: a line each would shrink the card until it cannot be read.
-      const isSplitNote = isSelfBite && !agreed && !practice && !packChanged;
+      const isSplitNote = (isSelfBite || loverNews !== null) && !agreed && !practice && !packChanged;
       const notes = [
         isSplitNote && rows.length > 0 && `${text.disagree}.`,
         oldChoice,

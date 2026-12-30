@@ -1944,6 +1944,64 @@ describe('the wolves and their options on the card', () => {
   });
 });
 
+describe('a wolf in love on the card', () => {
+  const PACK: RoleId[] = ['villager', 'werewolf', 'werewolf', 'werewolf', 'seer', 'villager'];
+  const OWN = 'Bạn đang chọn cắn NGƯỜI YÊU của mình';
+  const AIMED = 'Bầy đang nhắm người yêu của bạn';
+  /** The wolf P1 loves P0. */
+  const play = async () => {
+    const code = await startGame(undefined, PACK);
+    await patchRoom(code, ({ game }) => {
+      game!.players[0]!.loverId = 1;
+      game!.players[1]!.loverId = 0;
+    });
+    return code;
+  };
+  const lines = () => heldParts('.nc-alert.bad');
+
+  it('warns of its own bite first, else of the bite of a mate', { timeout: 30_000 }, async () => {
+    const code = await play();
+    await reopen(1, code);
+    expect(lines()).toEqual([]);
+    await sendAs(2, code, { type: 'wolfPick', targets: [0] });
+    expect(lines()).toEqual([AIMED]);
+    expect(pageText()).not.toMatch(/người yêu/i);
+    tap(/^P0/);
+    expect(lines()).toEqual([OWN]);
+    expect(pageText()).not.toMatch(/người yêu/i);
+    // The warning stays when the whole pack agrees.
+    await wait(200);
+    await sendAs(3, code, { type: 'wolfPick', targets: [0] });
+    expect(lines()).toEqual([OWN]);
+    tap(/^P0/, /^P5/);
+    expect(lines()).toEqual([AIMED]);
+    await wait(200);
+    for (const mate of [2, 3]) await sendAs(mate, code, { type: 'wolfPick', targets: [5] });
+    expect(lines()).toEqual([]);
+  });
+
+  it('tells nobody else, and leaves the screens alike', { timeout: 30_000 }, async () => {
+    const code = await play();
+    await sendAs(2, code, { type: 'wolfPick', targets: [0] });
+    const texts = await sameScreens(code, [0, 1, 2, 3, 4, 5]);
+    expect(Object.entries(texts).filter(([, card]) => card.includes(AIMED)).map(([seat]) => seat)).toEqual(['1']);
+    for (const seat of [0, 2, 3, 4, 5]) {
+      await reopen(seat, code);
+      tap(/^P0/);
+      expect(held()).not.toMatch(/người yêu/i);
+      await wait(200);
+    }
+  });
+
+  it('says nothing once the lover is dead', async () => {
+    const code = await play();
+    await sendAs(2, code, { type: 'wolfPick', targets: [0] });
+    await patchRoom(code, ({ game }) => (game!.players[0]!.alive = false));
+    await reopen(1, code);
+    expect(lines()).toEqual([]);
+  });
+});
+
 describe('what the Seer learned last night', () => {
   const LINE = 'Đêm qua soi: P1 LÀ MA SÓI.';
   const next = async (code: string) => {
