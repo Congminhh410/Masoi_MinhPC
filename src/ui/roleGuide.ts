@@ -45,7 +45,7 @@ export function roleGuide(rules: HouseRules): Record<RoleId, RoleGuide> {
   return {
     werewolf: {
       what: sentences(
-        rules.wolfMustBite ? 'Cả bầy cùng chọn 1 người để cắn, đêm nào cũng phải cắn.' : 'Cả bầy cùng chọn tối đa 1 người để cắn.',
+        rules.wolfMustBite ? 'Cả bầy cùng chọn 1 người để cắn, đêm nào cũng phải cắn.' : 'Cả bầy cùng chọn tối đa 1 người để cắn. Sói xác nhận mà không chọn tên nào là 1 phiếu không cắn: tên phải nhiều phiếu hơn mới bị cắn, bằng nhau thì theo luật hòa phiếu.',
         rules.wolfBiteWolf
           ? 'Sói biết nhau. Chỉ cắn được một Sói (kể cả chính mình) khi mọi Sói còn sống cùng chọn và xác nhận người đó.'
           : 'Sói biết nhau và không cắn được Sói.',

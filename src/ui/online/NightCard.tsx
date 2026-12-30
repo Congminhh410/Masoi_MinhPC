@@ -267,7 +267,7 @@ function Body(props: NightCardProps) {
         );
       }
 
-      const board = readPack(seat.packVotes ?? [], mates, me, mine, task.limit);
+      const board = readPack(seat.packVotes ?? [], mates, me, mine, task.limit, rules.wolfMustBite);
       const { rows, tied, waiting, sure } = board;
       const agreed = board.agreed && !isMissing;
       const practice = isPractice(room) ? packState(board, mine) : null;

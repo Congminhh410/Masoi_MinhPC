@@ -161,3 +161,4 @@ Chuẩn bị: chạy `npm run dev:room -- --host`, mở địa chỉ **Network**
 6. A và B cùng xác nhận 1 người, rồi B bấm **Đổi lựa chọn** và chạm tên khác: nút ở A lặng lẽ quay về **Xác nhận**, không rung, không tiếng. Giữ lá bài ở A: "Bầy vừa đổi lựa chọn, hãy xác nhận lại".
 7. Bật **Sói phải cắn 1 người**: ở bước Sói không máy nào có nút "Không chọn ai"; mục hòa phiếu bị khóa ở ngẫu nhiên. Sói không chọn ai, chủ phòng bấm **Bỏ qua**: có đúng 1 người không phải Sói bị cắn.
 8. Tắt **Sói phải cắn 1 người**, Sói không chọn ai, chủ phòng bấm **Bỏ qua**: không ai bị cắn.
+9. Tắt **Sói phải cắn 1 người**, 3 Sói: 2 Sói bấm "Không chọn ai" rồi **Xác nhận**, 1 Sói chọn tên, chủ phòng bấm **Bỏ qua**: không ai bị cắn. Làm lại nhưng 2 Sói đó không bấm Xác nhận: tên được chọn bị cắn.

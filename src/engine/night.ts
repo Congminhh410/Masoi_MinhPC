@@ -226,16 +226,18 @@ export function submitNight(state: GameState, actorId: PlayerId, choice: NightCh
 
 /**
  * Ranks the votes of a pack where every wolf has a device. `sure` are bitten for certain; `tied` have equal
- * votes and are too many for the bites that are left.
+ * votes and are too many for the bites that are left. `nobody` wolves vote against a bite: names with fewer
+ * votes are not bitten, and names with as many are tied with it (null).
  */
-export function rankWolfVotes(votes: PlayerId[][], limit: number): { sure: PlayerId[]; tied: PlayerId[] } {
+export function rankWolfVotes(votes: PlayerId[][], limit: number, nobody = 0): { sure: PlayerId[]; tied: (PlayerId | null)[] } {
   const counts = new Map<PlayerId, number>();
   for (const target of votes.flat()) counts.set(target, (counts.get(target) ?? 0) + 1);
-  const levels = [...new Set(counts.values())].sort((a, b) => b - a);
+  const levels = [...new Set([...counts.values(), ...(nobody > 0 ? [nobody] : [])])].sort((a, b) => b - a);
   const sure: PlayerId[] = [];
   for (const level of levels) {
     if (sure.length === limit) break;
     const equal = [...counts.keys()].filter((id) => counts.get(id) === level);
+    if (level === nobody) return { sure, tied: equal.length > 0 ? [...equal, null] : [] };
     if (sure.length + equal.length > limit) return { sure, tied: equal };
     sure.push(...equal);
   }
@@ -243,14 +245,22 @@ export function rankWolfVotes(votes: PlayerId[][], limit: number): { sure: Playe
 }
 
 /** The bites of the pack. Only the contested ones are drawn, or lost with the tie rule `none`. */
-export function resolveWolfVotes(votes: PlayerId[][], limit: number, tie: WolfTie, rng: Rng): PlayerId[] {
-  const { sure, tied } = rankWolfVotes(votes, limit);
+export function resolveWolfVotes(votes: PlayerId[][], limit: number, tie: WolfTie, rng: Rng, nobody = 0): PlayerId[] {
+  const { sure, tied } = rankWolfVotes(votes, limit, nobody);
   if (tie === 'none') return sure;
   const bites = [...sure];
   while (tied.length > 0 && bites.length < limit) {
-    bites.push(...tied.splice(Math.floor(rng() * tied.length), 1));
+    const [drawn] = tied.splice(Math.floor(rng() * tied.length), 1);
+    // Nobody ends the drawing.
+    if (drawn === null) break;
+    bites.push(drawn!);
   }
   return bites;
+}
+
+/** How many wolves have confirmed an empty choice. A pack that must bite has no such vote. */
+export function nobodyVotes(votes: Pick<PackVote, 'targets' | 'confirmed'>[], mustBite: boolean): number {
+  return mustBite ? 0 : votes.filter(({ targets, confirmed }) => confirmed && targets.length === 0).length;
 }
 
 /** What one living wolf points at, where every wolf has a device. []: nobody, or not picked yet. */
@@ -272,7 +282,8 @@ export function packSettled({ biteLimit, config }: GameState, votes: PackVote[])
 
 /**
  * Whom the pack bites when the step ends, settled or not. Picks count without a confirmation, except for a wolf:
- * that one is bitten only when every living wolf has confirmed the name.
+ * that one is bitten only when every living wolf has confirmed the name. An empty choice counts as a vote for no
+ * bite only when confirmed, see `nobodyVotes`.
  */
 export function settleBites(state: GameState, votes: PackVote[], tie: WolfTie, rng: Rng): PlayerId[] {
   const { biteLimit, players, config } = state;
@@ -281,7 +292,7 @@ export function settleBites(state: GameState, votes: PackVote[], tie: WolfTie, r
   const isWolf = (id: PlayerId) => isWolfRole(playerOf(state, id).role);
   const byAll = (id: PlayerId) => votes.every(({ targets, confirmed }) => confirmed && targets.includes(id));
   const counted = votes.map(({ targets }) => targets.filter((id) => !isWolf(id) || byAll(id)));
-  const bites = resolveWolfVotes(counted, biteLimit, wolfMustBite ? 'random' : tie, rng);
+  const bites = resolveWolfVotes(counted, biteLimit, wolfMustBite ? 'random' : tie, rng, nobodyVotes(votes, wolfMustBite));
   if (bites.length > 0 || !wolfMustBite) return bites;
   const others = players.filter(({ id, alive }) => alive && !isWolf(id));
   return others.slice(Math.floor(rng() * others.length)).slice(0, 1).map(({ id }) => id);

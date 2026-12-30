@@ -1,4 +1,4 @@
-import { rankWolfVotes } from '../../engine';
+import { nobodyVotes, rankWolfVotes } from '../../engine';
 import type { NightChoice, NightTask, PlayerId, Rng } from '../../engine';
 import type { SeatState } from '../../online/protocol';
 
@@ -143,12 +143,21 @@ export interface PackBoard {
 }
 
 /** `mine` may be newer than what the server has. Null: not picked yet. */
-export function readPack(votes: PackVote[], aliveMates: PlayerId[], me: PlayerId, mine: PlayerId[] | null, limit: number): PackBoard {
+export function readPack(
+  votes: PackVote[],
+  aliveMates: PlayerId[],
+  me: PlayerId,
+  mine: PlayerId[] | null,
+  limit: number,
+  mustBite = false,
+): PackBoard {
   const own = votes.find(({ by }) => by === me);
   const all = votes.filter(({ by }) => by !== me);
   if (mine) all.push({ by: me, targets: mine, confirmed: own?.confirmed ?? false });
   all.sort((a, b) => a.by - b.by);
-  const { sure, tied } = rankWolfVotes(all.map(({ targets }) => targets), limit);
+  const ranked = rankWolfVotes(all.map(({ targets }) => targets), limit, nobodyVotes(all, mustBite));
+  const { sure } = ranked;
+  const tied = ranked.tied.filter((id) => id !== null);
   const voters = new Map<PlayerId | null, PackVote[]>();
   for (const vote of all) {
     for (const target of vote.targets.length > 0 ? vote.targets : [null]) voters.set(target, [...(voters.get(target) ?? []), vote]);

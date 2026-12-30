@@ -39270,16 +39270,21 @@ function submitNight(state, actorId, choice) {
 }
 /**
 * Ranks the votes of a pack where every wolf has a device. `sure` are bitten for certain; `tied` have equal
-* votes and are too many for the bites that are left.
+* votes and are too many for the bites that are left. `nobody` wolves vote against a bite: names with fewer
+* votes are not bitten, and names with as many are tied with it (null).
 */
-function rankWolfVotes(votes, limit) {
+function rankWolfVotes(votes, limit, nobody = 0) {
 	const counts = /* @__PURE__ */ new Map();
 	for (const target of votes.flat()) counts.set(target, (counts.get(target) ?? 0) + 1);
-	const levels = [...new Set(counts.values())].sort((a, b) => b - a);
+	const levels = [.../* @__PURE__ */ new Set([...counts.values(), ...nobody > 0 ? [nobody] : []])].sort((a, b) => b - a);
 	const sure = [];
 	for (const level of levels) {
 		if (sure.length === limit) break;
 		const equal = [...counts.keys()].filter((id) => counts.get(id) === level);
+		if (level === nobody) return {
+			sure,
+			tied: equal.length > 0 ? [...equal, null] : []
+		};
 		if (sure.length + equal.length > limit) return {
 			sure,
 			tied: equal
@@ -39292,12 +39297,20 @@ function rankWolfVotes(votes, limit) {
 	};
 }
 /** The bites of the pack. Only the contested ones are drawn, or lost with the tie rule `none`. */
-function resolveWolfVotes(votes, limit, tie, rng) {
-	const { sure, tied } = rankWolfVotes(votes, limit);
+function resolveWolfVotes(votes, limit, tie, rng, nobody = 0) {
+	const { sure, tied } = rankWolfVotes(votes, limit, nobody);
 	if (tie === "none") return sure;
 	const bites = [...sure];
-	while (tied.length > 0 && bites.length < limit) bites.push(...tied.splice(Math.floor(rng() * tied.length), 1));
+	while (tied.length > 0 && bites.length < limit) {
+		const [drawn] = tied.splice(Math.floor(rng() * tied.length), 1);
+		if (drawn === null) break;
+		bites.push(drawn);
+	}
 	return bites;
+}
+/** How many wolves have confirmed an empty choice. A pack that must bite has no such vote. */
+function nobodyVotes(votes, mustBite) {
+	return mustBite ? 0 : votes.filter(({ targets, confirmed }) => confirmed && targets.length === 0).length;
 }
 var samePick = (a, b) => a.length === b.length && a.every((id) => b.includes(id));
 /** Every living wolf has confirmed the same. Before that the night step does not end by itself. */
@@ -39309,7 +39322,8 @@ function packSettled({ biteLimit, config }, votes) {
 }
 /**
 * Whom the pack bites when the step ends, settled or not. Picks count without a confirmation, except for a wolf:
-* that one is bitten only when every living wolf has confirmed the name.
+* that one is bitten only when every living wolf has confirmed the name. An empty choice counts as a vote for no
+* bite only when confirmed, see `nobodyVotes`.
 */
 function settleBites(state, votes, tie, rng) {
 	const { biteLimit, players, config } = state;
@@ -39317,7 +39331,7 @@ function settleBites(state, votes, tie, rng) {
 	if (biteLimit === 0) return [];
 	const isWolf = (id) => isWolfRole(playerOf(state, id).role);
 	const byAll = (id) => votes.every(({ targets, confirmed }) => confirmed && targets.includes(id));
-	const bites = resolveWolfVotes(votes.map(({ targets }) => targets.filter((id) => !isWolf(id) || byAll(id))), biteLimit, wolfMustBite ? "random" : tie, rng);
+	const bites = resolveWolfVotes(votes.map(({ targets }) => targets.filter((id) => !isWolf(id) || byAll(id))), biteLimit, wolfMustBite ? "random" : tie, rng, nobodyVotes(votes, wolfMustBite));
 	if (bites.length > 0 || !wolfMustBite) return bites;
 	const others = players.filter(({ id, alive }) => alive && !isWolf(id));
 	return others.slice(Math.floor(rng() * others.length)).slice(0, 1).map(({ id }) => id);

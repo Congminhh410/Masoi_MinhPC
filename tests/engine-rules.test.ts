@@ -1739,6 +1739,37 @@ describe('a pack that may bite wolves', () => {
     expect(settleBites(two, votes([[WOLF, A], true], [[WOLF], true]), 'none', never)).toEqual([WOLF, A]);
   });
 
+  it('counts a confirmed empty choice as a vote for no bite', () => {
+    const state = started(DECK, rules);
+    const bite = (list: [PlayerId[], boolean][], tie: 'random' | 'none', draw: () => number = never) =>
+      settleBites(state, votes(...list), tie, draw);
+    // Two for nobody against one name, and one against two.
+    expect(bite([[[], true], [[], true], [[A], true]], 'random')).toEqual([]);
+    expect(bite([[[], true], [[A], false], [[A], true]], 'none')).toEqual([A]);
+    // One against one follows the tie rule.
+    expect(bite([[[], true], [[A], false]], 'none')).toEqual([]);
+    expect(bite([[[], true], [[A], false]], 'random', () => 0)).toEqual([A]);
+    expect(bite([[[], true], [[A], false]], 'random', () => 0.999)).toEqual([]);
+    // A wolf that did not pick or did not confirm has no vote.
+    expect(bite([[[], true], [[A], true], [[A], false], [[], false]], 'none')).toEqual([A]);
+    expect(bite([[[], false], [[A], false]], 'none')).toEqual([A]);
+  });
+
+  it('bites in a double night no name below nobody, and ties an equal one', () => {
+    const two: GameState = { ...started(DECK, rules), biteLimit: 2 };
+    const below = votes([[A, B], true], [[A], true], [[A], true], [[], true], [[], true]);
+    expect(settleBites(two, below, 'random', never)).toEqual([A]);
+    const equal = votes([[A, B], true], [[A], true], [[], true]);
+    expect(settleBites(two, equal, 'none', never)).toEqual([A]);
+    expect(settleBites(two, equal, 'random', () => 0)).toEqual([A, B]);
+    expect(settleBites(two, equal, 'random', () => 0.999)).toEqual([A]);
+  });
+
+  it('has no vote for nobody when the pack must bite', () => {
+    const state = started(DECK, { ...rules, wolfMustBite: true });
+    expect(settleBites(state, votes([[], true], [[], true], [[A], false]), 'none', never)).toEqual([A]);
+  });
+
   it('that must bite draws a living player who is no wolf when nobody was picked, one also in a double night', () => {
     const state: GameState = { ...started(DECK, { ...rules, wolfMustBite: true }), biteLimit: 2 };
     state.players[KEEPER]!.alive = false;

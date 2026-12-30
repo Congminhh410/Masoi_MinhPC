@@ -84,7 +84,7 @@ function answerPack(desk: Desk, options: PracticeOptions, forced: PlayerId[] | n
     const hasConfirmed = isWolf && room.drafts[USER] !== undefined;
     const waits = isWolf && options.mates === 'follow' && others.length > 0 && room.wolfPicks[USER] === undefined;
     // The mates confirm what they point at. Without the user's own confirmation no wolf is bitten.
-    const votes = pack.map((id) => ({ by: id, targets: room.wolfPicks[id] ?? [], confirmed: id !== USER || hasConfirmed }));
+    const votes = pack.map((id) => ({ by: id, targets: room.wolfPicks[id] ?? [], confirmed: id === USER ? hasConfirmed : room.wolfPicks[id] !== undefined }));
     const { bites, target } = wantedBites(game, options, forced);
     // What the user has confirmed is one vote, also when the mates want something else.
     const isForced = bites !== null && !hasConfirmed;
