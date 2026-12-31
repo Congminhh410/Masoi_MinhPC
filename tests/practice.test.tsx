@@ -901,7 +901,7 @@ describe('the step picker', () => {
   it('lists the coming steps from the deck and the rules only', () => {
     const table = start({ role: 'villager', cards: ['thief', 'cupid', 'witch'], rules: { mayor: true } });
     const ids = () => comingSteps(gameOf(table)).map(({ night, id }) => `${id}${night}`);
-    const day = ['discussion1', 'vote1', 'gallows1', 'verdict1', 'result1'];
+    const day = ['discussion1', 'vote1', 'gallows1', 'verdict1', 'result1', 'fate1'];
     expect(ids()).toEqual(['cupid1', 'main1', 'witch1', 'dawn1', 'election1', 'electionResult1', ...day, 'main2']);
     goToStep(table, 1, 'dawn');
     expect(ids()).toEqual(['election1', 'electionResult1', ...day, 'main2', 'witch2', 'dawn2']);
@@ -1240,7 +1240,13 @@ describe('the prepared roles play by the rules', () => {
       const table = start({ role: 'tanner', players: 10, rules: { tanner }, options: { target: 'notMe', votes: 'me' } });
       expect(goToStep(table, 1, 'verdict', 0)).toBeNull();
       table.nextStep();
-      if (tanner === 'side') table.nextStep();
+      if (tanner === 'side') {
+        // The count, then the fate.
+        expect(gameOf(table).result!.stage).toBe('count');
+        table.nextStep();
+        expect(gameOf(table).result!.stage).toBe('fate');
+        table.nextStep();
+      }
       return gameOf(table);
     };
     expect(hang('end')).toMatchObject({ phase: 'end', winner: 'tanner' });
@@ -1539,7 +1545,7 @@ describe('the practice screens', () => {
     expect(pageText()).toContain('Đã ghi nhận.');
     expect(pageText()).not.toContain('đêm trước');
     fireEvent.keyDown(button(/^Lá bài của/), { key: 'Enter' });
-    expect(document.querySelector('.nc-alert')!.textContent).toBe('Đêm trước đã che người này: tính là không che ai. Hãy chọn người khác.');
+    expect(document.querySelector('.kf-banner')!.textContent).toBe('ĐÊM TRƯỚC ĐÃ CHE · CHỌN LẠI');
     fireEvent.keyUp(button(/Bảo vệ/), { key: 'Enter' });
     await press('Tùy chọn');
     expect(screen.getByRole('dialog').textContent).toContain('Đêm 1 bạn đã che Người 3.');
@@ -1572,7 +1578,7 @@ describe('the practice screens', () => {
     await setMates('differ');
     expect([bar(), canConfirm()]).toEqual(['Lệch mục tiêu · trao đổi lại', false]);
     fireEvent.keyDown(button(/^Lá bài của/), { key: 'Enter' });
-    expect(document.querySelector('.nc-alert')!.textContent).toBe('Lệch mục tiêu');
+    expect(document.querySelector('.wf-target > strong')!.textContent).toBe('Lệch mục tiêu');
     fireEvent.keyUp(button(/Lệch mục tiêu/), { key: 'Enter' });
     await setMates('follow');
     expect([bar(), canConfirm()]).toEqual(['Đã đồng thuận', true]);
@@ -1599,7 +1605,7 @@ describe('the practice screens', () => {
     await wait(MIN_BUSY);
     expect(screen.queryAllByRole('alert').map((node) => node.textContent).join('')).toBe('');
     fireEvent.keyDown(button(/^Lá bài của/), { key: 'Enter' });
-    expect(document.querySelector('.nc-alert')!.textContent).toBe('Bầy chưa thống nhất');
+    expect(document.querySelector('.wf-target.split')!.textContent).toMatch(/^CHƯA KHỚP.*Chọn giống nhau$/);
     await press(/Đổi lựa chọn/);
     rerender(show(''));
     expect(button('Xác nhận').disabled).toBe(true);
@@ -1640,9 +1646,14 @@ describe('the practice screens', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(label()).toBe('Kết quả');
     await press('Chọn bước');
+    await press(/^Sống hay chết/);
+    expect(label()).toBe('Ngày 1 · Phán quyết');
+    expect(document.querySelector('.fate h1')!.textContent).toMatch(/^(CHẾT|SỐNG) Người 1$/);
+    await press('Chọn bước');
     expect(within(dialog()).getAllByText(/↩ quay lại/).length).toBeGreaterThan(4);
     await press(/^Sói · Tiên tri · Bảo vệ ↩ quay lại · lượt của bạn/);
-    expect(label()).toBe('Đêm 1 · Lượt đêm chung');
+    expect(label()).toBe('Lượt đêm chung');
+    expect(document.querySelector('.top .title')!.textContent).toContain('Đêm 1');
     await press('Chọn bước');
     expect(within(dialog()).queryByText(/↩ quay lại/)).toBeNull();
     expect(scroll).toHaveBeenCalled();

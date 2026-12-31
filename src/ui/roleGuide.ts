@@ -148,6 +148,35 @@ export function roleGuide(rules: HouseRules): Record<RoleId, RoleGuide> {
   };
 }
 
+/** A few words for the held card by day. `fact`: what to know about the own role, if anything. */
+export function dayGoal(role: RoleId, rules: HouseRules): { goal: string; fact: string | null } {
+  const village = (fact: string | null = null) => ({ goal: 'Treo cổ Sói', fact });
+  switch (role) {
+    case 'werewolf':
+    case 'wolfCub':
+      return { goal: 'Đừng để lộ', fact: null };
+    case 'tanner':
+      return { goal: 'Bị treo cổ', fact: 'Chết đêm thì không thắng' };
+    case 'fool':
+      if (rules.fool === 'win') return { goal: 'Bị treo cổ', fact: null };
+      return village('Treo lần đầu: được sống');
+    case 'elder':
+      return village(`Chịu được ${rules.elderArmour} lần Sói cắn`);
+    case 'cursed':
+      return village('Sói cắn thì hóa Sói');
+    case 'diseased':
+      return village('Sói cắn: đêm sau bầy bị chặn');
+    case 'apprentice':
+      return village('Tiên tri chết: bạn lên thay');
+    case 'hunter':
+      return village(rules.hunterLynch ? 'Bị treo: kéo theo người đã chọn' : 'Bị treo: không kéo theo ai');
+    case 'thief':
+      return village('Tính như Dân');
+    default:
+      return village();
+  }
+}
+
 const present = (items: (string | false)[]) => items.filter((item) => item !== false);
 
 export function nightFlow(roles: RoleId[]): string[] {
@@ -169,6 +198,7 @@ export function dayFlow(rules: HouseRules): string[] {
     'Thảo luận: tìm ra Sói.',
     'Bỏ phiếu: người nhiều phiếu nhất lên giàn nói lời cuối. Hòa phiếu thì không ai lên giàn.',
     'Cả làng chọn sống hay chết: chỉ bị treo khi phiếu Chết nhiều hơn phiếu Sống.',
+    'Phán quyết: báo người trên giàn CHẾT hay SỐNG, không nói vai, rồi sang đêm.',
   ]);
 }
 

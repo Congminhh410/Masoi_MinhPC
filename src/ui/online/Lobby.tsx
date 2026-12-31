@@ -3,16 +3,19 @@ import type { ReactNode } from 'react';
 import { MAX_PLAYERS, MIN_PLAYERS, rolesInGame, suggestRoles, validateSetup } from '../../engine';
 import type { WolfTie } from '../../engine';
 import type { Presence, RoomClient } from '../../online/client';
-import type { RoomSettings, RoomView } from '../../online/protocol';
-import { Avatar } from '../Avatar';
-import { WikiButton } from '../InfoSheets';
+import { outdatedPids } from '../../online/protocol';
+import type { LastGame, RoomSettings, RoomView } from '../../online/protocol';
+import { APP_VERSION } from '../../version';
+import { Avatar, AvatarContext } from '../Avatar';
+import { LogList, WikiButton } from '../InfoSheets';
 import { RolesButton } from '../RolesSheet';
 import { RolesStep, RulesStep, WolfRules } from '../SetupScreen';
 import type { SetupDraft } from '../SetupScreen';
 import { Heading, Notice, Sheet } from '../components';
-import { T, setupErrorText } from '../text';
+import { T, WINNER_TEXT, setupErrorText } from '../text';
 import { Frame, Live, useRequest } from './Frame';
 import { Qr } from './Qr';
+import { roomLink, useShare } from './ShareCode';
 
 const text = T.online.lobby;
 const SAVE_DELAY_MS = 400;
@@ -32,6 +35,38 @@ function RestartedNotice() {
     <div className="card notice ok" role="status">
       {text.restarted}
     </div>
+  );
+}
+
+/** Everything about the game that has just ended, for everybody. */
+function LastGameCard({ game: { names, avatarIds, winner, log } }: { game: LastGame }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="card notice warn">
+      <b>{text.lastGame(WINNER_TEXT[winner])}</b>
+      <p className="muted">{text.lastGameHint}</p>
+      <button type="button" onClick={() => setOpen(true)}>
+        {text.lastLog}
+      </button>
+      {open && (
+        <Sheet label={text.lastLogTitle} onClose={() => setOpen(false)}>
+          <h2>{text.lastLogTitle}</h2>
+          <AvatarContext value={avatarIds}>
+            <LogList log={log} names={names} over />
+          </AvatarContext>
+        </Sheet>
+      )}
+    </div>
+  );
+}
+
+function LobbyTitle({ room }: Pick<LobbyProps, 'room'>) {
+  return (
+    <>
+      <b>{text.title}</b>
+      <br />
+      {text.people(room.players.length)}
+    </>
   );
 }
 
@@ -57,11 +92,13 @@ function LeaveButton({ isHost, onLeave }: { isHost: boolean; onLeave(): void }) 
 
 interface PlayerListProps extends Pick<LobbyProps, 'room' | 'pid' | 'presence'> {
   onKick?(player: RoomView['players'][number]): void;
+  /** Who has an older app. */
+  outdated?: string[];
   /** Shown between the heading and the list. */
   children?: ReactNode;
 }
 
-function PlayerList({ room, pid, presence, onKick, children }: PlayerListProps) {
+function PlayerList({ room, pid, presence, onKick, outdated = [], children }: PlayerListProps) {
   return (
     <>
       <h2>{text.inRoom(room.players.length, MAX_PLAYERS)}</h2>
@@ -77,6 +114,7 @@ function PlayerList({ room, pid, presence, onKick, children }: PlayerListProps) 
                 {player.pid === room.hostPid && <span className="badge warn">{T.online.host}</span>}
                 {player.pid === pid && <span className="badge ok">{T.online.you}</span>}
                 {player.bot && <span className="badge info">{T.online.bot}</span>}
+                {outdated.includes(player.pid) && <span className="badge warn">{text.old}</span>}
                 {!player.bot && presence && player.pid !== pid && presence[player.pid] !== true && (
                   <span className="badge dead">{T.online.offline}</span>
                 )}
@@ -135,7 +173,8 @@ function BotStepper({ client, room }: Pick<LobbyProps, 'client' | 'room'>) {
 
 function Invitation({ code }: { code: string }) {
   const [copied, setCopied] = useState<'ok' | 'failed' | null>(null);
-  const link = `${location.origin}/join?room=${code}`;
+  const link = roomLink(code);
+  const { share, feedback } = useShare(code);
 
   async function copy() {
     try {
@@ -152,13 +191,16 @@ function Invitation({ code }: { code: string }) {
       <div className="invite">
         <Qr text={link} label={text.qr(code)} />
         <div>
-          <p className="muted">{T.online.form.code}</p>
-          <div className="code">{code}</div>
+          <p className="muted">{text.codeHint}</p>
+          <button type="button" className="code" onClick={share}>
+            {code}
+          </button>
           <button type="button" className="small" onClick={copy}>
             {copied === 'ok' ? text.copied : text.copy}
           </button>
         </div>
       </div>
+      {feedback}
       <p className="link center">{link}</p>
       <div role="alert">{copied === 'failed' && <Notice kind="err">{text.copyFailed}</Notice>}</div>
     </>
@@ -231,7 +273,7 @@ export function HostLobby({ client, room, pid, presence, restarted, onLeave }: L
 
   function start() {
     clearTimeout(saving.current);
-    void send({ op: 'start', code, settings });
+    void send({ op: 'start', code, settings, version: APP_VERSION });
   }
 
   const counts = settings.counts ?? suggestRoles(players.length);
@@ -240,6 +282,9 @@ export function HostLobby({ client, room, pid, presence, restarted, onLeave }: L
   // The summary of the roles already tells this one.
   const shown = errors.filter((error) => tab !== 'roles' || error.code !== 'cardSum').map(setupErrorText);
   const missing = MIN_PLAYERS - players.length;
+  // The server may not know the own version yet.
+  const outdated = outdatedPids(players.map((player) => (player.pid === pid ? { ...player, version: APP_VERSION } : player)));
+  const outdatedNames = players.filter((player) => outdated.includes(player.pid)).map(({ name }) => name);
   const draft: SetupDraft = { names: [], avatars: [], manualCounts: settings.counts, rules, timers };
   const onDraft = (next: SetupDraft) =>
     change({ ...settings, counts: next.manualCounts, rules: next.rules, timers: next.timers });
@@ -249,7 +294,8 @@ export function HostLobby({ client, room, pid, presence, restarted, onLeave }: L
     // A new key per tab: it starts at the top, and a double tap on "Tiếp" does not start the game.
     <Frame
       key={tab}
-      title={text.title(code)}
+      code={code}
+      title={<LobbyTitle room={room} />}
       menu={
         <>
           <LeaveButton isHost onLeave={onLeave} />
@@ -277,7 +323,13 @@ export function HostLobby({ client, room, pid, presence, restarted, onLeave }: L
               )}
             </div>
             {notice}
-            <button type="button" className="primary" disabled={errors.length > 0 || busy} onClick={start}>
+            {outdated.length > 0 && (
+              <Notice kind="warn">
+                <b>{text.outdated(outdatedNames.join(', '))}</b>
+                <p className="muted">{text.outdatedHint}</p>
+              </Notice>
+            )}
+            <button type="button" className="primary" disabled={errors.length > 0 || outdated.length > 0 || busy} onClick={start}>
               {busy ? text.starting : text.start}
             </button>
           </>
@@ -285,6 +337,7 @@ export function HostLobby({ client, room, pid, presence, restarted, onLeave }: L
       }
     >
       {restarted && <RestartedNotice />}
+      {room.lastGame && tab === 'players' && <LastGameCard game={room.lastGame} />}
       <div className="tabs" role="group" aria-label={text.tabs}>
         {(Object.keys(tabs) as (keyof typeof tabs)[]).map((id) => (
           <button key={id} type="button" className="small" aria-pressed={tab === id} onClick={() => setTab(id)}>
@@ -295,7 +348,7 @@ export function HostLobby({ client, room, pid, presence, restarted, onLeave }: L
       {tab === 'players' && (
         <>
           <Invitation code={code} />
-          <PlayerList room={room} pid={pid} presence={presence} onKick={setKicking}>
+          <PlayerList room={room} pid={pid} presence={presence} onKick={setKicking} outdated={outdated}>
             <BotStepper client={client} room={room} />
           </PlayerList>
         </>
@@ -330,7 +383,8 @@ export function PlayerLobby({ room, pid, presence, restarted, onLeave }: LobbyPr
   const roles = rolesInGame(settings.counts ?? suggestRoles(players.length));
   return (
     <Frame
-      title={text.title(room.code)}
+      code={room.code}
+      title={<LobbyTitle room={room} />}
       menu={
         <>
           <LeaveButton isHost={false} onLeave={onLeave} />
@@ -340,6 +394,7 @@ export function PlayerLobby({ room, pid, presence, restarted, onLeave }: LobbyPr
       footer={<WikiButton label={T.home.wiki} />}
     >
       {restarted && <RestartedNotice />}
+      {room.lastGame && <LastGameCard game={room.lastGame} />}
       <Heading>{text.hello(players.find((player) => player.pid === pid)?.name ?? '')}</Heading>
       <Notice kind="ok">{text.waiting}</Notice>
       <PlayerList room={room} pid={pid} presence={presence} />

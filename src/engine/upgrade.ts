@@ -1,3 +1,4 @@
+import { resultStage } from './day';
 import { bySeat, loseTitle } from './deaths';
 import { addLog } from './state';
 import type { GameState, HouseRules, PlayerId } from './types';
@@ -49,6 +50,11 @@ export function upgradeState(state: GameState): GameState {
   if (unannounced.length > 0) addLog(next, 'extraDeaths', { ids: bySeat(unannounced) });
   const mayorLost = loseTitle(next);
   next.announcement = announcement && { deaths: announcement.deaths, mayorLost: announcement.mayorLost ?? mayorLost };
-  next.result = result && { ...result, verdict: result.verdict ?? null, mayorLost: result.mayorLost ?? mayorLost };
+  next.result = result && {
+    ...result,
+    stage: resultStage(result),
+    verdict: result.verdict ?? null,
+    mayorLost: result.mayorLost ?? mayorLost,
+  };
   return next;
 }

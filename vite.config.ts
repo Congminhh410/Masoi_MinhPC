@@ -75,30 +75,49 @@ function devRoomApi(): Plugin {
   };
 }
 
-export default defineConfig(({ mode }) => ({
-  // Tests and the local playtest must not depend on the keys of the developer.
-  envDir: mode === 'test' || mode === 'devroom' ? (false as const) : undefined,
-  // Those need the Firebase emulators, see `vitest.rules.config.ts`.
-  test: { exclude: [...configDefaults.exclude, 'tests/rules/**'] },
-  plugins: [
-    react(),
-    mode === 'devroom' ? devRoomApi() : devApi(mode),
-    VitePWA({
-      registerType: 'prompt',
-      injectRegister: false,
-      workbox: { globPatterns: ['**/*.{js,css,html,svg}'], navigateFallbackDenylist: [/^\/api\//] },
-      manifest: {
-        id: '/',
-        name: 'Ma Sói',
-        short_name: 'Ma Sói',
-        description: 'Chơi Ma Sói trên điện thoại, không cần Quản trò.',
-        lang: 'vi',
-        start_url: '/',
-        display: 'standalone',
-        background_color: '#090d16',
-        theme_color: '#090d16',
-        icons: [{ src: 'icon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' }],
-      },
-    }),
-  ],
-}));
+/** `YYYYMMDD-HHMMSS` in UTC. */
+const buildStamp = () => new Date().toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '-');
+
+/** Tells open apps which version is deployed. The service worker must not keep it. */
+function versionFile(version: string): Plugin {
+  return {
+    name: 'version-file',
+    apply: 'build',
+    generateBundle() {
+      this.emitFile({ type: 'asset', fileName: 'version.json', source: JSON.stringify({ version }) });
+    },
+  };
+}
+
+export default defineConfig(({ mode, command }) => {
+  const version = command === 'build' ? buildStamp() : 'dev';
+  return {
+    define: { __APP_VERSION__: JSON.stringify(version) },
+    // Tests and the local playtest must not depend on the keys of the developer.
+    envDir: mode === 'test' || mode === 'devroom' ? (false as const) : undefined,
+    // Those need the Firebase emulators, see `vitest.rules.config.ts`.
+    test: { exclude: [...configDefaults.exclude, 'tests/rules/**'] },
+    plugins: [
+      react(),
+      versionFile(version),
+      mode === 'devroom' ? devRoomApi() : devApi(mode),
+      VitePWA({
+        registerType: 'prompt',
+        injectRegister: false,
+        workbox: { globPatterns: ['**/*.{js,css,html,svg}'], navigateFallbackDenylist: [/^\/api\//] },
+        manifest: {
+          id: '/',
+          name: 'Ma Sói',
+          short_name: 'Ma Sói',
+          description: 'Chơi Ma Sói trên điện thoại, không cần Quản trò.',
+          lang: 'vi',
+          start_url: '/',
+          display: 'standalone',
+          background_color: '#090d16',
+          theme_color: '#090d16',
+          icons: [{ src: 'icon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' }],
+        },
+      }),
+    ],
+  };
+});

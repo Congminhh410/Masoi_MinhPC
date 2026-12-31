@@ -15,7 +15,7 @@ beforeAll(async () => {
 });
 afterAll(() => env.cleanup());
 
-const player = (n: number, bot = false) => ({ uid: `u${n}`, pid: `p${n}`, name: `P${n}`, bot, avatarId: 0 });
+const player = (n: number, bot = false) => ({ uid: `u${n}`, pid: `p${n}`, name: `P${n}`, bot, avatarId: 0, version: null });
 
 beforeEach(async () => {
   await env.clearDatabase();

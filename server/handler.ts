@@ -1,13 +1,15 @@
 import { cert, getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import type { Rng } from '../src/engine';
-import type { ApiReply, RoomError } from '../src/online/protocol';
+import type { ApiReply, RoomError, RoomRequest } from '../src/online/protocol';
 import { parseRequest } from './parse';
-import { applyRequest, cleanName, createRoom, drawAvatar, randomCode, upgradeRoom } from './room';
+import { applyRequest, cleanName, createRoom, drawAvatar, lookUp, randomCode, upgradeRoom } from './room';
 import { DatabaseError, firebaseStore } from './store';
 import type { RoomStore } from './store';
 
 const MAX_TRIES = 12;
+/** Who is offline matters for these. */
+const PRESENCE_OPS: RoomRequest['op'][] = ['next', 'skip', 'lookup', 'claim', 'answer'];
 const BACK_OFF_MS = 40;
 const ROOM_LIFETIME_MS = 24 * 60 * 60 * 1000;
 const MAX_BODY_LENGTH = 10_000;
@@ -43,8 +45,9 @@ export async function handleRequest({ store, now, rng }: Deps, uid: string, body
     const { room: stored, etag } = await store.load(request.code);
     if (!stored) return { ok: false, error: 'notFound' };
     const room = upgradeRoom(stored);
-    const needsPresence = request.op === 'next' || request.op === 'skip' || (request.op === 'pause' && !request.paused);
+    const needsPresence = PRESENCE_OPS.includes(request.op) || (request.op === 'pause' && !request.paused);
     const offlineSince = needsPresence ? await store.offlineSince(request.code) : () => null;
+    if (request.op === 'lookup') return { ok: true, entry: lookUp(room, uid, offlineSince) };
     const result = applyRequest(room, uid, request, { now: arrival, rng, offlineSince });
     if (!result.ok) return result;
     if (result.room === room) return { ok: true };

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
-import { EXTRA_SECONDS, ROLES, nightDeaths } from '../engine';
+import { EXTRA_SECONDS, ROLES, isFate, nightDeaths } from '../engine';
 import type { PlayerId, PollResult as Result, PublicPlayer, PublicView, Winner } from '../engine';
 import type { Countdown } from '../passplay/useCountdown';
 import { SeatAvatar } from './Avatar';
@@ -321,17 +321,69 @@ export function GallowsArt({ seat }: { seat: PlayerId }) {
   );
 }
 
-/** Sounds when the fate of an accused is known, not after an election or a tied nomination. */
-export function useResultCue({ outcome }: Result): void {
-  const isFate = outcome.type === 'lynched' || outcome.type === 'spared' || outcome.type === 'foolRevealed';
-  useCue(isFate ? 'verdict' : null);
+/** Sounds when the fate of an accused is shown, not with the count before it, an election or a tied nomination. */
+export function useResultCue({ stage }: Result): void {
+  useCue(stage === 'fate' ? 'verdict' : null);
 }
 
-/** After a table vote: there are no counts to show. */
+/** Whether the accused lives, and who else died: by name only, because the cause would tell a role. */
+export function FateDetails({ view }: { view: PublicView }) {
+  const { outcome, mayorLost } = view.result!;
+  if (!isFate(outcome) || !('id' in outcome)) return null;
+  const { id } = outcome;
+  const text = T.fate;
+  const isDead = outcome.type === 'lynched';
+  const others = outcome.type === 'lynched' ? outcome.deaths.filter((other) => other !== id) : [];
+  let note = isDead ? text.hanged : text.spared;
+  if (outcome.type === 'foolRevealed') note = text.fool(outcome.losesVote);
+  return (
+    <div className="grow">
+      <div className={isDead ? 'fate dead' : 'fate alive'}>
+        <SeatAvatar seat={id} />
+        <Heading>
+          <span className="word">{isDead ? text.dead : text.alive}</span> <span className="name">{view.players[id]!.name}</span>
+        </Heading>
+        <p>{note}</p>
+      </div>
+      {others.length > 0 && (
+        <div className="card gone" role="group" aria-label={text.others}>
+          <p className="muted">{text.others}</p>
+          {others.map((other) => (
+            <div key={other} className="follow">
+              <SeatAvatar seat={other} />
+              <b>{view.players[other]!.name}</b>
+            </div>
+          ))}
+        </div>
+      )}
+      <MayorLost view={view} lost={mayorLost} />
+    </div>
+  );
+}
+
+/** Caption of the button that leaves the fate. A new Mayor may be named before the night. */
+export function afterFate({ result, rules, night }: PublicView): string {
+  return result!.mayorLost && rules.mayorSuccessor ? T.continue : T.fate.toNight(night + 1);
+}
+
+/** After a table vote: there are no counts to show. Needs a new key per stage. */
 export function PollResult({ view, onNext, onQuit, onRestart }: PublicProps) {
   const names = view.players.map((p) => p.name);
   const result = view.result!;
   useResultCue(result);
+  if (result.stage === 'fate') {
+    return (
+      <PublicShell
+        view={view}
+        onQuit={onQuit}
+        onRestart={onRestart}
+        title={T.fate.title(view.night)}
+        footer={<NextButton label={afterFate(view)} onNext={onNext} />}
+      >
+        <FateDetails view={view} />
+      </PublicShell>
+    );
+  }
   return (
     <PublicShell
       view={view}

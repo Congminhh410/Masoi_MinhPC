@@ -6,7 +6,7 @@ import { upgradeRoomView, upgradeSeat } from './upgrade';
 export type Presence = Record<string, true | number>;
 
 export interface RoomListener {
-  /** null: the room does not exist, or this player is not in it. */
+  /** null: the room does not exist, or this player is not in it. Nothing else follows a claim until the host agrees. */
   onSeat(seat: SeatView | null): void;
   onRoom(room: RoomView): void;
   onPresence(presence: Presence): void;
@@ -90,7 +90,7 @@ async function connect(config: OnlineConfig): Promise<RoomClient> {
           const seat = typeof value === 'string' ? upgradeSeat(JSON.parse(value) as SeatView) : null;
           listener.onSeat(seat);
           // Only members may read the rest, so it is opened after the own seat is known.
-          if (!seat || seat.kicked || pid !== null) return;
+          if (!seat || seat.kicked || seat.claim || pid !== null) return;
           const own = seat.pid;
           pid = own;
           listen(

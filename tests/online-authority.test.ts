@@ -6,7 +6,7 @@ import type { Room } from '../server/room';
 import { firebaseStore } from '../server/store';
 import { ROLE_IDS, applyAction, defaultRules, defaultTimers, isWolfRole } from '../src/engine';
 import type { GameState, HouseRules, JudgeVote, NightChoice, NightTask, PlayerId, RoleCounts, RoleId } from '../src/engine';
-import { AVATAR_COUNT, GRACE_MS, HOST_AWAY_MS, NIGHT_MIN_MAX_MS, NIGHT_MIN_MS, NIGHT_MIN_SPREAD_MS } from '../src/online/protocol';
+import { AVATAR_COUNT, GRACE_MS, HOST_AWAY_MS, NIGHT_MIN_MAX_MS, NIGHT_MIN_MS, NIGHT_MIN_SPREAD_MS, outdatedPids } from '../src/online/protocol';
 import type { RoomRequest, RoomSettings, RoomView, SeatAction, SeatState, SeatView } from '../src/online/protocol';
 import { drawOrders, orderFor } from '../src/online/nameOrder';
 import { upgradeRoomView, upgradeSeat } from '../src/online/upgrade';
@@ -133,9 +133,9 @@ describe('lobby', () => {
     const view = viewOf(code);
     expect(view).toMatchObject({ stage: 'lobby', hostPid: 'p1', step: 0, game: null });
     expect(view.players.map(({ avatarId: _, ...player }) => player)).toEqual([
-      { pid: 'p1', name: 'P0', bot: false },
-      { pid: 'p2', name: 'P1', bot: false },
-      { pid: 'p3', name: 'P2', bot: false },
+      { pid: 'p1', name: 'P0', bot: false, version: null },
+      { pid: 'p2', name: 'P1', bot: false, version: null },
+      { pid: 'p3', name: 'P2', bot: false, version: null },
     ]);
     expect(store.node(code)!.members).toEqual({ [uid(0)]: 'p1', [uid(1)]: 'p2', [uid(2)]: 'p3' });
     expect(view.settings).toEqual(settings({ nightWaitsForAll: true }));
@@ -255,6 +255,14 @@ describe('request format', () => {
       { op: 'kick', code: 'ABCD', pid: 'p2' },
       { op: 'settings', code: 'ABCD', settings: settings() },
       { op: 'start', code: 'ABCD', settings: settings({ counts: counts({ werewolf: 1 }) }) },
+      { op: 'start', code: 'ABCD', settings: settings(), version: '20270101-021500' },
+      { op: 'hello', code: 'ABCD', version: '20270101-021500' },
+      { op: 'hello', code: 'ABCD', version: 'dev' },
+      { op: 'lookup', code: 'ABCD' },
+      { op: 'claim', code: 'ABCD', pid: 'p2' },
+      { op: 'unclaim', code: 'ABCD' },
+      { op: 'answer', code: 'ABCD', claim: 1, approve: true },
+      { op: 'answer', code: 'ABCD', claim: 7, approve: false },
       { op: 'next', code: 'ABCD', step: 1 },
       { op: 'pause', code: 'ABCD', step: 1, paused: true },
       { op: 'extend', code: 'ABCD', step: 1 },
@@ -309,6 +317,22 @@ describe('request format', () => {
       { op: 'leave', code: 'AB/D' },
       { op: 'leave', code: 'ABCDE' },
       { op: 'leave', code: ['ABCD'] },
+      { op: 'start', code: 'ABCD', settings: all, version: undefined },
+      { op: 'start', code: 'ABCD', settings: all, version: 'latest' },
+      { op: 'hello', code: 'ABCD' },
+      { op: 'hello', code: 'ABCD', version: '' },
+      { op: 'hello', code: 'ABCD', version: '20270101-0215' },
+      { op: 'hello', code: 'ABCD', version: '20270101-021500x' },
+      { op: 'hello', code: 'ABCD', version: '20270101-021500\n' },
+      { op: 'hello', code: 'ABCD', version: 20270101 },
+      { op: 'lookup', code: 'ABCD', pid: 'p2' },
+      { op: 'claim', code: 'ABCD' },
+      { op: 'claim', code: 'ABCD', pid: 2 },
+      { op: 'claim', code: 'ABCD', pid: 'p2', name: 'An' },
+      { op: 'answer', code: 'ABCD', claim: 1 },
+      { op: 'answer', code: 'ABCD', claim: 0, approve: true },
+      { op: 'answer', code: 'ABCD', claim: '1', approve: true },
+      { op: 'answer', code: 'ABCD', claim: 1, approve: 'yes' },
       { op: 'next', code: 'ABCD' },
       { op: 'next', code: 'ABCD', step: 1.5 },
       { op: 'next', code: 'ABCD', step: '1' },
@@ -1373,6 +1397,11 @@ describe('gallows and verdict', () => {
     const silent = await verdict(4);
     await expire(silent);
     expect(viewOf(silent).game!.result!.outcome).toEqual({ type: 'spared', id: 4 });
+    const { step } = viewOf(silent);
+    expect(await next(silent)).toBeNull();
+    // The fate is a step of its own: a double tap on the count does not skip it.
+    expect(viewOf(silent)).toMatchObject({ step: step + 1, game: { phase: 'result', result: { stage: 'fate' } } });
+    expect(await errorOf(uid(0), { op: 'next', code: silent, step })).toBe('staleStep');
     expect(await next(silent)).toBeNull();
     expect(viewOf(silent).game).toMatchObject({ phase: 'night', night: 2 });
   });
@@ -1683,6 +1712,282 @@ describe('restart', () => {
     await expectLobby(code, before);
     expect(await errorOf('outsider', { op: 'restart', code, step: viewOf(code).step })).toBe('notFound');
   });
+
+  it('keeps the whole log of a finished game in the lobby, until the next one starts', async () => {
+    const code = await started(['werewolf', 'seer', 'villager', 'villager']);
+    expect(viewOf(code).lastGame).toBeNull();
+    expect(await agree(code, [0], [2])).toBeUndefined();
+    await sleep(code);
+    await patchRoom(code, (_, game) => void Object.assign(game, { phase: 'end', winner: 'wolf' }));
+    const { log } = viewOf(code).game!;
+    expect(log.some(({ visibility }) => visibility === 'secret')).toBe(true);
+    expect(await restart(code)).toBeNull();
+    const kept = { names: ['P0', 'P1', 'P2', 'P3'], avatarIds: [0, 1, 2, 3], winner: 'wolf', log };
+    expect(viewOf(code).lastGame).toEqual(kept);
+
+    // It belongs to the game: people come and go.
+    await ok(uid(0), { op: 'kick', code, pid: 'p2' });
+    await ok('late', { op: 'join', code, name: 'Late' });
+    expect(viewOf(code).lastGame).toEqual(kept);
+    await ok(uid(0), { op: 'start', code, settings: settings() });
+    expect(viewOf(code).lastGame).toBeNull();
+  });
+
+  it('keeps no log of a game that was dropped: it holds the secrets of people who will play on', async () => {
+    const code = await started(VILLAGE);
+    await agree(code, [0], [2]);
+    await sleep(code);
+    expect(await restart(code)).toBeNull();
+    expect(viewOf(code).lastGame).toBeNull();
+    expect(roomOf(code).lastGame).toBeNull();
+  });
+});
+
+describe('the version of the apps', () => {
+  const [OLD, NEW] = ['20270101-010000', '20270102-010000'];
+  const hello = (code: string, seat: number, version: string) => ok(uid(seat), { op: 'hello', code, version });
+  const start = (code: string, version?: string) =>
+    errorOf(uid(0), { op: 'start', code, settings: settings(), ...(version && { version }) });
+  const versions = (code: string) => viewOf(code).players.map(({ version }) => version);
+
+  it('is told by every member for the own seat, and written only when it changes', async () => {
+    const code = await lobby(3);
+    await hello(code, 1, OLD);
+    expect(versions(code)).toEqual([null, OLD, null]);
+    const { writes } = store;
+    await hello(code, 1, OLD);
+    expect(store.writes).toBe(writes);
+    await hello(code, 1, NEW);
+    expect(versions(code)).toEqual([null, NEW, null]);
+    expect(await errorOf('outsider', { op: 'hello', code, version: NEW })).toBe('notFound');
+  });
+
+  it('must be the newest one on every phone before the host can start', async () => {
+    const code = await lobby(4);
+    await ok(uid(0), { op: 'bots', code, count: 1 });
+    await hello(code, 1, NEW);
+    await hello(code, 2, OLD);
+    expect(await start(code, NEW)).toBe('outdated');
+    await hello(code, 2, NEW);
+    // Seat 3 has an app from before this rule: it never tells its version.
+    expect(await start(code, NEW)).toBe('outdated');
+    await ok(uid(0), { op: 'kick', code, pid: 'p4' });
+    // The host counts as well.
+    expect(await start(code, OLD)).toBe('outdated');
+    expect(viewOf(code).stage).toBe('lobby');
+    expect(await start(code, NEW)).toBeNull();
+    expect(versions(code)).toEqual([NEW, NEW, NEW, null]);
+  });
+
+  it('is not checked for the app of a host that does not know the rule', async () => {
+    const code = await lobby(4);
+    await hello(code, 1, NEW);
+    expect(await start(code)).toBeNull();
+  });
+
+  it('finds the outdated seats: people only, and nobody when no version is known', () => {
+    const player = (pid: string, version: string | null, bot = false) => ({ pid, version, bot });
+    expect(outdatedPids([player('p1', null), player('p2', null)])).toEqual([]);
+    expect(outdatedPids([player('p1', NEW), player('p2', NEW), player('p3', null, true)])).toEqual([]);
+    expect(outdatedPids([player('p1', NEW), player('p2', OLD), player('p3', null)])).toEqual(['p2', 'p3']);
+    expect(outdatedPids([player('p1', OLD), player('p2', NEW)])).toEqual(['p1']);
+  });
+});
+
+describe('a seat that comes back on another device', () => {
+  const NEW = 'uid-of-a-new-phone-end';
+  const claim = (code: string, pid: string, who = NEW) => errorOf(who, { op: 'claim', code, pid });
+  const answer = (code: string, approve: boolean, seat = 0, id = seatOf(code, 0).claims[0]?.id ?? 1) =>
+    errorOf(uid(seat), { op: 'answer', code, claim: id, approve });
+  const lookUp = async (code: string, who = NEW) => {
+    const { writes } = store;
+    const reply = await post(who, { op: 'lookup', code });
+    expect(store.writes).toBe(writes);
+    if (!reply.ok) throw new Error(reply.error);
+    return reply.entry!;
+  };
+  const drop = (code: string, pid: string) => store.setPresence(code, pid, clock);
+  const EVERYBODY = ['p1', 'p2', 'p3', 'p4', 'p5', 'p6'];
+
+  it('is offered by the lookup: only seats of people who are offline, never the host or a bot', async () => {
+    const code = await lobby(3);
+    await ok(uid(0), { op: 'bots', code, count: 3 });
+    expect(await lookUp(code)).toEqual({ state: 'lobby', seats: [] });
+    expect(await lookUp(code, uid(1))).toEqual({ state: 'member', seats: [] });
+    drop(code, 'p1');
+    drop(code, 'p3');
+    expect(await lookUp(code)).toEqual({ state: 'lobby', seats: [{ pid: 'p3', name: 'P2', avatarId: 2 }] });
+    await ok(uid(0), { op: 'start', code, settings: settings() });
+    expect(await lookUp(code)).toEqual({ state: 'started', seats: [{ pid: 'p3', name: 'P2', avatarId: 2 }] });
+    expect(await claim(code, 'p3')).toBeNull();
+    expect(await lookUp(code)).toEqual({ state: 'waiting', seats: [] });
+    expect(await errorOf(NEW, { op: 'lookup', code: 'ZZZZ' })).toBe('notFound');
+  });
+
+  it('is refused for a seat in use, the host, a bot and a seat that does not exist', async () => {
+    const code = await lobby(3);
+    await ok(uid(0), { op: 'bots', code, count: 1 });
+    drop(code, 'p1');
+    const { writes } = store;
+    expect(await claim(code, 'p2')).toBe('seatOnline');
+    for (const pid of ['p1', 'p4', 'p9']) expect(await claim(code, pid)).toBe('badRequest');
+    // A member keeps the own seat.
+    drop(code, 'p3');
+    expect(await claim(code, 'p3', uid(1))).toBeNull();
+    expect(store.writes).toBe(writes);
+  });
+
+  it('tells the claimer nothing but the wait, and only the host who asks', async () => {
+    const code = await started(VILLAGE);
+    drop(code, 'p2');
+    expect(await claim(code, 'p2')).toBeNull();
+    expect(secretOf(code, NEW)).toEqual({ claim: 'waiting', name: 'P1', avatarId: 1 });
+    expect(store.node(code)!.members[NEW]).toBeUndefined();
+    expect(seatOf(code, 0).claims).toEqual([{ id: 1, pid: 'p2', name: 'P1', avatarId: 1 }]);
+    for (let seat = 1; seat < VILLAGE.length; seat++) expect(seatOf(code, seat).claims).toEqual([]);
+    const node = store.node(code)!;
+    expect(node.public).not.toContain(NEW);
+    expect(JSON.stringify(node.secrets[uid(0)])).not.toContain(NEW);
+    // Not a member yet.
+    for (const op of ['tick', 'next'] as const) expect(await errorOf(NEW, { op, code, step: viewOf(code).step })).toBe('notFound');
+  });
+
+  it('gets everything of the seat once the host agrees, and the old device is out', async () => {
+    const code = await started(VILLAGE);
+    expect(await choose(code, 1, { kind: 'seer' })).toBeNull();
+    drop(code, 'p2');
+    await claim(code, 'p2');
+    await claim(code, 'p2', 'uid-of-a-rival-end');
+    const before = { seat: seatOf(code, 1), room: viewOf(code) };
+    expect(await answer(code, true, 1)).toBe('notHost');
+    expect(await answer(code, true)).toBeNull();
+
+    expect(secretOf(code, NEW)).toEqual(before.seat);
+    expect(secretOf(code, NEW)).toMatchObject({ role: 'seer', sent: { type: 'night', choice: { kind: 'seer' } } });
+    expect(viewOf(code)).toEqual(before.room);
+    expect(store.node(code)!.members).toMatchObject({ [NEW]: 'p2' });
+    // The rival asked for the same seat.
+    expect(secretOf(code, 'uid-of-a-rival-end')).toBeNull();
+    expect(seatOf(code, 0).claims).toEqual([]);
+
+    expect(secretOf(code, uid(1))).toEqual({ kicked: true, moved: true });
+    expect(store.node(code)!.members[uid(1)]).toBeUndefined();
+    expect(await errorOf(uid(1), { op: 'tick', code, step: viewOf(code).step })).toBe('notFound');
+    // The old device may ask like anybody else.
+    drop(code, 'p2');
+    expect(await claim(code, 'p2', uid(1))).toBeNull();
+    expect(secretOf(code, uid(1))).toEqual({ claim: 'waiting', name: 'P1', avatarId: 1 });
+    expect(await answer(code, true)).toBeNull();
+    expect(secretOf(code, uid(1))).toMatchObject({ role: 'seer' });
+    expect(secretOf(code, NEW)).toEqual({ kicked: true, moved: true });
+  });
+
+  it('stays where it is when the host says no, or when its player is back', async () => {
+    const code = await started(VILLAGE);
+    drop(code, 'p2');
+    await claim(code, 'p2');
+    store.setPresence(code, 'p2', true);
+    const { writes } = store;
+    expect(await answer(code, true)).toBe('seatOnline');
+    expect(store.writes).toBe(writes);
+    expect(await answer(code, false)).toBeNull();
+    expect(secretOf(code, NEW)).toEqual({ claim: 'rejected', name: 'P1', avatarId: 1 });
+    expect(secretOf(code, uid(1))).toMatchObject({ role: 'seer' });
+    expect(seatOf(code, 0).claims).toEqual([]);
+    // An answer to a request that is gone does nothing.
+    expect(await answer(code, true, 0, 1)).toBeNull();
+    expect(secretOf(code, NEW)).toMatchObject({ claim: 'rejected' });
+    // Asking again is allowed.
+    drop(code, 'p2');
+    expect(await claim(code, 'p2')).toBeNull();
+    expect(seatOf(code, 0).claims).toMatchObject([{ id: 2, pid: 'p2' }]);
+  });
+
+  it('can be asked for once per device: the newest request counts, and it can be taken back', async () => {
+    const code = await started(VILLAGE);
+    for (const pid of EVERYBODY) drop(code, pid);
+    await claim(code, 'p2');
+    const { writes } = store;
+    await claim(code, 'p2');
+    expect(store.writes).toBe(writes);
+    await claim(code, 'p3');
+    expect(seatOf(code, 0).claims).toEqual([{ id: 2, pid: 'p3', name: 'P2', avatarId: 2 }]);
+    // A late answer to the first request must not give the second seat away.
+    expect(await answer(code, true, 0, 1)).toBeNull();
+    expect(secretOf(code, NEW)).toMatchObject({ claim: 'waiting' });
+    await ok(NEW, { op: 'unclaim', code });
+    expect(secretOf(code, NEW)).toBeNull();
+    expect(await errorOf('stranger', { op: 'unclaim', code })).toBeNull();
+  });
+
+  it('takes ten waiting requests, and forgets the oldest refusals first', async () => {
+    const code = await started(VILLAGE);
+    drop(code, 'p2');
+    for (let i = 0; i < 10; i++) expect(await claim(code, 'p2', `d${i}`)).toBeNull();
+    expect(await claim(code, 'p2', 'd10')).toBe('busy');
+    for (let i = 0; i < 2; i++) expect(await answer(code, false)).toBeNull();
+    expect(await claim(code, 'p2', 'd10')).toBeNull();
+    expect(roomOf(code).claims).toHaveLength(10);
+    expect(secretOf(code, 'd0')).toBeNull();
+    expect(secretOf(code, 'd1')).toMatchObject({ claim: 'rejected' });
+  });
+
+  it('is forgotten with the seat in the lobby, and by joining as somebody new', async () => {
+    const code = await lobby(3);
+    drop(code, 'p2');
+    drop(code, 'p3');
+    await claim(code, 'p2');
+    await claim(code, 'p3', 'other');
+    await ok(uid(0), { op: 'kick', code, pid: 'p2' });
+    expect(secretOf(code, NEW)).toBeNull();
+    await ok('other', { op: 'join', code, name: 'Other' });
+    expect(secretOf(code, 'other')).toMatchObject({ pid: 'p4', seat: null });
+    expect(roomOf(code).claims).toEqual([]);
+    // The seat of a member can be claimed in the lobby as well.
+    await claim(code, 'p3');
+    expect(await answer(code, true)).toBeNull();
+    expect(secretOf(code, NEW)).toMatchObject({ pid: 'p3', role: null });
+    await ok(uid(2), { op: 'join', code, name: 'Again' });
+    expect(roomOf(code).moved).toEqual([]);
+  });
+});
+
+describe('the pack on the card by day', () => {
+  it('is told to living wolves only, between two nights, with the dead ones', async () => {
+    const roles: RoleId[] = ['villager', 'werewolf', 'wolfCub', 'werewolf', 'cursed', 'seer', 'witch', 'hunter'];
+    const code = await started(roles);
+    const packs = () => roles.map((_, seat) => seatOf(code, seat).pack);
+    expect(packs()).toEqual(Array(8).fill(null));
+    await sleep(code);
+    await patchRoom(code, (_, game) => void Object.assign(game.players[3]!, { alive: false }));
+    for (const phase of ['dawn', 'lastWords', 'successor', 'election', 'discussion', 'vote', 'gallows', 'verdict', 'result'] as const) {
+      const { step } = viewOf(code);
+      await patchRoom(code, (_, game) => {
+        game.phase = phase;
+        // What the public part needs in these steps.
+        game.queue = [0];
+        game.heirFrom = 0;
+        game.poll = { kind: 'lynch', round: 1, voters: [0], candidates: [1], ballots: [] } as unknown as GameState['poll'];
+        game.trial = { id: 1, voters: [0], votes: [], totals: [] } as unknown as GameState['trial'];
+        game.result = { kind: 'lynch', stage: 'count', totals: [], outcome: { type: 'nobody', reason: 'tie' }, verdict: null, mayorLost: false };
+      });
+      expect(viewOf(code).step).toBe(step);
+      expect(packs(), phase).toEqual([null, [2, 3], [1, 3], null, null, null, null, null]);
+    }
+    for (const phase of ['night', 'end'] as const) {
+      await patchRoom(code, (_, game) => void Object.assign(game, { phase, winner: phase === 'end' ? 'wolf' : null }));
+      expect(packs(), phase).toEqual(Array(8).fill(null));
+    }
+  });
+
+  it('is empty for a wolf without mates, and keeps a bitten Cursed unknown until the next night', async () => {
+    const roles: RoleId[] = ['werewolf', 'cursed', 'villager', 'villager', 'villager', 'villager'];
+    const code = await started(roles);
+    await agree(code, [0], [1]);
+    await sleep(code);
+    expect(viewOf(code).game!.phase).toBe('dawn');
+    expect([seatOf(code, 0).pack, seatOf(code, 1).pack]).toEqual([[], null]);
+  });
 });
 
 describe('data stored by an older version', () => {
@@ -1692,12 +1997,13 @@ describe('data stored by an older version', () => {
   function ageOneVersion(code: string, change: object = {}): void {
     const room = roomOf(code);
     const game = room.game!;
-    drop(room, ['wolfPicks', 'orders']);
+    drop(room, ['wolfPicks', 'orders', 'moved', 'claims', 'nextClaim', 'lastGame']);
+    for (const player of room.players) drop(player, ['version']);
     drop(room.settings.rules, LATER);
     drop(game.config.rules, LATER);
     drop(game, ['trial', 'mayorSince', 'heirFrom', 'hunterPick']);
     drop(game.nightData, ['hunter']);
-    if (game.result) drop(game.result, ['verdict', 'mayorLost']);
+    if (game.result) drop(game.result, ['stage', 'verdict', 'mayorLost']);
     if (game.announcement) Object.assign(game, { announcement: { kind: 'dawn', deaths: game.announcement.deaths } });
     Object.assign(game, { unannounced: [], queue: [] }, change);
     // Past `save`, which would already derive the views of the current version.
@@ -1762,6 +2068,17 @@ describe('data stored by an older version', () => {
       expectNoLeak(code);
     }
     expect(viewOf(code).game!.night).toBe(2);
+  });
+
+  it('takes a request for a seat', async () => {
+    const code = await started(VILLAGE);
+    ageOneVersion(code);
+    expect(roomOf(code)).not.toHaveProperty('claims');
+    store.setPresence(code, 'p2', clock);
+    await ok('new-phone', { op: 'claim', code, pid: 'p2' });
+    await ok(uid(0), { op: 'answer', code, claim: 1, approve: true });
+    expect(secretOf(code, 'new-phone')).toMatchObject({ role: 'seer' });
+    expect(secretOf(code, uid(1))).toEqual({ kicked: true, moved: true });
   });
 
   it('plays on without the orders of the names, and draws them for the next game', async () => {
@@ -1838,12 +2155,13 @@ describe('data stored by an older version', () => {
     drop(old.settings.rules, LATER);
     delete (old.settings.rules as { mayor?: boolean }).mayor;
     delete (old.settings as Partial<RoomSettings>).nightWaitsForAll;
-    for (const player of old.players) delete (player as { bot?: boolean }).bot;
+    for (const player of old.players) drop(player, ['bot', 'version']);
+    drop(old, ['lastGame']);
     expect(upgradeRoomView(old)).toEqual(now);
     expect(upgradeRoomView(now)).toEqual(now);
     const { verdict: _verdict, ...oldResult } = { kind: 'lynch', totals: [], outcome: { type: 'nobody', reason: 'tie' }, verdict: null, mayorLost: false } as const;
     const atResult = { ...old, game: { ...old.game!, result: oldResult as unknown as null } };
-    expect(upgradeRoomView(atResult).game!.result).toEqual({ ...oldResult, verdict: null });
+    expect(upgradeRoomView(atResult).game!.result).toEqual({ ...oldResult, stage: 'count', verdict: null });
     const { mayorLost: _lost, ...noTitle } = oldResult;
     expect(upgradeRoomView({ ...old, game: { ...old.game!, result: noTitle as unknown as null } }).game!.result).toMatchObject({ mayorLost: false });
     const oldRules = { ...defaultRules() };
@@ -1853,10 +2171,12 @@ describe('data stored by an older version', () => {
     expect(upgradeRoomView({ ...old, pausedLeft: 5 }).pausedAt).toBe(now.stepStartedAt);
 
     const seat = seatOf(code, 0);
-    const { control: _control, order: _order, ...oldSeat } = seat;
-    expect(upgradeSeat(oldSeat as SeatState)).toEqual({ ...seat, control: null, order: null });
+    const { control: _control, order: _order, pack: _pack, claims: _claims, ...oldSeat } = seat;
+    expect(upgradeSeat(oldSeat as SeatState)).toEqual({ ...seat, control: null, order: null, pack: null, claims: [] });
     expect(upgradeSeat(seat)).toEqual(seat);
-    expect(upgradeSeat({ kicked: true })).toEqual({ kicked: true });
+    for (const other of [{ kicked: true }, { kicked: true, moved: true }, { claim: 'waiting', name: 'An', avatarId: 1 }] as const) {
+      expect(upgradeSeat(other)).toEqual(other);
+    }
     const wolfSeat = (task: object) => ({ ...seat, view: { kind: 'night', card: null, loverId: null, task: { kind: 'wolf', ...task } } }) as unknown as SeatState;
     for (const [task, cubDied] of [
       [{ limit: 2, cubLost: false }, true],

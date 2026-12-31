@@ -64,11 +64,11 @@ describe('bots in the lobby', () => {
     expect(await setBots(code, 3, 'outsider')).toBe('notFound');
     expect(await setBots(code, 3)).toBeNull();
     expect(viewOf(code).players).toEqual([
-      { pid: 'p1', name: 'Minh', bot: false, avatarId: expect.any(Number) },
-      { pid: 'p2', name: 'Lan', bot: false, avatarId: expect.any(Number) },
-      { pid: 'p3', name: 'Máy 1', bot: true, avatarId: 3 },
-      { pid: 'p4', name: 'Máy 2', bot: true, avatarId: 4 },
-      { pid: 'p5', name: 'Máy 3', bot: true, avatarId: 5 },
+      { pid: 'p1', name: 'Minh', bot: false, avatarId: expect.any(Number), version: null },
+      { pid: 'p2', name: 'Lan', bot: false, avatarId: expect.any(Number), version: null },
+      { pid: 'p3', name: 'Máy 1', bot: true, avatarId: 3, version: null },
+      { pid: 'p4', name: 'Máy 2', bot: true, avatarId: 4, version: null },
+      { pid: 'p5', name: 'Máy 3', bot: true, avatarId: 5, version: null },
     ]);
     const { writes } = store;
     expect(await setBots(code, 3)).toBeNull();

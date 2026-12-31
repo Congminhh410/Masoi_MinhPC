@@ -5,6 +5,7 @@ import type { PlayerId } from '../engine';
 import { useCountdown } from '../passplay/useCountdown';
 import { SeatAvatar } from './Avatar';
 import { Logo } from './Logo';
+import { UpdateNote } from './Update';
 import { YouTag, useViewer } from './Viewer';
 import { Icon } from './icons';
 import { cue, isSoundOn, setSound } from './sound';
@@ -36,6 +37,8 @@ function useFade(box: RefObject<HTMLElement | null>): void {
 
 interface ShellProps {
   title: ReactNode;
+  /** In the place of the logo. */
+  brand?: ReactNode;
   /** Buttons of the header. Must be the same for every seat on private screens. */
   menu?: ReactNode;
   /** Shown right below the header. */
@@ -45,7 +48,7 @@ interface ShellProps {
 }
 
 /** As tall as the phone: only the middle scrolls. */
-export function Shell({ title, menu, banner, footer, children }: ShellProps) {
+export function Shell({ title, brand, menu, banner, footer, children }: ShellProps) {
   const [shownAt] = useState(() => Date.now());
   function guard(event: MouseEvent) {
     if (Date.now() - shownAt < TAP_GUARD_MS) event.stopPropagation();
@@ -58,12 +61,13 @@ export function Shell({ title, menu, banner, footer, children }: ShellProps) {
   return (
     <div className="app">
       <header className="top">
-        <Logo className="brand" />
+        {brand ?? <Logo className="brand" />}
         <span className="title">{title}</span>
         {menu}
         <MuteButton />
       </header>
       {banner}
+      <UpdateNote />
       <main ref={main}>{children}</main>
       {footer && (
         <div className="foot" onClickCapture={guard}>
@@ -307,7 +311,7 @@ export function HoldToReveal({ cover, children, onSeen }: HoldToRevealProps) {
     <button
       ref={card}
       type="button"
-      className="hold"
+      className={held ? 'hold open' : 'hold'}
       onPointerDown={(event) => {
         if (event.button !== 0) return;
         // Keeps the release event even when the finger slides off the card.

@@ -1,6 +1,5 @@
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
-import { ROLES } from '../../engine';
 import type { PlayerId, PublicView } from '../../engine';
 import type { Presence, RoomClient } from '../../online/client';
 import { orderFor } from '../../online/nameOrder';
@@ -11,15 +10,18 @@ import { useWakeLock } from '../../online/useWakeLock';
 import { AvatarContext, SeatAvatar } from '../Avatar';
 import { LogList } from '../InfoSheets';
 import { RolesSheet } from '../RolesSheet';
+import { VersionLine, useHasUpdate } from '../Update';
 import { ViewerContext, YouTag, useViewer } from '../Viewer';
 import { HoldToReveal, Sheet, TimerBar, clockText } from '../components';
-import { T, TEAM_NAMES } from '../text';
-import { Fit } from './Fit';
+import { dayGoal } from '../roleGuide';
+import { T } from '../text';
+import { Banner, CardCover, CardFace, CheckHero, Chip, Chips, Hero, LoverChip, LoverHero } from './CardFace';
 import { Frame, useRequest } from './Frame';
 import { Dawn, Discussion, End, Gallows, LastWords, Poll, Result, Successor, Verdict } from './OnlineDay';
 import { OnlineNight } from './OnlineNight';
 
 const text = T.online.game;
+const card = T.online.card;
 
 export interface GameProps {
   client: RoomClient;
@@ -102,6 +104,8 @@ interface GameFrameProps {
   game: GameProps;
   /** Name of the step. */
   label: string;
+  /** The secret card, on top of the footer. It works without a connection. */
+  hasCard?: boolean;
   /** The player's own buttons, above `footer`. They must lock themselves without a connection. */
   ownFooter?: ReactNode;
   footer?: ReactNode;
@@ -109,14 +113,22 @@ interface GameFrameProps {
 }
 
 /** Every screen of a running game: step and clock, the menu, and the news that the game is paused. */
-export function GameFrame({ game, label, ownFooter, footer, children }: GameFrameProps) {
+export function GameFrame({ game, label, hasCard = false, ownFooter, footer, children }: GameFrameProps) {
   const { room, now } = game;
   return (
     <Frame
+      code={room.code}
       title={<StepTitle room={room} now={now} label={label} />}
       menu={<GameMenu {...game} />}
       banner={isPaused(room) && <PauseBanner {...game} />}
-      ownFooter={ownFooter}
+      ownFooter={
+        (hasCard || ownFooter) && (
+          <>
+            {hasCard && <SecretCard {...game} />}
+            {ownFooter}
+          </>
+        )
+      }
       footer={footer}
     >
       {children}
@@ -152,16 +164,20 @@ export function StepBar({ room, now, seconds }: Pick<GameProps, 'room' | 'now'> 
 /** Step name and clock, the same for everybody. */
 function StepTitle({ room, now, label }: Pick<GameProps, 'room' | 'now'> & { label: string }) {
   const timed = room.deadline !== null || room.pausedLeft !== null;
+  const { phase, night, players } = gameOf(room);
+  const isNight = phase === 'night';
+  const alive = players.filter((player) => player.alive).length;
   return (
     <>
-      <b className={gameOf(room).phase === 'night' ? 'nightstep' : undefined}>{label}</b>
+      <b className={isNight ? 'nightstep' : undefined}>{label}</b>
       <br />
+      {isNight && `${text.nightLine(night)} · `}
       {timed && (
         <>
           <StepClock room={room} now={now} /> ·{' '}
         </>
       )}
-      {text.aliveCount(gameOf(room).players.filter((player) => player.alive).length)}
+      {isNight ? text.aliveShort(alive) : text.aliveCount(alive)}
     </>
   );
 }
@@ -237,11 +253,12 @@ function LogSheet({ room, onExit, onClose }: SheetProps) {
 /** One button for all, so that the header stays a single row. Each choice replaces the list of choices. */
 function GameMenu(props: GameProps) {
   const { room, seat } = props;
+  const hasUpdate = useHasUpdate();
   const [sheet, setSheet] = useState<'menu' | 'players' | 'log' | 'roles' | 'restart' | null>(null);
   const close = () => setSheet(null);
   return (
     <>
-      <button type="button" className="small ghost" aria-haspopup="dialog" onClick={() => setSheet('menu')}>
+      <button type="button" className={hasUpdate ? 'small ghost dot' : 'small ghost'} aria-haspopup="dialog" onClick={() => setSheet('menu')}>
         {text.menu}
       </button>
       {sheet === 'menu' && (
@@ -260,6 +277,7 @@ function GameMenu(props: GameProps) {
               {text.restart}
             </button>
           )}
+          <VersionLine />
         </Sheet>
       )}
       {sheet === 'players' && <PlayersSheet {...props} onClose={close} />}
@@ -270,55 +288,61 @@ function GameMenu(props: GameProps) {
   );
 }
 
-/** Own role, only while pressed. Fixed height, so that nothing below it moves. */
+/** Own role and the news of the night, only while pressed. Sits on the buttons and opens upwards, so that nothing moves. */
 export function SecretCard({ room, seat, check }: Pick<GameProps, 'room' | 'seat' | 'check'>) {
-  const { name, team, description } = ROLES[seat.role!];
-  const { players } = gameOf(room);
-  const { view } = seat;
+  const role = seat.role!;
+  const { players, rules } = gameOf(room);
+  const { view, potions, pack } = seat;
+  const name = (id: PlayerId) => players[id]!.name;
+  const lover = seat.loverId === null ? null : name(seat.loverId);
   const isLoverUp = view.kind === 'ballot' && view.options.some(({ isLover }) => isLover);
-  const isBound = isLoverUp || (view.kind === 'verdict' && !view.canDie);
-  const extras = [
-    seat.potions && text.potions(seat.potions.heal, seat.potions.poison),
-    seat.loverId !== null && text.lover(players[seat.loverId]!.name),
-    isBound && (isLoverUp ? text.loverBallot : text.loverTrial),
-  ].filter(Boolean);
-  const title = (
-    <span>
-      <b className="name">{name}</b> · {TEAM_NAMES[team]}
-    </span>
+  const { goal, fact } = dayGoal(role, rules);
+  const hasPack = pack !== null && pack.length > 0;
+
+  let hero: ReactNode = (
+    <Hero tone="gold" label={card.goal}>
+      {goal}
+    </Hero>
   );
+  if (check) hero = <CheckHero check={check} label={card.lastCheck} name={name(check.id)} />;
+  else if (hasPack) {
+    hero = (
+      <Hero tone="red" label={card.wolf.pack}>
+        {pack.map((id, i) => (
+          <Fragment key={id}>
+            {i > 0 && ', '}
+            {players[id]!.alive ? name(id) : <s>{name(id)}</s>}
+          </Fragment>
+        ))}
+      </Hero>
+    );
+  } else if (lover !== null) hero = <LoverHero name={lover} />;
+  const isLoverHero = !check && !hasPack;
   return (
-    <HoldToReveal
-      onSeen={() => undefined}
-      cover={
-        <span className="minicard">
-          <span className="glyph" aria-hidden="true">
-            ?
-          </span>
-          <span className="lines">
-            <b>{text.card(players[seat.seat!]!.name)}</b>
-            <span className="muted">{T.reveal.hold}</span>
-          </span>
-        </span>
-      }
-    >
-      <span className={`minicard ${team}`}>
-        {check || isBound ? (
-          <Fit>
-            <span className="lines">
-              {title}
-              {extras.length > 0 && <span className="muted">{extras.join(' ')}</span>}
-              {check && <b>{text.lastCheck(players[check.id]!.name, check.isWolf)}</b>}
-            </span>
-          </Fit>
-        ) : (
-          <span className="lines">
-            {title}
-            <span className="muted">{[...extras, description].join(' ')}</span>
-          </span>
-        )}
-      </span>
-    </HoldToReveal>
+    <div className="dock">
+      <HoldToReveal onSeen={() => undefined} cover={<CardCover title={card.own} hint={card.holdDay} />}>
+        <CardFace role={role} isDay>
+          {hero}
+          {lover !== null && view.kind === 'verdict' && !view.canDie && <Banner tone="blue">{card.loverTrial(lover)}</Banner>}
+          <Chips>
+            {hasPack && <Chip>{card.keepSecret}</Chip>}
+            {fact && <Chip>{fact}</Chip>}
+            {potions && (
+              <>
+                <Chip tone={potions.heal ? 'green' : undefined} used={!potions.heal}>
+                  {potions.heal ? card.healLeft : card.healUsed}
+                </Chip>
+                <Chip tone={potions.poison ? 'green' : undefined} used={!potions.poison}>
+                  {potions.poison ? card.poisonLeft : card.poisonUsed}
+                </Chip>
+              </>
+            )}
+            {isLoverUp && <Chip tone="blue">{card.loverBallot}</Chip>}
+            {lover !== null && !isLoverHero && <LoverChip name={lover} />}
+          </Chips>
+        </CardFace>
+      </HoldToReveal>
+    </div>
   );
 }
 

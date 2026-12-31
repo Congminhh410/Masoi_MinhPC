@@ -1,6 +1,6 @@
 import { MAX_PLAYERS, ROLE_IDS, defaultRules, defaultTimers } from '../src/engine';
 import type { HouseRules, NightChoice, PlayerId, RoleCounts, Timers } from '../src/engine';
-import { AVATAR_COUNT, CODE_LENGTH } from '../src/online/protocol';
+import { AVATAR_COUNT, CODE_LENGTH, VERSION_FORMAT } from '../src/online/protocol';
 import type { RoomRequest, RoomSettings, SeatAction } from '../src/online/protocol';
 
 class BadRequest extends Error {}
@@ -167,6 +167,12 @@ function parseAvatar(value: object): { avatarId?: number } {
   return 'avatarId' in value ? { avatarId: integer(value.avatarId, 0, AVATAR_COUNT - 1) } : {};
 }
 
+function parseVersion(value: unknown): string {
+  const version = text(value, 20);
+  if (!VERSION_FORMAT.test(version)) throw new BadRequest();
+  return version;
+}
+
 function parse(value: unknown): RoomRequest {
   const op = typeof value === 'object' && value !== null ? (value as Fields).op : undefined;
   const read = (...keys: string[]) => {
@@ -186,15 +192,31 @@ function parse(value: unknown): RoomRequest {
       return { op, code: all.code, name: text(all.name, 200), ...avatar };
     }
     case 'leave':
+    case 'lookup':
+    case 'unclaim':
       return { op, code: read().code };
+    case 'hello': {
+      const all = read('version');
+      return { op, code: all.code, version: parseVersion(all.version) };
+    }
+    case 'answer': {
+      const all = read('claim', 'approve');
+      return { op, code: all.code, claim: integer(all.claim, 1, Number.MAX_SAFE_INTEGER), approve: boolean(all.approve) };
+    }
+    case 'claim':
     case 'kick': {
       const all = read('pid');
       return { op, code: all.code, pid: text(all.pid, 20) };
     }
-    case 'settings':
-    case 'start': {
+    case 'settings': {
       const all = read('settings');
       return { op, code: all.code, settings: parseSettings(all.settings) };
+    }
+    case 'start': {
+      const isNew = 'version' in (value as object);
+      const all = read('settings', ...(isNew ? ['version'] : []));
+      const version = isNew ? { version: parseVersion(all.version) } : {};
+      return { op, code: all.code, settings: parseSettings(all.settings), ...version };
     }
     case 'bots': {
       const all = read('count');

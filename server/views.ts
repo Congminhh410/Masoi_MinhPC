@@ -1,4 +1,4 @@
-import { privateView, publicView } from '../src/engine';
+import { isWolfRole, privateView, publicView } from '../src/engine';
 import type { GameState, PlayerId, PublicView } from '../src/engine';
 import type { RoomView, SeatAction, SeatState, SeatView } from '../src/online/protocol';
 import { allConfirmed } from './room';
@@ -29,12 +29,12 @@ function blankCount(game: GameState): number {
 }
 
 export function roomView(room: Room): RoomView {
-  const { code, settings, step, stepStartedAt, deadline, pausedLeft, pausedAt, game } = room;
+  const { code, settings, step, stepStartedAt, deadline, pausedLeft, pausedAt, game, lastGame } = room;
   return {
     code,
     stage: game ? 'game' : 'lobby',
     hostPid: room.players[0]!.pid,
-    players: room.players.map(({ pid, name, bot, avatarId }) => ({ pid, name, bot, avatarId })),
+    players: room.players.map(({ pid, name, bot, avatarId, version }) => ({ pid, name, bot, avatarId, version })),
     settings,
     step,
     stepStartedAt,
@@ -45,6 +45,7 @@ export function roomView(room: Room): RoomView {
     votedCount: game ? votedCount(game) : 0,
     blankCount: game ? blankCount(game) : 0,
     speakersLeft: game?.phase === 'lastWords' ? game.queue.length : 0,
+    lastGame,
   };
 }
 
@@ -86,12 +87,31 @@ function hostControl(room: Room, game: GameState): SeatState['control'] {
   }
 }
 
+/** By role, like the night view: a bitten Cursed is not one of them yet. At night the night view tells it. */
+function dayPack({ phase, players }: GameState, seat: PlayerId): SeatState['pack'] {
+  const { alive, role } = players[seat]!;
+  if (phase === 'night' || phase === 'end' || !alive || !isWolfRole(role)) return null;
+  return players.filter((player) => player.id !== seat && isWolfRole(player.role)).map(({ id }) => id);
+}
+
+/** For the host only. Never tells a uid. */
+function openClaims({ claims, players }: Room): SeatState['claims'] {
+  return claims
+    .filter(({ rejected }) => !rejected)
+    .map(({ id, pid }) => {
+      const { name, avatarId } = players.find((player) => player.pid === pid)!;
+      return { id, pid, name, avatarId };
+    });
+}
+
 export function seatView(room: Room, seat: PlayerId): SeatState {
   const { game, step } = room;
   const { pid } = room.players[seat]!;
+  // Seat 0 is the host.
+  const claims = seat === 0 ? openClaims(room) : [];
   if (!game) {
     const view = { kind: 'none' } as const;
-    return { step, pid, seat: null, order: null, role: null, loverId: null, potions: null, view, sent: null, packVotes: null, control: null };
+    return { step, pid, seat: null, order: null, role: null, loverId: null, potions: null, view, sent: null, packVotes: null, control: null, pack: null, claims };
   }
   const { role, loverId } = game.players[seat]!;
   const view = privateView(game, seat);
@@ -107,8 +127,9 @@ export function seatView(room: Room, seat: PlayerId): SeatState {
     view,
     sent: sentAction(room, game, seat),
     packVotes: view.kind === 'night' && view.task.kind === 'wolf' ? packVotes(room, game) : null,
-    // Seat 0 is the host.
     control: seat === 0 ? hostControl(room, game) : null,
+    pack: dayPack(game, seat),
+    claims,
   };
 }
 
@@ -124,6 +145,12 @@ export interface RoomNode {
 
 export function toNode(room: Room): RoomNode {
   const kicked: SeatView = { kicked: true };
+  const moved: SeatView = { kicked: true, moved: true };
+  const claims = room.claims.map(({ uid, pid, rejected }): [string, string] => {
+    const { name, avatarId } = room.players.find((player) => player.pid === pid)!;
+    const view: SeatView = { claim: rejected ? 'rejected' : 'waiting', name, avatarId };
+    return [uid, JSON.stringify(view)];
+  });
   // Nobody reads the seat of a bot, so its secrets are not written.
   const people = room.players.map(({ uid, pid, bot }, seat) => ({ uid, pid, bot, seat })).filter(({ bot }) => !bot);
   return {
@@ -133,6 +160,8 @@ export function toNode(room: Room): RoomNode {
     public: JSON.stringify(roomView(room)),
     secrets: Object.fromEntries([
       ...room.kicked.map((uid) => [uid, JSON.stringify(kicked)]),
+      ...room.moved.map((uid) => [uid, JSON.stringify(moved)]),
+      ...claims,
       ...people.map(({ uid, seat }) => [uid, JSON.stringify(seatView(room, seat))]),
     ]),
   };

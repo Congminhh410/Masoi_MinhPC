@@ -2,6 +2,7 @@ import type {
   ActionError,
   HouseRules,
   JudgeVote,
+  LogEntry,
   NightChoice,
   PlayerId,
   PrivateView,
@@ -10,6 +11,7 @@ import type {
   RoleId,
   SetupError,
   Timers,
+  Winner,
   WolfTie,
 } from '../engine';
 
@@ -25,6 +27,10 @@ export const NIGHT_MIN_MAX_MS = NIGHT_MIN_MS + NIGHT_MIN_SPREAD_MS;
 export const NAME_LENGTH = 16;
 export const CODE_LENGTH = 4;
 export const AVATAR_COUNT = 12;
+/** Requests to take over a seat that may wait at the same time in one room. */
+export const MAX_CLAIMS = 10;
+/** Build time of an app, so that a later one is also the greater text. `dev`: not from a build. */
+export const VERSION_FORMAT = /^(\d{8}-\d{6}|dev)$/;
 
 /** For bots and for players of an older version, who never chose an avatar. */
 export const pidAvatar = (pid: string) => Number(pid.slice(1)) % AVATAR_COUNT;
@@ -43,6 +49,13 @@ export interface RoomSettings {
 
 /** Name of the n-th player that the server plays. */
 export const botName = (n: number) => `Máy ${n}`;
+
+/** People whose app is older than the newest one in the room. An app that never told its version is old. */
+export function outdatedPids(players: Pick<RoomView['players'][number], 'pid' | 'bot' | 'version'>[]): string[] {
+  const people = players.filter(({ bot }) => !bot);
+  const newest = people.map(({ version }) => version ?? '').reduce((a, b) => (a > b ? a : b), '');
+  return people.filter(({ version }) => (version ?? '') !== newest).map(({ pid }) => pid);
+}
 
 /** An engine action without `actorId`: the server takes the seat from the login. */
 export type SeatAction =
@@ -64,7 +77,17 @@ export type RoomRequest =
   | { op: 'settings'; code: string; settings: RoomSettings }
   /** The wanted number of bots, not a change: a double tap is harmless. */
   | { op: 'bots'; code: string; count: number }
-  | { op: 'start'; code: string; settings: RoomSettings }
+  /** `version`: of the host. An older app does not send it: then the versions of the others are not checked. */
+  | { op: 'start'; code: string; settings: RoomSettings; version?: string }
+  /** Tells the version of the own app. */
+  | { op: 'hello'; code: string; version: string }
+  /** Who am I in this room, and which seats could be mine? Changes nothing. */
+  | { op: 'lookup'; code: string }
+  /** Asks the host for the seat of a player who is offline. */
+  | { op: 'claim'; code: string; pid: string }
+  | { op: 'unclaim'; code: string }
+  /** The host answers a claim, by its id. */
+  | { op: 'answer'; code: string; claim: number; approve: boolean }
   | { op: 'act'; code: string; step: number; action: SeatAction }
   | { op: 'next'; code: string; step: number }
   | { op: 'pause'; code: string; step: number; paused: boolean }
@@ -89,11 +112,39 @@ export type RoomError =
   | 'staleStep'
   | 'tooEarly'
   | 'paused'
-  | 'badSetup';
+  | 'badSetup'
+  /** Somebody in the room has an older app. */
+  | 'outdated'
+  /** The seat is in use, so nobody else may take it. */
+  | 'seatOnline';
 
 export type ApiError = RoomError | ActionError;
 
-export type ApiReply = { ok: true; code?: string } | { ok: false; error: ApiError; setupErrors?: SetupError[] };
+/** A person in a room, without anything private. */
+export interface PersonView {
+  pid: string;
+  name: string;
+  avatarId: number;
+}
+
+export interface RoomEntry {
+  /** `waiting`: the host has not answered the claim yet. The others are no members: what the room is doing. */
+  state: 'member' | 'waiting' | 'lobby' | 'started';
+  /** Offline seats that can be claimed. */
+  seats: PersonView[];
+}
+
+export type ApiReply = { ok: true; code?: string; entry?: RoomEntry } | { ok: false; error: ApiError; setupErrors?: SetupError[] };
+
+/** The game that has just ended, for everybody in the lobby until the next one starts. */
+export interface LastGame {
+  /** By seat, as they were in that game. */
+  names: string[];
+  avatarIds: number[];
+  winner: Winner;
+  /** Complete: nothing is secret any more. */
+  log: LogEntry[];
+}
 
 /** Everything a member may read. Never contains a uid. */
 export interface RoomView {
@@ -101,7 +152,11 @@ export interface RoomView {
   stage: 'lobby' | 'game';
   hostPid: string;
   /** In seat order once the game runs. */
-  players: { pid: string; name: string; bot: boolean; avatarId: number }[];
+  players: (PersonView & {
+    bot: boolean;
+    /** Of the app. Null: not told, by an older one. */
+    version: string | null;
+  })[];
   settings: RoomSettings;
   step: number;
   /** Server clock, like `deadline`. */
@@ -119,11 +174,14 @@ export interface RoomView {
   blankCount: number;
   /** Players who still say their last words, the speaker included. */
   speakersLeft: number;
+  /** Null after a game that was dropped, and once the next one has started. */
+  lastGame: LastGame | null;
 }
 
 /** What one player may read besides the room. */
 export interface SeatState {
   kicked?: false;
+  claim?: undefined;
   /** Same as in the matching RoomView: the two are delivered separately. */
   step: number;
   pid: string;
@@ -144,6 +202,19 @@ export interface SeatState {
    * `from`: server time from which it is possible. Null at night until every living player has confirmed.
    */
   control: { from: number | null; sent: boolean } | null;
+  /** The other wolves, the dead included. For a living wolf between two nights only. */
+  pack: PlayerId[] | null;
+  /** Who asks for a seat. Empty for everybody but the host. */
+  claims: (PersonView & { id: number })[];
 }
 
-export type SeatView = SeatState | { kicked: true };
+/** For somebody who asked for a seat. This is all they learn before the host agrees. */
+export interface ClaimState {
+  kicked?: false;
+  claim: 'waiting' | 'rejected';
+  name: string;
+  avatarId: number;
+}
+
+/** `moved`: another device has the seat now. */
+export type SeatView = SeatState | ClaimState | { kicked: true; moved?: true; claim?: undefined };

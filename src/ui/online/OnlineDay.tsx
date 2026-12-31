@@ -1,10 +1,12 @@
 import { useState } from 'react';
+import { hasFateNext } from '../../engine';
 import type { JudgeVote, PlayerId, PollResult } from '../../engine';
 import { SeatAvatar } from '../Avatar';
 import { LogButton } from '../InfoSheets';
 import {
   DawnDetails,
   EndDetails,
+  FateDetails,
   GallowsArt,
   LastNight,
   MayorLost,
@@ -12,6 +14,7 @@ import {
   Roster,
   VoteTable,
   afterDawn,
+  afterFate,
   useResultCue,
 } from '../PublicScreens';
 import { RolesButton } from '../RolesSheet';
@@ -22,7 +25,7 @@ import type { IconName } from '../icons';
 import { T, resultText, verdictText } from '../text';
 import { Choices, Frame, useRequest } from './Frame';
 import { HostControls } from './HostControls';
-import { GameFrame, NextControl, SecretCard, StepBar, StepClock, gameOf, isPaused } from './OnlineGame';
+import { GameFrame, NextControl, StepBar, StepClock, gameOf, isPaused } from './OnlineGame';
 import type { GameProps } from './OnlineGame';
 import { HomeButton } from './StatusScreen';
 
@@ -35,13 +38,13 @@ export function Dawn(props: GameProps) {
     <GameFrame
       game={props}
       label={T.dawn.title(game.night)}
+      hasCard
       ownFooter={
         game.announcement!.deaths.length > 0 && <ReplayButton label={T.dawn.replay} onReplay={() => setRun(run + 1)} />
       }
       footer={<NextControl {...props} label={afterDawn(game)} />}
     >
       <DawnDetails view={game} run={run} />
-      <SecretCard {...props} />
     </GameFrame>
   );
 }
@@ -53,7 +56,7 @@ export function LastWords(props: GameProps) {
   const speaker = game.waitingFor[0]!;
   const mine = seat.seat === speaker;
   return (
-    <GameFrame game={props} label={T.lastWords.title(game.night)} footer={<HostControls {...props} waiting={T.lastWords.wait} />}>
+    <GameFrame game={props} label={T.lastWords.title(game.night)} hasCard footer={<HostControls {...props} waiting={T.lastWords.wait} />}>
       <StepBar room={room} now={now} seconds={game.timers.night} />
       <div className="grow center">
         <Portrait seat={speaker} />
@@ -61,7 +64,6 @@ export function LastWords(props: GameProps) {
         <p>{mine ? T.lastWords.speak : T.lastWords.listen}</p>
         {room.speakersLeft > 1 && <p className="muted">{T.lastWords.left(room.speakersLeft)}</p>}
       </div>
-      <SecretCard {...props} />
     </GameFrame>
   );
 }
@@ -77,13 +79,12 @@ export function Successor(props: GameProps) {
   const bar = <StepBar room={room} now={now} seconds={game.timers.night} />;
   if (view.kind !== 'successor') {
     return (
-      <GameFrame game={props} label={label} footer={<HostControls {...props} />}>
+      <GameFrame game={props} label={label} hasCard footer={<HostControls {...props} />}>
         {bar}
         <div className="grow center">
           <Heading>{T.successor.wait}</Heading>
           <p className="muted">{T.successor.random}</p>
         </div>
-        <SecretCard {...props} />
       </GameFrame>
     );
   }
@@ -131,6 +132,7 @@ export function Discussion(props: GameProps) {
     <GameFrame
       game={props}
       label={T.day.discussionTitle(game.night)}
+      hasCard
       footer={
         <>
           <HostControls {...props} waiting={text.day.waitVote} />
@@ -155,7 +157,6 @@ export function Discussion(props: GameProps) {
         </div>
       </div>
       <StepBar room={room} now={now} seconds={game.timers.discussion} />
-      <SecretCard {...props} />
       <LastNight view={game} />
       <Roster view={game} />
     </GameFrame>
@@ -198,6 +199,7 @@ export function Poll(props: GameProps) {
     <GameFrame
       game={props}
       label={label}
+      hasCard
       footer={
         <>
           {sent ? (
@@ -225,7 +227,6 @@ export function Poll(props: GameProps) {
       <p className="muted">
         {kind === 'election' ? T.poll.electionHint : T.poll.lynchHint} {round === 2 && T.poll.second}
       </p>
-      <SecretCard {...props} />
       {view.weight === 2 && <Notice kind="warn">{T.poll.double}</Notice>}
       <Choices paused={paused}>
         <PlayerGrid
@@ -255,6 +256,7 @@ export function Gallows(props: GameProps) {
     <GameFrame
       game={props}
       label={T.trial.speechTitle(game.night)}
+      hasCard
       footer={<HostControls {...props} waiting={T.trial.wait} />}
     >
       <StepBar room={room} now={now} seconds={game.timers.night} />
@@ -264,7 +266,6 @@ export function Gallows(props: GameProps) {
         <p>{mine ? T.trial.speak : T.trial.listen}</p>
         <p className="muted">{T.trial.totals(rows)}</p>
       </div>
-      <SecretCard {...props} />
     </GameFrame>
   );
 }
@@ -325,6 +326,7 @@ export function Verdict(props: GameProps) {
     <GameFrame
       game={props}
       label={label}
+      hasCard
       footer={
         <>
           {sent !== null ? (
@@ -350,7 +352,6 @@ export function Verdict(props: GameProps) {
       <p className="muted">
         {T.trial.rule} {game.mayorDouble && T.trial.mayor} {T.trial.secret}
       </p>
-      <SecretCard {...props} />
       {view.weight === 2 && <Notice kind="warn">{T.poll.double}</Notice>}
       <Choices paused={paused}>
         <div className="verdict" role="group" aria-label={T.trial.own}>
@@ -398,6 +399,15 @@ export function Result(props: GameProps) {
   const isSuccession = result.kind === 'succession';
   const { outcome } = result;
   useResultCue(result);
+  if (result.stage === 'fate') {
+    return (
+      <GameFrame game={props} label={T.fate.title(game.night)} footer={<NextControl {...props} label={afterFate(game)} />}>
+        <FateDetails view={game} />
+      </GameFrame>
+    );
+  }
+  // The next screen tells it.
+  const isOpen = hasFateNext(result);
   return (
     <GameFrame
       game={props}
@@ -407,10 +417,12 @@ export function Result(props: GameProps) {
       <Heading>{isSuccession ? T.successor.announced : T.poll.count}</Heading>
       {!result.verdict && !isSuccession && <VoteTable totals={result.totals} names={names} blank={room.blankCount} />}
       {(outcome.type === 'mayor' || outcome.type === 'heir') && <Portrait seat={outcome.id} />}
-      <Notice kind="warn">
-        <b>{resultText(result, names)}</b>
-      </Notice>
-      <MayorLost view={game} lost={result.mayorLost} />
+      {!isOpen && (
+        <Notice kind="warn">
+          <b>{resultText(result, names)}</b>
+        </Notice>
+      )}
+      <MayorLost view={game} lost={!isOpen && result.mayorLost} />
       {result.verdict && <VerdictGroups verdict={result.verdict} names={names} />}
     </GameFrame>
   );
@@ -424,6 +436,7 @@ export function End({ client, room, seat, onExit }: GameProps) {
   const names = game.players.map((player) => player.name);
   return (
     <Frame
+      code={room.code}
       title={T.end.title}
       menu={<RolesButton game={game} ownPhone />}
       footer={

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { MAX_PLAYERS, MIN_PLAYERS, ROLES, ROLE_IDS, isUnique, suggestRoles } from '../engine';
 import type { LogEntry, PlayerId } from '../engine';
 import { SeatAvatar } from './Avatar';
+import { VersionLine } from './Update';
 import { Sheet } from './components';
 import { T, TEAM_NAMES, formatLog } from './text';
 
@@ -171,6 +172,7 @@ export function LogSheet({ log, names, over, onQuit, onRestart, onClose }: LogPr
           {text.quit}
         </button>
       )}
+      <VersionLine />
     </Sheet>
   );
 }

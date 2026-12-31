@@ -61,6 +61,18 @@ export function RolesSheet({ game: { roles, rules }, ownPhone = false, onClose }
           </ul>
         </div>
       </details>
+      {ownPhone && (
+        <details className="flow">
+          <summary>{text.card}</summary>
+          <div>
+            <ul>
+              {text.cardHelp.map((line) => (
+                <li key={line}>{line}</li>
+              ))}
+            </ul>
+          </div>
+        </details>
+      )}
       {roles.map((id) => {
         const { name, team } = ROLES[id];
         const { what, when, tip } = guide[id];
@@ -79,7 +91,7 @@ export function RolesSheet({ game: { roles, rules }, ownPhone = false, onClose }
                 <>
                   <dt>{text.how}</dt>
                   <dd>
-                    {T.online.night.card.witchWait}
+                    {text.witchWait}
                     <br />
                     {witchGuide(ALL_POTIONS, rules, roles)}
                   </dd>

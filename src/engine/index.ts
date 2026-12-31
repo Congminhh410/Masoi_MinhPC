@@ -1,3 +1,4 @@
+export { hasFateNext, isFate, resultStage } from './day';
 export { applyAction, createGame } from './game';
 export { nobodyVotes, packSettled, rankWolfVotes, resolveWolfVotes, samePick, settleBites } from './night';
 export type { PackVote } from './night';

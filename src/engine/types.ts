@@ -181,6 +181,8 @@ export type PollOutcome =
 
 export interface PollResult {
   kind: 'election' | 'lynch' | 'succession';
+  /** 'count': the votes. 'fate': whether the accused lives, shown after the count of a verdict. */
+  stage: 'count' | 'fate';
   totals: { id: PlayerId; votes: number }[];
   outcome: PollOutcome;
   /** Who voted what on life or death. null: no such vote, or the table decided by hand. */

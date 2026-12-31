@@ -78,6 +78,7 @@ export function submitHeir(state: GameState, actorId: PlayerId, target: PlayerId
   state.phase = 'result';
   state.result = {
     kind: 'succession',
+    stage: 'count',
     totals: [],
     outcome: { type: 'heir', id, random: target === null },
     verdict: null,

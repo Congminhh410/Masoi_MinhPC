@@ -17,7 +17,8 @@ export interface RoomSnapshot {
 }
 
 export interface RoomState {
-  status: 'loading' | 'ready' | 'failed' | 'gone' | 'kicked';
+  /** `moved`: another device has the seat now. */
+  status: 'loading' | 'ready' | 'failed' | 'gone' | 'kicked' | 'moved';
   /** Room and own seat of the same step. Null until both arrived. */
   snapshot: RoomSnapshot | null;
   /** Null until it is known. */
@@ -41,7 +42,7 @@ export function useRoom(client: RoomClient, code: string): RoomState {
     let seat: SeatState | null = null;
     let room: RoomView | null = null;
     let over = false;
-    const finish = (result: 'gone' | 'kicked') => {
+    const finish = (result: 'gone' | 'kicked' | 'moved') => {
       over = true;
       setStatus(result);
     };
@@ -58,8 +59,9 @@ export function useRoom(client: RoomClient, code: string): RoomState {
     setStatus('loading');
     const stop = client.watch(code, {
       onSeat(next) {
-        if (next === null) finish('gone');
-        else if (next.kicked) finish('kicked');
+        // Somebody who only asks for a seat has none.
+        if (next === null || next.claim) finish('gone');
+        else if (next.kicked) finish(next.moved ? 'moved' : 'kicked');
         else {
           seat = next;
           update();

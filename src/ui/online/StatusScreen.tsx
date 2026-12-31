@@ -41,6 +41,20 @@ export function HomeButton({ onExit, primary = false }: { onExit(): void; primar
   );
 }
 
+/** In the header of the forms. */
+export function HomeMenu({ onExit }: { onExit(): void }) {
+  return (
+    <button type="button" className="small ghost" onClick={onExit}>
+      {text.home}
+    </button>
+  );
+}
+
+/** Next to the button: the avatars may fill the screen above. */
+export function ErrorNotice({ error }: { error: string }) {
+  return <div role="alert">{error && <Notice kind="err">{error}</Notice>}</div>;
+}
+
 /** A part of the app could not be downloaded, the online one unless `heading` names another. */
 export function LoadFailed({ heading = text.status.notLoaded, onExit }: { heading?: string; onExit(): void }) {
   return (

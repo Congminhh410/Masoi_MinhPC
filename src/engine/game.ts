@@ -1,4 +1,4 @@
-import { decidePoll, sentence, startPoll, startVerdict, submitBallot, submitJudgement } from './day';
+import { decidePoll, hasFateNext, sentence, startPoll, startVerdict, submitBallot, submitJudgement } from './day';
 import { eligibleHeirs, submitHeir } from './deaths';
 import { emptyNightData, inspect, noPending, startNight, submitNight } from './night';
 import { dealRoles, validateSetup } from './setup';
@@ -107,6 +107,9 @@ function leavePublicScreen(state: GameState): void {
   } else if (state.phase === 'result' && state.result!.kind === 'election') {
     if (state.result!.outcome.type === 'revote') startPoll(state, 'election', state.poll!.candidates);
     else startDiscussion(state);
+  } else if (state.phase === 'result' && hasFateNext(state.result!)) {
+    // Only a game stored by an older version may be decided here.
+    if (!endIfWon(state)) state.result!.stage = 'fate';
   } else {
     if (state.phase === 'lastWords') state.queue.shift();
     settle(state);

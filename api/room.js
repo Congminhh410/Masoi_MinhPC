@@ -38805,6 +38805,7 @@ function submitHeir(state, actorId, target, rng) {
 	state.phase = "result";
 	state.result = {
 		kind: "succession",
+		stage: "count",
 		totals: [],
 		outcome: {
 			type: "heir",
@@ -38879,6 +38880,7 @@ function closePoll(state, rng) {
 function endPoll(state, totals, leaders, none, rng) {
 	if (state.phase === "election") showResult(state, {
 		kind: "election",
+		stage: "count",
 		totals,
 		outcome: electMayor(state, leaders, rng),
 		verdict: null,
@@ -38923,6 +38925,7 @@ function nominate(state, totals, leaders, none) {
 		});
 		showResult(state, {
 			kind: "lynch",
+			stage: "count",
 			totals,
 			outcome: {
 				type: "nobody",
@@ -38992,14 +38995,28 @@ function sentence(state, hang) {
 }
 function endTrial(state, hang, verdict) {
 	const { id, totals } = state.trial;
+	const outcome = hang ? execute(state, id) : spare(state, id);
 	showResult(state, {
 		kind: "lynch",
+		stage: verdict ? "count" : "fate",
 		totals,
-		outcome: hang ? execute(state, id) : spare(state, id),
+		outcome,
 		verdict,
 		mayorLost: loseTitle(state)
 	});
 	endIfWon(state);
+}
+/** The accused was hanged, spared, or turned out to be the Fool. */
+function isFate({ type }) {
+	return type === "lynched" || type === "spared" || type === "foolRevealed";
+}
+/** The count of a verdict that is still followed by the fate of the accused. */
+function hasFateNext({ stage, outcome }) {
+	return stage === "count" && isFate(outcome);
+}
+/** For results of an older version, which had one screen for both. */
+function resultStage({ stage, verdict, outcome }) {
+	return stage ?? (!verdict && isFate(outcome) ? "fate" : "count");
 }
 function spare(state, id) {
 	addLog(state, "spared", {
@@ -39610,6 +39627,8 @@ function leavePublicScreen(state) {
 	else if (state.phase === "result" && state.result.kind === "election") {
 		if (state.result.outcome.type === "revote") startPoll(state, "election", state.poll.candidates);
 		else startDiscussion(state);
+	} else if (state.phase === "result" && hasFateNext(state.result)) {
+		if (!endIfWon(state)) state.result.stage = "fate";
 	} else {
 		if (state.phase === "lastWords") state.queue.shift();
 		settle(state);
@@ -39707,6 +39726,7 @@ function upgradeState(state) {
 	};
 	next.result = result && {
 		...result,
+		stage: resultStage(result),
 		verdict: result.verdict ?? null,
 		mayorLost: result.mayorLost ?? mayorLost
 	};
@@ -39860,10 +39880,34 @@ function lastEvent({ announcement, result }) {
 		deaths: [...announcement.deaths]
 	};
 }
+/**
+* While the count of a verdict is shown, the fate of the accused comes next: until then everything looks as it did
+* during the vote.
+*/
+function beforeFate(state) {
+	const { outcome, mayorLost } = state.result;
+	const open = state.log.filter((entry) => entry.visibility === "public");
+	const dead = outcome.type === "lynched" ? outcome.deaths : [];
+	const fool = outcome.type === "foolRevealed" ? outcome : null;
+	const titles = open.filter(({ key }) => key === "mayorElected" || key === "mayorNamed");
+	const mayorId = mayorLost ? titles.at(-1)?.params.id : state.mayorId;
+	return {
+		players: state.players.map((p) => ({
+			id: p.id,
+			name: p.name,
+			alive: p.alive || dead.includes(p.id),
+			canVote: p.canVote || p.id === fool?.id && fool.losesVote,
+			isMayor: mayorId === p.id,
+			shownRole: p.revealed && p.id !== fool?.id ? p.role : null
+		})),
+		log: open.slice(0, open.map(({ key }) => key).lastIndexOf("accused") + 1)
+	};
+}
 /** What everybody may see. Roles and the secret log appear only at the end. */
 function publicView(state) {
 	const over = state.phase === "end";
 	const polling = state.phase === "election" || state.phase === "vote";
+	const isFateNext = state.phase === "result" && hasFateNext(state.result);
 	return {
 		phase: state.phase,
 		night: state.night,
@@ -39912,16 +39956,25 @@ function publicView(state) {
 				cause: causeOfDeath(state, player.id),
 				won: hasWon(state, player)
 			}))
-		} : null
+		} : null,
+		...isFateNext && beforeFate(state)
 	};
 }
 /** The host may end a night step only after this time plus a random part, so that the step of a dead role does not stand out. */
 var NIGHT_MIN_MS = 1e4;
 var NIGHT_MIN_SPREAD_MS = 5e3;
+/** Build time of an app, so that a later one is also the greater text. `dev`: not from a build. */
+var VERSION_FORMAT = /^(\d{8}-\d{6}|dev)$/;
 /** For bots and for players of an older version, who never chose an avatar. */
 var pidAvatar = (pid) => Number(pid.slice(1)) % 12;
 /** Name of the n-th player that the server plays. */
 var botName = (n) => `Máy ${n}`;
+/** People whose app is older than the newest one in the room. An app that never told its version is old. */
+function outdatedPids(players) {
+	const people = players.filter(({ bot }) => !bot);
+	const newest = people.map(({ version }) => version ?? "").reduce((a, b) => a > b ? a : b, "");
+	return people.filter(({ version }) => (version ?? "") !== newest).map(({ pid }) => pid);
+}
 // server/parse.ts
 var BadRequest = class extends Error {};
 /** Exactly these keys: the engine trusts the shape of its input. */
@@ -40115,6 +40168,11 @@ function parseSettings(value) {
 function parseAvatar(value) {
 	return "avatarId" in value ? { avatarId: integer(value.avatarId, 0, 11) } : {};
 }
+function parseVersion(value) {
+	const version = text(value, 20);
+	if (!VERSION_FORMAT.test(version)) throw new BadRequest();
+	return version;
+}
 function parse(value) {
 	const op = typeof value === "object" && value !== null ? value.op : void 0;
 	const read = (...keys) => {
@@ -40152,10 +40210,30 @@ function parse(value) {
 				...avatar
 			};
 		}
-		case "leave": return {
+		case "leave":
+		case "lookup":
+		case "unclaim": return {
 			op,
 			code: read().code
 		};
+		case "hello": {
+			const all = read("version");
+			return {
+				op,
+				code: all.code,
+				version: parseVersion(all.version)
+			};
+		}
+		case "answer": {
+			const all = read("claim", "approve");
+			return {
+				op,
+				code: all.code,
+				claim: integer(all.claim, 1, Number.MAX_SAFE_INTEGER),
+				approve: boolean(all.approve)
+			};
+		}
+		case "claim":
 		case "kick": {
 			const all = read("pid");
 			return {
@@ -40164,13 +40242,23 @@ function parse(value) {
 				pid: text(all.pid, 20)
 			};
 		}
-		case "settings":
-		case "start": {
+		case "settings": {
 			const all = read("settings");
 			return {
 				op,
 				code: all.code,
 				settings: parseSettings(all.settings)
+			};
+		}
+		case "start": {
+			const isNew = "version" in value;
+			const all = read("settings", ...isNew ? ["version"] : []);
+			const version = isNew ? { version: parseVersion(all.version) } : {};
+			return {
+				op,
+				code: all.code,
+				settings: parseSettings(all.settings),
+				...version
 			};
 		}
 		case "bots": {
@@ -40363,12 +40451,17 @@ function createRoom(code, uid, name, avatarId, now) {
 			pid: "p1",
 			name,
 			bot: false,
-			avatarId
+			avatarId,
+			version: null
 		}],
 		nextPid: 2,
 		kicked: [],
+		moved: [],
+		claims: [],
+		nextClaim: 1,
 		settings: defaultSettings(),
 		game: null,
+		lastGame: null,
 		orders: [],
 		step: 0,
 		stepStartedAt: now,
@@ -40409,8 +40502,13 @@ function upgradeRoom(room) {
 		players: room.players.map((player) => ({
 			...player,
 			bot: player.bot ?? false,
-			avatarId: player.avatarId ?? pidAvatar(player.pid)
+			avatarId: player.avatarId ?? pidAvatar(player.pid),
+			version: player.version ?? null
 		})),
+		moved: room.moved ?? [],
+		claims: room.claims ?? [],
+		nextClaim: room.nextClaim ?? 1,
+		lastGame: room.lastGame ?? null,
 		settings: upgradeSettings(settings, game !== null),
 		game,
 		orders: room.orders ?? [],
@@ -40436,11 +40534,107 @@ function join(room, uid, rawName, avatarId) {
 			pid: `p${room.nextPid}`,
 			name,
 			bot: false,
-			avatarId
+			avatarId,
+			version: null
 		}],
 		nextPid: room.nextPid + 1,
-		kicked: room.kicked.filter((other) => other !== uid)
+		...without(room, uid)
 	});
+}
+/** The room forgets what this device was before. */
+function without({ kicked, moved, claims }, uid) {
+	return {
+		kicked: kicked.filter((other) => other !== uid),
+		moved: moved.filter((other) => other !== uid),
+		claims: claims.filter((claim) => claim.uid !== uid)
+	};
+}
+/** A seat that somebody else may ask for: of a person who is offline, never the host. */
+var isFree = (room, pid, offlineSince) => room.players.findIndex((player) => player.pid === pid && !player.bot) > 0 && offlineSince(pid) !== null;
+/** What somebody with the code may know before joining. */
+function lookUp(room, uid, offlineSince) {
+	if (room.players.some((player) => player.uid === uid)) return {
+		state: "member",
+		seats: []
+	};
+	if (room.claims.some((claim) => claim.uid === uid && !claim.rejected)) return {
+		state: "waiting",
+		seats: []
+	};
+	return {
+		state: room.game ? "started" : "lobby",
+		seats: room.players.filter(({ pid }) => isFree(room, pid, offlineSince)).map(({ pid, name, avatarId }) => ({
+			pid,
+			name,
+			avatarId
+		}))
+	};
+}
+function claim(room, uid, pid, { offlineSince }) {
+	if (room.players.some((player) => player.uid === uid)) return done(room);
+	const own = room.claims.find((other) => other.uid === uid);
+	if (own && own.pid === pid && !own.rejected) return done(room);
+	if (room.players.findIndex((player) => player.pid === pid && !player.bot) < 1) return fail("badRequest");
+	if (!isFree(room, pid, offlineSince)) return fail("seatOnline");
+	const { claims, ...rest } = without(room, uid);
+	if (claims.filter(({ rejected }) => !rejected).length >= 10) return fail("busy");
+	const drop = claims.filter(({ rejected }) => rejected).slice(0, Math.max(0, claims.length + 1 - 10));
+	const kept = claims.filter((other) => !drop.includes(other));
+	return done({
+		...room,
+		...rest,
+		claims: [...kept, {
+			id: room.nextClaim,
+			uid,
+			pid,
+			rejected: false
+		}],
+		nextClaim: room.nextClaim + 1
+	});
+}
+/** Yes: the device of the claim gets the seat with everything in it, and the old device is out. */
+function answer(room, id, approve, { offlineSince }) {
+	const wanted = room.claims.find((other) => other.id === id && !other.rejected);
+	if (!wanted) return done(room);
+	const { uid, pid } = wanted;
+	if (!approve) return done({
+		...room,
+		claims: room.claims.map((other) => other === wanted ? {
+			...other,
+			rejected: true
+		} : other)
+	});
+	if (!isFree(room, pid, offlineSince)) return fail("seatOnline");
+	const old = room.players.find((player) => player.pid === pid);
+	const { kicked, moved, claims } = without(room, uid);
+	return done({
+		...room,
+		players: room.players.map((player) => player === old ? {
+			...player,
+			uid,
+			version: null
+		} : player),
+		kicked,
+		moved: [...moved, old.uid],
+		claims: claims.filter((other) => other.pid !== pid)
+	});
+}
+/** Everybody but `pid`, whose seat nobody can ask for any more. */
+function withoutPlayer(room, pid) {
+	return {
+		players: room.players.filter((player) => player.pid !== pid),
+		claims: room.claims.filter((other) => other.pid !== pid)
+	};
+}
+function hello(room, seat, version) {
+	if (room.players[seat].version === version) return room;
+	return {
+		...room,
+		players: room.players.map((player, id) => id === seat ? {
+			...player,
+			version
+		} : player)
+	};
 }
 /** Adds bots, or removes the last ones, until there are `count`. */
 function setBots(room, count) {
@@ -40459,7 +40653,8 @@ function setBots(room, count) {
 			pid,
 			name,
 			bot: true,
-			avatarId: pidAvatar(pid)
+			avatarId: pidAvatar(pid),
+			version: null
 		});
 	}
 	return done({
@@ -40623,11 +40818,22 @@ function advance(room, begun, { now, rng }) {
 		botVotes: {}
 	};
 }
+/** Only a game that was played to its end may show its secrets. */
+function lastGameOf(room, game) {
+	const { players, log, ending } = publicView(game);
+	return ending && {
+		names: players.map(({ name }) => name),
+		avatarIds: room.players.map(({ avatarId }) => avatarId),
+		winner: ending.winner,
+		log
+	};
+}
 /** Back to the lobby with the same people and settings. The step goes on: phones pair their data by it. */
 function restart(room, now) {
 	return done({
 		...room,
 		game: null,
+		lastGame: room.game && lastGameOf(room, room.game),
 		orders: [],
 		step: room.step + 1,
 		stepStartedAt: now,
@@ -40641,7 +40847,9 @@ function restart(room, now) {
 		botVotes: {}
 	});
 }
-function start(room, settings, ctx) {
+function start(before, settings, version, ctx) {
+	const room = version === void 0 ? before : hello(before, 0, version);
+	if (version !== void 0 && outdatedPids(room.players).length > 0) return fail("outdated");
 	const names = room.players.map((player) => player.name);
 	const { rules, timers } = settings;
 	const created = createGame({
@@ -40658,7 +40866,8 @@ function start(room, settings, ctx) {
 	return done({
 		...advance({
 			...room,
-			settings
+			settings,
+			lastGame: null
 		}, created.state, ctx),
 		orders: drawOrders(names.length, ctx.rng)
 	});
@@ -40891,6 +41100,11 @@ function skip(room, game, isHost, ctx) {
 /** Never changes `room`. `uid` comes from the verified login, never from the request. */
 function applyRequest(room, uid, request, ctx) {
 	if (request.op === "join") return join(room, uid, request.name, request.avatarId ?? drawAvatar(ctx.rng));
+	if (request.op === "claim") return claim(room, uid, request.pid, ctx);
+	if (request.op === "unclaim") return done(room.claims.some((other) => other.uid === uid) ? {
+		...room,
+		...without(room, uid)
+	} : room);
 	const seat = room.players.findIndex((player) => player.uid === uid);
 	if (seat < 0) return fail("notFound");
 	const isHost = seat === 0;
@@ -40900,7 +41114,7 @@ function applyRequest(room, uid, request, ctx) {
 			if (game) return fail("started");
 			return done(isHost ? null : {
 				...room,
-				players: room.players.filter((player) => player.uid !== uid)
+				...withoutPlayer(room, room.players[seat].pid)
 			});
 		case "kick": {
 			if (!isHost) return fail("notHost");
@@ -40910,10 +41124,12 @@ function applyRequest(room, uid, request, ctx) {
 			if (target.uid === uid) return fail("badRequest");
 			return done({
 				...room,
-				players: room.players.filter((player) => player !== target),
+				...withoutPlayer(room, target.pid),
 				kicked: target.bot ? room.kicked : [...room.kicked, target.uid]
 			});
 		}
+		case "hello": return done(hello(room, seat, request.version));
+		case "answer": return isHost ? answer(room, request.claim, request.approve, ctx) : fail("notHost");
 		case "bots":
 			if (!isHost) return fail("notHost");
 			return game ? fail("started") : setBots(room, request.count);
@@ -40921,7 +41137,7 @@ function applyRequest(room, uid, request, ctx) {
 		case "start":
 			if (!isHost) return fail("notHost");
 			if (game) return fail("started");
-			return request.op === "start" ? start(room, request.settings, ctx) : done({
+			return request.op === "start" ? start(room, request.settings, request.version, ctx) : done({
 				...room,
 				settings: request.settings
 			});
@@ -40965,16 +41181,17 @@ function blankCount(game) {
 	return game.phase === "gallows" || result?.verdict === null ? game.poll.ballots.filter((ballot) => ballot.to === null).length : 0;
 }
 function roomView(room) {
-	const { code, settings, step, stepStartedAt, deadline, pausedLeft, pausedAt, game } = room;
+	const { code, settings, step, stepStartedAt, deadline, pausedLeft, pausedAt, game, lastGame } = room;
 	return {
 		code,
 		stage: game ? "game" : "lobby",
 		hostPid: room.players[0].pid,
-		players: room.players.map(({ pid, name, bot, avatarId }) => ({
+		players: room.players.map(({ pid, name, bot, avatarId, version }) => ({
 			pid,
 			name,
 			bot,
-			avatarId
+			avatarId,
+			version
 		})),
 		settings,
 		step,
@@ -40985,7 +41202,8 @@ function roomView(room) {
 		game: game && gameView(game),
 		votedCount: game ? votedCount(game) : 0,
 		blankCount: game ? blankCount(game) : 0,
-		speakersLeft: game?.phase === "lastWords" ? game.queue.length : 0
+		speakersLeft: game?.phase === "lastWords" ? game.queue.length : 0,
+		lastGame
 	};
 }
 function sentAction(room, game, seat) {
@@ -41039,9 +41257,28 @@ function hostControl(room, game) {
 		default: return null;
 	}
 }
+/** By role, like the night view: a bitten Cursed is not one of them yet. At night the night view tells it. */
+function dayPack({ phase, players }, seat) {
+	const { alive, role } = players[seat];
+	if (phase === "night" || phase === "end" || !alive || !isWolfRole(role)) return null;
+	return players.filter((player) => player.id !== seat && isWolfRole(player.role)).map(({ id }) => id);
+}
+/** For the host only. Never tells a uid. */
+function openClaims({ claims, players }) {
+	return claims.filter(({ rejected }) => !rejected).map(({ id, pid }) => {
+		const { name, avatarId } = players.find((player) => player.pid === pid);
+		return {
+			id,
+			pid,
+			name,
+			avatarId
+		};
+	});
+}
 function seatView(room, seat) {
 	const { game, step } = room;
 	const { pid } = room.players[seat];
+	const claims = seat === 0 ? openClaims(room) : [];
 	if (!game) return {
 		step,
 		pid,
@@ -41053,7 +41290,9 @@ function seatView(room, seat) {
 		view: { kind: "none" },
 		sent: null,
 		packVotes: null,
-		control: null
+		control: null,
+		pack: null,
+		claims
 	};
 	const { role, loverId } = game.players[seat];
 	const view = privateView(game, seat);
@@ -41071,11 +41310,25 @@ function seatView(room, seat) {
 		view,
 		sent: sentAction(room, game, seat),
 		packVotes: view.kind === "night" && view.task.kind === "wolf" ? packVotes(room, game) : null,
-		control: seat === 0 ? hostControl(room, game) : null
+		control: seat === 0 ? hostControl(room, game) : null,
+		pack: dayPack(game, seat),
+		claims
 	};
 }
 function toNode(room) {
 	const kicked = { kicked: true };
+	const moved = {
+		kicked: true,
+		moved: true
+	};
+	const claims = room.claims.map(({ uid, pid, rejected }) => {
+		const { name, avatarId } = room.players.find((player) => player.pid === pid);
+		return [uid, JSON.stringify({
+			claim: rejected ? "rejected" : "waiting",
+			name,
+			avatarId
+		})];
+	});
 	const people = room.players.map(({ uid, pid, bot }, seat) => ({
 		uid,
 		pid,
@@ -41087,7 +41340,12 @@ function toNode(room) {
 		server: JSON.stringify(room),
 		members: Object.fromEntries(people.map(({ uid, pid }) => [uid, pid])),
 		public: JSON.stringify(roomView(room)),
-		secrets: Object.fromEntries([...room.kicked.map((uid) => [uid, JSON.stringify(kicked)]), ...people.map(({ uid, seat }) => [uid, JSON.stringify(seatView(room, seat))])])
+		secrets: Object.fromEntries([
+			...room.kicked.map((uid) => [uid, JSON.stringify(kicked)]),
+			...room.moved.map((uid) => [uid, JSON.stringify(moved)]),
+			...claims,
+			...people.map(({ uid, seat }) => [uid, JSON.stringify(seatView(room, seat))])
+		])
 	};
 }
 // server/store.ts
@@ -41154,6 +41412,14 @@ function firebaseStore(databaseUrl, accessToken) {
 }
 // server/handler.ts
 var MAX_TRIES = 12;
+/** Who is offline matters for these. */
+var PRESENCE_OPS = [
+	"next",
+	"skip",
+	"lookup",
+	"claim",
+	"answer"
+];
 var BACK_OFF_MS = 40;
 var ROOM_LIFETIME_MS = 864e5;
 var MAX_BODY_LENGTH = 1e4;
@@ -41189,10 +41455,15 @@ async function handleRequest({ store, now, rng }, uid, body) {
 			error: "notFound"
 		};
 		const room = upgradeRoom(stored);
+		const offlineSince = PRESENCE_OPS.includes(request.op) || request.op === "pause" && !request.paused ? await store.offlineSince(request.code) : () => null;
+		if (request.op === "lookup") return {
+			ok: true,
+			entry: lookUp(room, uid, offlineSince)
+		};
 		const result = applyRequest(room, uid, request, {
 			now: arrival,
 			rng,
-			offlineSince: request.op === "next" || request.op === "skip" || request.op === "pause" && !request.paused ? await store.offlineSince(request.code) : () => null
+			offlineSince
 		});
 		if (!result.ok) return result;
 		if (result.room === room) return { ok: true };

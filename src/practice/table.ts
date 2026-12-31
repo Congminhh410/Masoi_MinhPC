@@ -50,7 +50,7 @@ export interface PracticeSetup {
   options: PracticeOptions;
 }
 
-type TableRequest = Exclude<RoomRequest, { op: 'create' }>;
+type TableRequest = Exclude<RoomRequest, { op: 'create' | 'lookup' }>;
 
 /** The room, and requests to it in the name of any seat: everything goes through the rules of the real server. */
 export interface Desk {
@@ -90,7 +90,7 @@ function dealtRoom({ config, avatars }: PracticeSetup, { hands, spares, potions 
   const names = config.names.map((name) => name.trim());
   const lobby = createRoom('', uidOf(USER), names[USER]!, avatars[USER]!, Date.now());
   // Not marked as bots: the server would play those at once and at random.
-  const players = names.map((name, seat) => ({ uid: uidOf(seat), pid: `p${seat + 1}`, name, bot: false, avatarId: avatars[seat]! }));
+  const players = names.map((name, seat) => ({ uid: uidOf(seat), pid: `p${seat + 1}`, name, bot: false, avatarId: avatars[seat]!, version: null }));
   const desk = createDesk({ ...lobby, players, nextPid: players.length + 1 }, rng);
   const { counts, rules, timers } = config;
   const settings = {
@@ -288,7 +288,7 @@ export function createTable(setup: PracticeSetup, rng: Rng): PracticeTable {
 
   function needsAccused({ night, id }: Step): boolean {
     const game = desk.room.game!;
-    return (id === 'gallows' || id === 'verdict' || id === 'result') && !(game.night === night && game.trial);
+    return (id === 'gallows' || id === 'verdict' || id === 'result' || id === 'fate') && !(game.night === night && game.trial);
   }
 
   /** One try of `jumpTo`. */
@@ -302,7 +302,7 @@ export function createTable(setup: PracticeSetup, rng: Rng): PracticeTable {
       if (typeof accused === 'number') {
         const { name, alive } = game.players[accused]!;
         const trial = isDay ? game.trial : null;
-        if (trial ? trial.id !== accused : isDay && id === 'result') return { reason: 'notAccused', name };
+        if (trial ? trial.id !== accused : isDay && (id === 'result' || id === 'fate')) return { reason: 'notAccused', name };
         if (!trial && !alive) return { reason: 'accusedDead', name };
       }
       if (isDay && id === target.id) return null;
@@ -376,7 +376,7 @@ export function createTable(setup: PracticeSetup, rng: Rng): PracticeTable {
     },
     send(request) {
       // A new game is a new table.
-      if (request.op === 'create' || request.op === 'restart') return { ok: false, error: 'badRequest' };
+      if (request.op === 'create' || request.op === 'lookup' || request.op === 'restart') return { ok: false, error: 'badRequest' };
       const { step } = desk.room;
       if (request.op === 'next' || request.op === 'skip') {
         if (request.step !== step) return { ok: false, error: 'staleStep' };

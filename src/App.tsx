@@ -15,6 +15,7 @@ import { Dawn, EndScreen, PollResult, RoundIntro } from './ui/PublicScreens';
 import type { LeaveGame } from './ui/PublicScreens';
 import { SetupScreen, draftOf, initialSetup, toConfig } from './ui/SetupScreen';
 import { SuccessorScreen } from './ui/SuccessorScreen';
+import { AutoUpdate, UpdateProvider } from './ui/Update';
 import { T } from './ui/text';
 import { ViewerContext } from './ui/Viewer';
 import { Landing } from './ui/online/Landing';
@@ -55,7 +56,15 @@ function onlineStart(): OnlineStart | null {
   return saved === null ? null : { screen: 'room', code: saved };
 }
 
-export function App({ rng = Math.random }: { rng?: Rng }) {
+export function App(props: { rng?: Rng }) {
+  return (
+    <UpdateProvider>
+      <Screens {...props} />
+    </UpdateProvider>
+  );
+}
+
+function Screens({ rng = Math.random }: { rng?: Rng }) {
   const offline = useOfflineStatus();
   const game = useGame(rng);
   const [online, setOnline] = useState(onlineStart);
@@ -104,21 +113,27 @@ export function App({ rng = Math.random }: { rng?: Rng }) {
   }
   if (screen === 'landing') {
     return (
-      <Landing
-        onCreate={() => setOnline({ screen: 'create' })}
-        onJoin={() => setOnline({ screen: 'join', code: '' })}
-        onLocal={() => setScreen('home')}
-        onPractice={() => setPractice(true)}
-      />
+      <>
+        <Landing
+          onCreate={() => setOnline({ screen: 'create' })}
+          onJoin={() => setOnline({ screen: 'join', code: '' })}
+          onLocal={() => setScreen('home')}
+          onPractice={() => setPractice(true)}
+        />
+        <AutoUpdate />
+      </>
     );
   }
   return (
-    <HomeScreen
-      offline={offline}
-      onNewGame={() => setScreen('setup')}
-      onBack={hasOnline ? () => setScreen('landing') : undefined}
-      onPractice={hasOnline ? undefined : () => setPractice(true)}
-    />
+    <>
+      <HomeScreen
+        offline={offline}
+        onNewGame={() => setScreen('setup')}
+        onBack={hasOnline ? () => setScreen('landing') : undefined}
+        onPractice={hasOnline ? undefined : () => setPractice(true)}
+      />
+      <AutoUpdate />
+    </>
   );
 }
 
@@ -181,7 +196,7 @@ function GameScreen({ game, onReplay, onQuit, onRestart }: LeaveGame & { game: G
     case 'verdict':
       return <TableVerdict view={view} dispatch={dispatch} {...exits} />;
     case 'result':
-      return <PollResult view={view} onNext={leave('result')} {...exits} />;
+      return <PollResult key={view.result!.stage} view={view} onNext={leave('result')} {...exits} />;
     case 'end':
       return <EndScreen view={view} onReplay={onReplay} {...exits} />;
   }

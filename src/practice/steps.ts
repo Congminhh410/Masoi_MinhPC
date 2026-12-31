@@ -1,3 +1,4 @@
+import { hasFateNext } from '../engine';
 import type { GameState, NightRound, RoleId } from '../engine';
 import { nightRounds } from '../engine/night';
 
@@ -14,6 +15,7 @@ export type StepId =
   | 'gallows'
   | 'verdict'
   | 'result'
+  | 'fate'
   | 'end';
 
 export interface Step {
@@ -39,6 +41,7 @@ const ORDER: StepId[] = [
   'gallows',
   'verdict',
   'result',
+  'fate',
   'end',
 ];
 const rankOfId = (id: StepId) => ORDER.indexOf(id);
@@ -47,7 +50,8 @@ const RESULTS = { election: 'electionResult', lynch: 'result', succession: 'heir
 
 export function stepOf({ phase, night, rounds, roundIndex, result }: GameState): Step {
   if (phase === 'night') return { night, id: rounds[roundIndex]! };
-  return { night, id: phase === 'result' ? RESULTS[result!.kind] : phase };
+  if (phase !== 'result') return { night, id: phase };
+  return { night, id: result!.stage === 'fate' ? 'fate' : RESULTS[result!.kind] };
 }
 
 export const isNightStep = (id: StepId): boolean => rankOfId(id) < rankOfId('dawn');
@@ -55,7 +59,7 @@ export const isNightStep = (id: StepId): boolean => rankOfId(id) < rankOfId('daw
 function rankOf(game: GameState): number {
   const { id } = stepOf(game);
   const isExtra = id === 'lastWords' || id === 'successor' || id === 'heirResult';
-  return isExtra && game.afterQueue === 'night' ? rankOfId('result') + 0.5 : rankOfId(id);
+  return isExtra && game.afterQueue === 'night' ? rankOfId('fate') + 0.5 : rankOfId(id);
 }
 
 /** The game has not come to `target` yet. */
@@ -66,7 +70,7 @@ export function isBefore(game: GameState, target: Step): boolean {
 /** What the deck and the rules always have. Steps that only some deaths bring are missing. */
 function plannedSteps({ config: { counts, rules } }: GameState, night: number): StepId[] {
   const election: StepId[] = night === 1 && rules.mayor ? ['election', 'electionResult'] : [];
-  return [...nightRounds(counts, night), 'dawn', ...election, 'discussion', 'vote', 'gallows', 'verdict', 'result'];
+  return [...nightRounds(counts, night), 'dawn', ...election, 'discussion', 'vote', 'gallows', 'verdict', 'result', 'fate'];
 }
 
 /** One round ahead, up to the same step of the next night. */
@@ -76,8 +80,10 @@ export function comingSteps(game: GameState): Step[] {
   const rank = rankOf(game);
   // Thief and Cupid have no step in the next night.
   const last = Math.max(rank, rankOfId('main'));
+  // A result without an accused, such as a tie, ends the day.
+  const isLast = game.phase === 'result' && game.result!.kind === 'lynch' && !hasFateNext(game.result!);
   return [
-    ...plannedSteps(game, night).filter((id) => rankOfId(id) > rank).map((id) => ({ night, id })),
+    ...plannedSteps(game, night).filter((id) => rankOfId(id) > rank && !(isLast && id === 'fate')).map((id) => ({ night, id })),
     ...plannedSteps(game, night + 1).filter((id) => rankOfId(id) <= last).map((id) => ({ night: night + 1, id })),
   ];
 }

@@ -1,4 +1,4 @@
-import { canCondemn, isLoverVote, voteWeight } from './day';
+import { canCondemn, hasFateNext, isLoverVote, voteWeight } from './day';
 import { eligibleHeirs } from './deaths';
 import { currentRound, healProblem, jobOf, nightTargets, thiefForced, tonightsVictims } from './night';
 import { isWolfRole, teamOf } from './roles';
@@ -264,10 +264,35 @@ function lastEvent({ announcement, result }: GameState): NonNullable<PublicView[
   return announcement && { kind: 'night', deaths: [...announcement.deaths] };
 }
 
+/**
+ * While the count of a verdict is shown, the fate of the accused comes next: until then everything looks as it did
+ * during the vote.
+ */
+function beforeFate(state: GameState): Pick<PublicView, 'players' | 'log'> {
+  const { outcome, mayorLost } = state.result!;
+  const open = state.log.filter((entry) => entry.visibility === 'public');
+  const dead = outcome.type === 'lynched' ? outcome.deaths : [];
+  const fool = outcome.type === 'foolRevealed' ? outcome : null;
+  const titles = open.filter(({ key }) => key === 'mayorElected' || key === 'mayorNamed');
+  const mayorId = mayorLost ? titles.at(-1)?.params.id : state.mayorId;
+  return {
+    players: state.players.map((p) => ({
+      id: p.id,
+      name: p.name,
+      alive: p.alive || dead.includes(p.id),
+      canVote: p.canVote || (p.id === fool?.id && fool.losesVote),
+      isMayor: mayorId === p.id,
+      shownRole: p.revealed && p.id !== fool?.id ? p.role : null,
+    })),
+    log: open.slice(0, open.map(({ key }) => key).lastIndexOf('accused') + 1),
+  };
+}
+
 /** What everybody may see. Roles and the secret log appear only at the end. */
 export function publicView(state: GameState): PublicView {
   const over = state.phase === 'end';
   const polling = state.phase === 'election' || state.phase === 'vote';
+  const isFateNext = state.phase === 'result' && hasFateNext(state.result!);
   return {
     phase: state.phase,
     night: state.night,
@@ -323,5 +348,6 @@ export function publicView(state: GameState): PublicView {
           })),
         }
       : null,
+    ...(isFateNext && beforeFate(state)),
   };
 }

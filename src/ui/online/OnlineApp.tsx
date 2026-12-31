@@ -1,10 +1,13 @@
 import { useEffect, useState } from 'react';
 import type { RoomClient } from '../../online/client';
-import { saveRoom } from '../../online/savedRoom';
+import { saveRoom, savedRoom } from '../../online/savedRoom';
 import { useRoom } from '../../online/useRoom';
+import { APP_VERSION } from '../../version';
+import { AutoUpdate, useUpdateCheck } from '../Update';
 import { Notice } from '../components';
 import { T } from '../text';
 import { ConnectionContext, useConnection } from './Frame';
+import { HostClaims } from './HostClaims';
 import { CreateRoom, JoinRoom } from './JoinScreens';
 import { HostLobby, PlayerLobby } from './Lobby';
 import { OnlineGame } from './OnlineGame';
@@ -89,11 +92,22 @@ function RoomScreen({ client, code, onExit }: { client: RoomClient; code: string
   const [leaving, setLeaving] = useState(false);
   const [hasPlayed, setHasPlayed] = useState(false);
   if (snapshot?.room.stage === 'game' && !hasPlayed) setHasPlayed(true);
-  const over = status === 'gone' || status === 'kicked';
+  const over = status === 'gone' || status === 'kicked' || status === 'moved';
 
   useEffect(() => {
     if (over) saveRoom(null);
   }, [over]);
+
+  const isLobby = snapshot?.room.stage === 'lobby';
+  const told = snapshot?.room.players.find(({ pid }) => pid === snapshot.seat.pid)?.version;
+  const isLive = status === 'ready' && state.connected;
+  // The host cannot start while the version of somebody is not known.
+  useEffect(() => {
+    if (isLobby && isLive && told !== APP_VERSION) void client.send({ op: 'hello', code, version: APP_VERSION });
+  }, [client, code, isLobby, isLive, told]);
+  // On the way into the lobby, and when a phone comes back with another version: the start waits for the last one.
+  const versions = new Set(snapshot?.room.players.flatMap(({ version }) => version ?? []));
+  useUpdateCheck(isLobby && isLive ? [...versions].sort().join() : null);
 
   /** For good: this device does not come back by itself. */
   const forget = () => {
@@ -112,7 +126,7 @@ function RoomScreen({ client, code, onExit }: { client: RoomClient; code: string
   if (over) {
     return (
       <StatusScreen heading={text[status]} footer={<HomeButton primary onExit={onExit} />}>
-        <p>{status === 'kicked' ? text.kickedHint : text.goneHint}</p>
+        <p>{text[`${status}Hint`]}</p>
       </StatusScreen>
     );
   }
@@ -120,7 +134,8 @@ function RoomScreen({ client, code, onExit }: { client: RoomClient; code: string
   if (!snapshot) return <Loading heading={text.entering} hint={text.seatKept} />;
 
   const { room, seat } = snapshot;
-  const Lobby = room.hostPid === seat.pid ? HostLobby : PlayerLobby;
+  const isHost = room.hostPid === seat.pid;
+  const Lobby = isHost ? HostLobby : PlayerLobby;
   return (
     <ConnectionContext value={connection}>
       {room.stage === 'lobby' ? (
@@ -128,6 +143,9 @@ function RoomScreen({ client, code, onExit }: { client: RoomClient; code: string
       ) : (
         <OnlineGame client={client} room={room} seat={seat} presence={presence} now={now} onExit={forget} />
       )}
+      {isHost && <HostClaims client={client} code={code} claims={seat.claims} />}
+      {/* Only where a reload comes back to this room, and nothing is running. */}
+      {isLobby && isLive && !leaving && savedRoom() === code && <AutoUpdate />}
     </ConnectionContext>
   );
 }

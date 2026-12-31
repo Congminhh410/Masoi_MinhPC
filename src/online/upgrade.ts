@@ -1,4 +1,4 @@
-import { rolesInGame, suggestRoles, upgradeRules } from '../engine';
+import { resultStage, rolesInGame, suggestRoles, upgradeRules } from '../engine';
 import type { PrivateView, PublicView } from '../engine';
 import { pidAvatar } from './protocol';
 import type { RoomSettings, RoomView, SeatView } from './protocol';
@@ -22,6 +22,7 @@ export function upgradeRoomView(room: RoomView): RoomView {
     ...player,
     bot: player.bot ?? false,
     avatarId: player.avatarId ?? pidAvatar(player.pid),
+    version: player.version ?? null,
   }));
   const settings = upgradeSettings(room.settings, room.stage === 'game');
   const { game: old } = room;
@@ -32,14 +33,26 @@ export function upgradeRoomView(room: RoomView): RoomView {
     mayorDouble: old.mayorDouble ?? old.players.some((player) => player.isMayor),
     announcement: old.announcement && { deaths: old.announcement.deaths, mayorLost: old.announcement.mayorLost ?? false },
     trial: old.trial ?? null,
-    result: old.result && { ...old.result, verdict: old.result.verdict ?? null, mayorLost: old.result.mayorLost ?? false },
+    result: old.result && {
+      ...old.result,
+      stage: resultStage(old.result),
+      verdict: old.result.verdict ?? null,
+      mayorLost: old.result.mayorLost ?? false,
+    },
     ending: old.ending && {
       ...old.ending,
       last: old.ending.last ?? null,
       players: old.ending.players.map((player) => ({ ...player, cause: player.cause ?? null, won: player.won ?? false })),
     },
   };
-  return { ...room, players, settings, game, pausedAt: room.pausedAt ?? (pausedLeft === null ? null : stepStartedAt) };
+  return {
+    ...room,
+    players,
+    settings,
+    game,
+    pausedAt: room.pausedAt ?? (pausedLeft === null ? null : stepStartedAt),
+    lastGame: room.lastGame ?? null,
+  };
 }
 
 function upgradeView(view: PrivateView): PrivateView {
@@ -49,7 +62,7 @@ function upgradeView(view: PrivateView): PrivateView {
 }
 
 export function upgradeSeat(seat: SeatView): SeatView {
-  if (seat.kicked) return seat;
+  if (seat.kicked || seat.claim) return seat;
   // Last words used to be a private turn.
   const isOldTurn = (value: { kind: string } | { type: string } | null) =>
     value !== null && ('kind' in value ? value.kind : value.type) === 'lastWords';
@@ -60,5 +73,7 @@ export function upgradeSeat(seat: SeatView): SeatView {
     sent: isOldTurn(seat.sent) ? null : seat.sent,
     packVotes: seat.packVotes && seat.packVotes.map((vote) => ({ ...vote, confirmed: vote.confirmed ?? true })),
     control: seat.control ?? null,
+    pack: seat.pack ?? null,
+    claims: seat.claims ?? [],
   };
 }

@@ -139,6 +139,8 @@ describe('the login', () => {
     const code = await started(DEAL);
     const { step } = roomOf(code);
     for (const op of ['tick', 'next', 'skip', 'extend', 'restart']) await refused(code, 'notFound', () => errorOf(99, { op, code, step }));
+    await refused(code, 'notFound', () => errorOf(99, { op: 'hello', code, version: 'dev' }));
+    await refused(code, 'notFound', () => errorOf(99, { op: 'answer', code, claim: 1, approve: true }));
     expect(await errorOf(99, { op: 'tick', code: '0000', step })).toBe('notFound');
   });
 });
@@ -188,6 +190,45 @@ describe('the answers', () => {
       const answer = await call(uid(seat), { op: 'act', code, step: roomOf(code).step, action: { type: 'night', choice } });
       expect(answer).toEqual({ status: 200, reply: { ok: true } });
     }
+  });
+});
+
+describe('a request for the seat of somebody else', () => {
+  /** Seats by their presence: only `pid` is offline. */
+  function onlyOffline(code: string, pid: string): void {
+    for (const player of roomOf(code).players) store.setPresence(code, player.pid, player.pid === pid ? 1 : true);
+  }
+
+  it('never shows a role or a uid to somebody who is not in the room', async () => {
+    const code = await started(DEAL);
+    onlyOffline(code, `p${WOLF + 1}`);
+    const { status, reply } = await call(uid(99), { op: 'lookup', code });
+    const seat = { pid: 'p2', name: 'P1', avatarId: roomOf(code).players[WOLF]!.avatarId };
+    expect([status, reply]).toEqual([200, { ok: true, entry: { state: 'started', seats: [seat] } }]);
+    expect(await errorOf(99, { op: 'claim', code, pid: 'p2' })).toBeNull();
+    const { secrets, members } = store.node(code)!;
+    expect(JSON.parse(secrets[uid(99)]!)).toEqual({ claim: 'waiting', name: 'P1', avatarId: seat.avatarId });
+    expect(members[uid(99)]).toBeUndefined();
+  });
+
+  it('cannot be approved by a guest, by the claimer, or by the host while the seat is in use', async () => {
+    const code = await started(DEAL);
+    onlyOffline(code, 'p2');
+    expect(await errorOf(99, { op: 'claim', code, pid: 'p2' })).toBeNull();
+    const yes = { op: 'answer', code, claim: 1, approve: true };
+    await refused(code, 'notHost', () => errorOf(2, yes));
+    await refused(code, 'notFound', () => errorOf(99, yes));
+    await refused(code, 'badRequest', () => errorOf(0, { ...yes, uid: uid(99) }));
+    onlyOffline(code, 'p3');
+    await refused(code, 'seatOnline', () => errorOf(0, yes));
+    expect(roomOf(code).players[WOLF]!.uid).toBe(uid(WOLF));
+  });
+
+  it('cannot take a seat in use, nor the seat of the host', async () => {
+    const code = await started(DEAL);
+    onlyOffline(code, 'p1');
+    await refused(code, 'seatOnline', () => errorOf(99, { op: 'claim', code, pid: 'p2' }));
+    await refused(code, 'badRequest', () => errorOf(99, { op: 'claim', code, pid: 'p1' }));
   });
 });
 

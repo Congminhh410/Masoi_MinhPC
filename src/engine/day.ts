@@ -75,7 +75,7 @@ function endPoll(
 ): void {
   if (state.phase === 'election') {
     const outcome = electMayor(state, leaders, rng);
-    showResult(state, { kind: 'election', totals, outcome, verdict: null, mayorLost: false });
+    showResult(state, { kind: 'election', stage: 'count', totals, outcome, verdict: null, mayorLost: false });
   } else {
     nominate(state, totals, leaders, none);
   }
@@ -108,7 +108,8 @@ function nominate(state: GameState, totals: PollResult['totals'], leaders: Playe
   if (leaders.length !== 1) {
     const reason = leaders.length > 1 ? 'tie' : none;
     addLog(state, 'nobodyLynched', { day: state.night, reason });
-    showResult(state, { kind: 'lynch', totals, outcome: { type: 'nobody', reason }, verdict: null, mayorLost: false });
+    const outcome: PollOutcome = { type: 'nobody', reason };
+    showResult(state, { kind: 'lynch', stage: 'count', totals, outcome, verdict: null, mayorLost: false });
     return;
   }
   const id = leaders[0]!;
@@ -160,8 +161,25 @@ export function sentence(state: GameState, hang: boolean): ActionError | null {
 function endTrial(state: GameState, hang: boolean, verdict: PollResult['verdict']): void {
   const { id, totals } = state.trial!;
   const outcome = hang ? execute(state, id) : spare(state, id);
-  showResult(state, { kind: 'lynch', totals, outcome, verdict, mayorLost: loseTitle(state) });
+  // Without counts there is only the fate to show.
+  const stage = verdict ? 'count' : 'fate';
+  showResult(state, { kind: 'lynch', stage, totals, outcome, verdict, mayorLost: loseTitle(state) });
   endIfWon(state);
+}
+
+/** The accused was hanged, spared, or turned out to be the Fool. */
+export function isFate({ type }: PollOutcome): boolean {
+  return type === 'lynched' || type === 'spared' || type === 'foolRevealed';
+}
+
+/** The count of a verdict that is still followed by the fate of the accused. */
+export function hasFateNext({ stage, outcome }: PollResult): boolean {
+  return stage === 'count' && isFate(outcome);
+}
+
+/** For results of an older version, which had one screen for both. */
+export function resultStage({ stage, verdict, outcome }: Omit<PollResult, 'stage'> & { stage?: PollResult['stage'] }): PollResult['stage'] {
+  return stage ?? (!verdict && isFate(outcome) ? 'fate' : 'count');
 }
 
 function spare(state: GameState, id: PlayerId): PollOutcome {

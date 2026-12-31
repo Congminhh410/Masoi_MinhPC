@@ -62,6 +62,28 @@ describe('the local playtest', () => {
     expect(last('host').room!.stage).toBe('game');
   });
 
+  it('shows a page that asks for a seat nothing but its own request, and leaves the player offline', async () => {
+    const { code, ok, page, last, seen } = await open();
+    page('host');
+    const close = page('guest');
+    await ok('host', { op: 'start', code, settings: SETTINGS });
+    vi.runAllTimers();
+    close();
+    vi.runAllTimers();
+    const gone = last('host').presence;
+    expect(gone).toMatchObject({ p2: expect.any(Number) });
+    page('new-phone');
+    await ok('new-phone', { op: 'claim', code, pid: 'p2' });
+    vi.runAllTimers();
+    for (const update of seen['new-phone']!) expect(update).toMatchObject({ room: null });
+    expect(last('new-phone').seat).toMatchObject({ claim: 'waiting', name: 'Lan' });
+    expect(last('host').presence).toEqual(gone);
+
+    await ok('host', { op: 'answer', code, claim: 1, approve: true });
+    vi.runAllTimers();
+    expect(last('new-phone')).toMatchObject({ seat: { pid: 'p2', seat: 1 }, room: { stage: 'game' }, presence: { p2: true } });
+  });
+
   it('reports a player as gone when the last page is closed, not at a reload', async () => {
     const { page, last } = await open();
     page('host');

@@ -17,22 +17,37 @@ const isInDeck = (roles: RoleId[], role: RoleId) => roles.includes(role) || (rol
 
 interface NightfallProps {
   view: Pick<PublicView, 'roles' | 'nightRound'>;
-  /** Below a heading that says the title already. */
+  /** Below a heading that says the title already. Otherwise one row. */
   large?: boolean;
 }
 
 /** Who acts in this night round, for everybody: from the deck only, so it tells nothing about the players. */
 export function Nightfall({ view, large = false }: NightfallProps) {
   const roles = ACTORS[view.nightRound!.kind].filter((role) => isInDeck(view.roles, role));
-  return (
-    <div className={large ? 'nightfall large' : 'nightfall'}>
-      {!large && (
-        <div className="nightfall-head">
+  if (!large) {
+    return (
+      <div className={roles.length === 1 ? 'nightstrip single' : 'nightstrip'} role="group" aria-label={text.title}>
+        <span className="ns-head">
           <Icon name="moon" />
-          {text.title}
-        </div>
-      )}
-      <ul className={roles.length === 1 ? 'one' : undefined}>
+          <b>{text.short}</b>
+        </span>
+        <ul>
+          {roles.map((role) => (
+            <li key={role}>
+              <span>
+                <Icon name={ROLE_ICONS[role]} />
+                <b>{ROLES[role].name}</b>
+              </span>{' '}
+              <small>{text.shortActs[role]}</small>
+            </li>
+          ))}
+        </ul>
+      </div>
+    );
+  }
+  return (
+    <div className="nightfall large">
+      <ul>
         {roles.map((role) => (
           <li key={role}>
             <Icon name={ROLE_ICONS[role]} />

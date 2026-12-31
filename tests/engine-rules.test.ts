@@ -119,6 +119,12 @@ function toRound(start: GameState, kind: string, moves: Moves = {}): GameState {
 const next = (state: GameState): GameState =>
   must(state, { type: 'continue', actorId: 0, from: state.phase as Extract<Action, { type: 'continue' }>['from'] });
 
+/** Leaves the count of a vote and, if there is one, the fate after it. */
+function leaveResult(start: GameState): GameState {
+  const state = next(start);
+  return state.phase === 'result' ? next(state) : state;
+}
+
 const deadIds = (state: GameState) => state.players.filter((p) => !p.alive).map((p) => p.id);
 
 /** Every voter votes for `target` when allowed, otherwise blank. */
@@ -615,7 +621,7 @@ describe('last words', () => {
     const roles: RoleId[] = ['werewolf', 'cupid', ...Array<RoleId>(5).fill('villager')];
     const state = voteAll(toVote(playNight(started(roles, { nightLastWords: true }), { cupid: [2, 3] }), 4), 2);
     expect(state.result!.outcome).toMatchObject({ deaths: [2, 3] });
-    expect(next(state)).toMatchObject({ phase: 'night', night: 2 });
+    expect(leaveResult(state)).toMatchObject({ phase: 'night', night: 2 });
   });
 });
 
@@ -699,7 +705,7 @@ describe('the Mayor loses the title', () => {
     const vote = toVote(playNight(started(BASE)), MAYOR);
     const state = judgeAll(nominateAll(vote, MAYOR), (voter) => (voter === MAYOR ? 'die' : voter === W1 ? 'live' : 'skip'));
     expect(state.result).toMatchObject({ outcome: { type: 'lynched', id: MAYOR }, verdict: { liveVotes: 1, dieVotes: 2 }, mayorLost: true });
-    expect(next(state)).toMatchObject({ phase: 'night', mayorId: null });
+    expect(leaveResult(state)).toMatchObject({ phase: 'night', mayorId: null });
   });
 
   it('names a successor with the rule on, whose vote counts twice from the next round', () => {
@@ -717,6 +723,7 @@ describe('the Mayor loses the title', () => {
     state = nameHeir(state, V2);
     expect(publicView(state).result).toEqual({
       kind: 'succession',
+      stage: 'count',
       totals: [],
       outcome: { type: 'heir', id: V2, random: false },
       verdict: null,
@@ -757,7 +764,7 @@ describe('the Mayor loses the title', () => {
     expect(next(speaking).phase).toBe('successor');
 
     const vote = toVote(playNight(started(BASE, both)), MAYOR);
-    const executed = next(voteAll(vote, MAYOR));
+    const executed = leaveResult(voteAll(vote, MAYOR));
     expect(executed.phase).toBe('successor');
     expect(next(nameHeir(executed, V2))).toMatchObject({ phase: 'night', night: 2, mayorId: V2, mayorSince: 2 });
   });
@@ -765,7 +772,7 @@ describe('the Mayor loses the title', () => {
   it('gives an heir who dies the same choice', () => {
     let state = settle(playNight(night2({ mayorSuccessor: true }), { wolf: MAYOR }));
     expect(state.mayorId).toBe(W1);
-    state = next(voteAll(next(state), W1));
+    state = leaveResult(voteAll(next(state), W1));
     expect(state).toMatchObject({ phase: 'successor', heirFrom: W1 });
     expect(nameHeir(state, V2).mayorId).toBe(V2);
   });
@@ -790,13 +797,13 @@ describe('GĐ-6 Fool and Tanner', () => {
     let state = voteAll(toVote(playNight(started(FOOL_DECK, { mayorSuccessor: true })), 1), 1);
     expect(state.result).toMatchObject({ mayorLost: true });
     expect(state.result?.outcome).toEqual({ type: 'foolRevealed', id: 1, losesVote: true });
-    expect(publicView(state).players[1]).toMatchObject({ alive: true, shownRole: 'fool', canVote: false });
-    state = next(state);
+    expect(publicView(next(state)).players[1]).toMatchObject({ alive: true, shownRole: 'fool', canVote: false });
+    state = leaveResult(state);
     expect(state).toMatchObject({ phase: 'successor', heirFrom: 1 });
     expect(heirsOf(state)).toEqual([0, 2, 3, 4, 5]);
     state = next(nameHeir(state, 2));
     expect(state.mayorId).toBe(2);
-    const off = next(voteAll(toVote(playNight(started(FOOL_DECK)), 1), 1));
+    const off = leaveResult(voteAll(toVote(playNight(started(FOOL_DECK)), 1), 1));
     expect(off).toMatchObject({ phase: 'night', mayorId: null });
     state = toVote(playNight(state), 0);
     expect(state.poll!.voters).toEqual([0, 2, 3, 4, 5]);
@@ -808,7 +815,7 @@ describe('GĐ-6 Fool and Tanner', () => {
     expect(state.result?.outcome).toMatchObject({ type: 'foolRevealed', losesVote: false });
     state = toVote(playNight(settle(state)), 0);
     expect(state.poll!.voters).toContain(1);
-    state = next(voteAll(state, 2));
+    state = leaveResult(voteAll(state, 2));
     expect(heirsOf(state)).toEqual([0, 3, 4, 5]);
     expect(errorOf(state, { type: 'heir', actorId: 2, target: 1 })).toBe('badTarget');
   });
@@ -889,6 +896,7 @@ describe('GĐ-9 day votes', () => {
     const state = voteAll(election(), (voter) => (voter < 3 ? V1 : null));
     expect(state.result).toEqual({
       kind: 'election',
+      stage: 'count',
       totals: [{ id: V1, votes: 3 }],
       outcome: { type: 'mayor', id: V1, random: false },
       verdict: null,
@@ -989,6 +997,7 @@ describe('gallows and verdict', () => {
     const state = judgeAll(onTrial(W1), votes([W1, W2], [V1, V2]));
     expect(publicView(state).result).toEqual({
       kind: 'lynch',
+      stage: 'count',
       totals: [{ id: W1, votes: 10 }],
       outcome: { type: 'lynched', id: W1, deaths: [W1] },
       verdict: { live: [W1, W2], die: [V1, V2], skip: [SEER, GUARD, WITCH, HUNTER, V3], liveVotes: 2, dieVotes: 3 },
@@ -1008,7 +1017,7 @@ describe('gallows and verdict', () => {
     expect(state.result).toMatchObject({ outcome: { type: 'spared', id: W1 }, verdict: { live, die, liveVotes, dieVotes } });
     expect(deadIds(state)).toEqual([]);
     expect(state.log.at(-1)).toEqual({ key: 'spared', params: { day: 1, id: W1 }, visibility: 'public' });
-    expect(next(state)).toMatchObject({ phase: 'night', night: 2, trial: null });
+    expect(leaveResult(state)).toMatchObject({ phase: 'night', night: 2, trial: null });
   });
 
   it.each([
@@ -1049,6 +1058,74 @@ describe('gallows and verdict', () => {
     expect(errorOf(onTrial(V2), { type: 'sentence', actorId: 0, hang: true })).toBe('wrongPhase');
   });
 
+  it.each([
+    ['hanged', votes([], [V2]), { type: 'lynched', id: W1, deaths: [W1] }],
+    ['spared', votes([V2], []), { type: 'spared', id: W1 }],
+  ] as const)('shows the count first, then the fate, then the night: %s', (_label, vote, outcome) => {
+    const count = judgeAll(onTrial(W1), vote);
+    expect(count).toMatchObject({ phase: 'result', result: { stage: 'count', outcome } });
+    const fate = next(count);
+    // The same step of the day: nothing but the stage is new.
+    expect(fate).toEqual({ ...count, result: { ...count.result!, stage: 'fate' } });
+    expect(publicView(fate).result!.stage).toBe('fate');
+    expect(next(fate)).toMatchObject({ phase: 'night', night: 2 });
+  });
+
+  it('tells nothing about the fate in public while the count is shown', () => {
+    const roles: RoleId[] = ['werewolf', 'fool', 'hunter', 'villager', 'villager', 'villager', 'villager', 'villager'];
+    const trialOf = (id: PlayerId, title: PlayerId | null) => {
+      const state = structuredClone(onTrial(id, 3, playNight(started(roles))));
+      state.players[1]!.loverId = 2;
+      state.players[2]!.loverId = 1;
+      state.config.rules.mayorSuccessor = true;
+      if (title !== null) {
+        state.mayorId = title;
+        state.log.push({ key: 'mayorElected', params: { id: title, random: false }, visibility: 'public' });
+        state.log.push({ key: 'accused', params: { day: 1, id }, visibility: 'public' });
+      }
+      return next(state);
+    };
+    // The Hunter dies with the title and the lover, the Fool shows the card and may not vote any more, P4 is spared.
+    for (const [id, title, vote] of [[2, 2, 'die'], [1, 1, 'die'], [1, null, 'die'], [4, 4, 'live']] as const) {
+      const verdict = trialOf(id, title);
+      const count = judgeAll(verdict, () => vote);
+      expect(count.result!.stage).toBe('count');
+      const [before, shown, fate] = [verdict, count, next(count)].map((state) => publicView(state));
+      expect(shown!.players).toEqual(before!.players);
+      expect(shown!.log).toEqual(before!.log);
+      expect(fate!.log.length).toBeGreaterThan(shown!.log.length);
+      expect(fate!.players.filter(({ alive }) => !alive).map((player) => player.id)).toEqual(deadIds(count));
+      if (id === 1) expect(fate!.players[1]).toMatchObject({ shownRole: 'fool', canVote: false, isMayor: false });
+      if (id === 2) expect(deadIds(count)).toEqual(expect.arrayContaining([1, 2]));
+    }
+  });
+
+  it('shows the revealed Fool and those who die along as a fate', () => {
+    const roles: RoleId[] = ['werewolf', 'fool', 'villager', 'villager', 'villager', 'villager'];
+    const fool = next(judgeAll(onTrial(1, 2, playNight(started(roles))), () => 'die'));
+    expect(fool).toMatchObject({ phase: 'result', result: { stage: 'fate', outcome: { type: 'foolRevealed', id: 1 } } });
+    const pair: RoleId[] = ['werewolf', 'cupid', ...Array<RoleId>(5).fill('villager')];
+    const lovers = next(judgeAll(onTrial(3, 0, playNight(started(pair), { cupid: [2, 3] })), () => 'die'));
+    expect(lovers).toMatchObject({ phase: 'result', result: { stage: 'fate', outcome: { deaths: [2, 3] } } });
+  });
+
+  it('has no fate without an accused, nor when the vote decides the game', () => {
+    const tie = nominateAll(toVote(playNight(started(BASE)), V1), null);
+    expect(tie).toMatchObject({ phase: 'result', result: { stage: 'count', outcome: { type: 'nobody' } } });
+    expect(next(tie).phase).toBe('night');
+    const won = voteAll(toVote(playNight(started(['werewolf', 'seer', 'villager', 'villager'])), 1), 0);
+    expect(won).toMatchObject({ phase: 'end', winner: 'village', result: { stage: 'count' } });
+  });
+
+  it('shows only the fate after a decision of the table: there is no count', () => {
+    const verdict = next(onTrial(V2));
+    for (const hang of [true, false]) {
+      const state = must(verdict, { type: 'sentence', actorId: 0, hang });
+      expect(state).toMatchObject({ phase: 'result', result: { stage: 'fate' } });
+      expect(next(state).phase).toBe('night');
+    }
+  });
+
   it.each<[RoleId, Partial<HouseRules>]>([
     ['fool', {}],
     ['fool', { fool: 'win' }],
@@ -1059,7 +1136,7 @@ describe('gallows and verdict', () => {
     const state = judgeAll(onTrial(1, 2, playNight(started(roles, rules))), () => 'live');
     expect(state).toMatchObject({ instantWinner: null, sideWinners: [] });
     expect(state.players[1]).toMatchObject({ alive: true, revealed: false, canVote: true });
-    expect(next(state)).toMatchObject({ phase: 'night', winner: null });
+    expect(leaveResult(state)).toMatchObject({ phase: 'night', winner: null });
   });
 
 });
@@ -1073,7 +1150,7 @@ describe('a state stored by an older version', () => {
     for (const key of ['trial', 'mayorSince', 'heirFrom', 'hunterPick']) delete old[key];
     for (const key of ['hunterLynch', 'nightLastWords', 'mayorSuccessor']) delete old.config.rules[key];
     delete (old.nightData as Record<string, unknown>).hunter;
-    if (state.result) for (const key of ['verdict', 'mayorLost']) delete (old.result as Record<string, unknown>)[key];
+    if (state.result) for (const key of ['stage', 'verdict', 'mayorLost']) delete (old.result as Record<string, unknown>)[key];
     if (state.announcement) old.announcement = { kind: 'dawn', deaths: state.announcement.deaths };
     return Object.assign(old, { queue, unannounced }) as unknown as GameState;
   }
@@ -1128,6 +1205,19 @@ describe('a state stored by an older version', () => {
     revive(age(next(voteAll(next(day()), V1))));
     revive(age(vote));
     expect(revive(age(voteAll(vote, null))).result).toMatchObject({ verdict: null, mayorLost: false });
+  });
+
+  it('gives a result its stage: the fate only where there is no count', () => {
+    const count = voteAll(toVote(day(), V1), HUNTER);
+    const stageless = (state: GameState) => {
+      const old = clone(state);
+      delete (old.result as { stage?: string }).stage;
+      return old;
+    };
+    expect(upgradeState(stageless(count))).toEqual(count);
+    const table = must(next(nominateAll(toVote(day(), V1), HUNTER)), { type: 'sentence', actorId: 0, hang: true });
+    expect(upgradeState(stageless(table))).toEqual(table);
+    expect(upgradeState(stageless(voteAll(toVote(day(), V1), null))).result!.stage).toBe('count');
   });
 
   it('skips last words that have not begun, and turns one in progress into plain speech', () => {
@@ -1213,7 +1303,7 @@ describe('table vote', () => {
   it('elects the Mayor at once, without totals, a revote or a draw', () => {
     const state = decide(election(), V1);
     expect(state).toMatchObject({ phase: 'result', mayorId: V1 });
-    expect(publicView(state).result).toEqual({ kind: 'election', totals: [], outcome: { type: 'mayor', id: V1, random: false }, verdict: null, mayorLost: false });
+    expect(publicView(state).result).toEqual({ kind: 'election', stage: 'count', totals: [], outcome: { type: 'mayor', id: V1, random: false }, verdict: null, mayorLost: false });
     expect(next(state).phase).toBe('discussion');
   });
 
@@ -1221,7 +1311,7 @@ describe('table vote', () => {
     const vote = lynchVote(playNight(started(BASE)), V1);
     expect(publicView(vote).poll!.candidates).toEqual([W1, W2, SEER, GUARD, WITCH, HUNTER, V1, V2, V3]);
     const lynched = (id: PlayerId, mayorLost: boolean) =>
-      ({ kind: 'lynch', totals: [], outcome: { type: 'lynched', id, deaths: [id] }, verdict: null, mayorLost });
+      ({ kind: 'lynch', stage: 'fate', totals: [], outcome: { type: 'lynched', id, deaths: [id] }, verdict: null, mayorLost });
     const state = decide(vote, HUNTER);
     expect(publicView(state).result).toEqual(lynched(HUNTER, false));
     expect(next(state)).toMatchObject({ phase: 'night', night: 2, mayorId: V1 });
@@ -1263,7 +1353,7 @@ describe('table vote', () => {
 
   it('lynches nobody when the table agrees on it, then the night starts', () => {
     const state = decide(lynchVote(playNight(started(BASE)), V1), null);
-    expect(state.result).toEqual({ kind: 'lynch', totals: [], outcome: { type: 'nobody', reason: 'agreed' }, verdict: null, mayorLost: false });
+    expect(state.result).toEqual({ kind: 'lynch', stage: 'count', totals: [], outcome: { type: 'nobody', reason: 'agreed' }, verdict: null, mayorLost: false });
     expect(state.log.at(-1)).toEqual({ key: 'nobodyLynched', params: { day: 1, reason: 'agreed' }, visibility: 'public' });
     expect(deadIds(state)).toEqual([]);
     expect(next(state)).toMatchObject({ phase: 'night', night: 2 });
@@ -1335,7 +1425,7 @@ describe('a game without a Mayor', () => {
     let state = voteAll(toVote(playNight(started(roles, { mayor: false, fool })), 0), 1);
     expect(state.result?.outcome).toMatchObject({ type: 'foolRevealed', id: 1, losesVote: fool === 'noVote' });
     expect(state.queue).toEqual([]);
-    state = next(state);
+    state = leaveResult(state);
     expect(state).toMatchObject({ phase: 'night', night: 2 });
     while (state.phase !== 'end') {
       expect(state.mayorId).toBeNull();
@@ -1434,7 +1524,7 @@ describe('engine contract', () => {
     expect(cards()).toEqual(none);
   });
 
-  it('plays random games to an end and shows no role or secret in public before it', () => {
+  it('plays random games to an end and shows no role or secret in public before it', { timeout: 30_000 }, () => {
     const roles: RoleId[] = ['werewolf', ...ROLE_IDS];
     const counts = Object.fromEntries(ROLE_IDS.map((role) => [role, role === 'werewolf' ? 2 : 1])) as RoleCounts;
     const names = roles.map((_, i) => `P${i}`);

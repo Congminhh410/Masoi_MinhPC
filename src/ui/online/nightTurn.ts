@@ -177,6 +177,32 @@ export function readPack(
   };
 }
 
+/** A wolf in the list of the pack. */
+export interface PackMember {
+  id: PlayerId;
+  /** Null: not picked yet. */
+  targets: PlayerId[] | null;
+  isSure: boolean;
+  isDead: boolean;
+}
+
+/** The own row first, the dead last. `mine`: as for `readPack`. */
+export function packRows(
+  votes: PackVote[],
+  pack: PlayerId[],
+  me: PlayerId,
+  mine: PlayerId[] | null,
+  isAlive: (id: PlayerId) => boolean,
+): PackMember[] {
+  const row = (id: PlayerId): PackMember => {
+    const vote = votes.find(({ by }) => by === id);
+    const targets = id === me ? mine : (vote?.targets ?? null);
+    return { id, targets, isSure: targets !== null && (vote?.confirmed ?? false), isDead: !isAlive(id) };
+  };
+  const mates = pack.filter((id) => id !== me).map(row);
+  return [row(me), ...mates.filter(({ isDead }) => !isDead), ...mates.filter(({ isDead }) => isDead)];
+}
+
 /** How far the pack is, for a practice game. `mine`: as for `readPack`. */
 export type PackState = 'empty' | 'split' | 'wait' | 'ok';
 

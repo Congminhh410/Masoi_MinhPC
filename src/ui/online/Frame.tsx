@@ -4,6 +4,7 @@ import type { ClientReply, RoomClient } from '../../online/client';
 import type { RoomRequest } from '../../online/protocol';
 import { Notice, Shell } from '../components';
 import { T, requestErrorText } from '../text';
+import { CodeChip } from './ShareCode';
 
 const BACK_NOTICE_MS = 2500;
 
@@ -44,6 +45,8 @@ export function Live({ children }: { children: ReactNode }) {
 }
 
 interface FrameProps {
+  /** Of the room. Empty in a practice game. */
+  code: string;
   title: ReactNode;
   menu?: ReactNode;
   /** Shown below the message about the connection. */
@@ -55,11 +58,12 @@ interface FrameProps {
 }
 
 /** Screen inside a room: tells when the connection is lost. */
-export function Frame({ title, menu, banner, ownFooter, footer, children }: FrameProps) {
+export function Frame({ code, title, menu, banner, ownFooter, footer, children }: FrameProps) {
   const connection = useContext(ConnectionContext);
   return (
     <Shell
       title={title}
+      brand={code ? <CodeChip code={code} /> : undefined}
       menu={menu}
       banner={
         <>

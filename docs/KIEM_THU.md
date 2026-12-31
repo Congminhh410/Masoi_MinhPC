@@ -91,6 +91,19 @@ Nhóm `roles and options together` trong `tests/role-options.test.ts`.
 
 Kết thúc ngay khi phân thắng bại: nhóm `the end of the game` (`tests/engine-rules.test.ts`).
 
+## 4b. Bảng tính năng → test
+
+| Tính năng | Test |
+|---|---|
+| Màn CHẾT / SỐNG sau kết quả phiếu | `shows the fate after the count on every phone…`, `names who died with the accused, and who is saved by the Fool` (`tests/online-ui.test.tsx`); luật: `tests/engine-rules.test.ts`; chơi 1 máy: `day on the table` (`tests/pass-play.test.tsx`); phòng tập: `tests/practice.test.tsx` |
+| Vào lại đúng ghế, chủ phòng duyệt | `a seat that comes back on another device` (`tests/online-authority.test.ts`), `the way back to a seat from another phone` (`tests/online-ui.test.tsx`) |
+| Nhật ký ván vừa xong ở sảnh chờ | `keeps the whole log of a finished game in the lobby…` (`tests/online-authority.test.ts`), `shows the whole log of the finished game to everybody until the next start` (`tests/online-ui.test.tsx`) |
+| Mã phòng trên mọi màn, chia sẻ link | `the room code` (`tests/online-ui.test.tsx`) |
+| Tự cập nhật bản mới, không tải lại giữa ván, không lặp | `tests/update.test.tsx` |
+| Mọi máy phải cùng một bản app | `the version of the apps` (`tests/online-authority.test.ts`), `does not start while somebody has an old app, and names who` (`tests/online-ui.test.tsx`) |
+| Lá bài ban ngày, đồng bọn của Sói | `the secret card by day` (`tests/online-ui.test.tsx`), `the pack on the card by day` (`tests/online-authority.test.ts`) |
+| Lá bài của Sói: khớp, chưa khớp, đổi ý | `night turns`, `the wolves and their options on the card` (`tests/online-ui.test.tsx`) |
+
 ## 5. Chống gian lận → test
 
 | Yêu cầu | Test |
@@ -103,6 +116,8 @@ Kết thúc ngay khi phân thắng bại: nhóm `the end of the game` (`tests/en
 | Từ chối hành động trái luật | `tests/anti-cheat.test.ts`, nhóm `an illegal action is refused and changes nothing` |
 | Cắn Sói khi chưa đủ đồng thuận | `of wolves who bite a wolf without the whole pack: taken like any choice, but the wolf lives` |
 | Phản hồi và lỗi của API không lộ vai | `tests/anti-cheat.test.ts`, nhóm `the answers` |
+| Xin ghế không làm lộ vai, chỉ chủ phòng duyệt được, máy cũ mất quyền | `tests/anti-cheat.test.ts`, nhóm `a request for the seat of somebody else`; `tests/online-authority.test.ts`, nhóm `a seat that comes back on another device` |
+| Lá bài đang úp giống nhau ở mọi vai, cả ban ngày | `tests/online-ui.test.tsx`, nhóm `the secret card by day` và `private turns` |
 | Màn hình ngoài lá bài và thời gian bận của nút không lộ vai | `tests/online-ui.test.tsx`, nhóm `nothing outside the card tells the role` |
 
 ## 6. Lỗ hổng tìm thấy và cách vá
@@ -123,10 +138,13 @@ Không tìm thấy lỗ hổng trong `database.rules.json` nên file này giữ 
 - **Luật Firebase đã đăng thật** trên project của bạn: test chỉ kiểm file trong repo. Hãy làm mục "Thử đọc trộm vai" trong `docs/HUONG_DAN_ONLINE.md` sau mỗi lần đăng luật.
 - Vercel thật, mạng chậm hoặc chập chờn thật, và khóa Firebase thật.
 - Cảm nhận trên máy thật: giữ lá bài, rung, âm thanh, chữ có vừa màn nhỏ không. Xem mục 9.
+- **Tự cập nhật trên máy thật**: test giả lập service worker và file `version.json`, chưa chạy với hai lần deploy thật. Trình duyệt trong Messenger, Zalo và app đã thêm vào màn hình chính của iPhone cũng chưa thử.
 - Thời gian phản hồi thật của máy chủ theo từng vai: test chỉ so nội dung phản hồi và thời gian bận của nút.
 
 ## 8. Việc còn lại và rủi ro đã biết
 
+- **Duyệt nhầm người vào ghế**: ai được chủ phòng bấm **Cho vào** sẽ thấy vai của ghế đó. App không biết người xin là ai, nên chủ phòng phải hỏi trước. Người có mã phòng cũng thấy tên các ghế đang mất kết nối.
+- Chủ phòng đổi máy thì chưa xin lại ghế được.
 - **Nút tự đổi về "Xác nhận"**: Sói đã xác nhận mà đồng bọn chuyển sang tên khác thì nút của Sói đó quay về "Xác nhận", không kèm câu báo, rung hay tiếng. Ai nhìn đúng lúc đó vẫn có thể đoán ra Sói. Đây là lựa chọn đã duyệt.
 - **Thời điểm hết bước đêm có thể gợi ý Sói**: khi nhiều người cùng đang đổi lựa chọn, bước kết thúc ngay lúc Sói cuối cùng xác nhận lại, vì lựa chọn cũ của vai khác vẫn được tính còn của Sói thì không. Cùng gốc với dòng trên.
 - **Sói gửi một yêu cầu mỗi lần chạm tên**, Tiên tri gửi thêm một yêu cầu khi xác nhận. Màn hình không cho thấy, nhưng ai theo dõi lưu lượng Wi-Fi có thể nhận ra. Mạng chậm hơn 0,7 giây thì nút của các vai này có thể bận lâu hơn.
@@ -144,21 +162,41 @@ Chuẩn bị: chạy `npm run dev:room -- --host`, mở địa chỉ **Network**
 
 1. Máy A mở bằng `/?role=witch`, tạo phòng, bắt đầu ván. Bộ bài phải có Phù thủy.
 2. Bước Sói: chưa giữ lá bài, đặt A cạnh B. Hai màn phải giống nhau, không có câu hướng dẫn nào.
-3. Giữ lá bài ở A: có câu "Chờ Sói chọn xong, lượt của bạn ở bước kế tiếp…". Giữ lá bài ở B: không có câu này.
+3. Giữ lá bài ở A: có ô "Chờ Sói / Lượt sau". Giữ lá bài ở B: không có ô này.
 4. A và B cùng chạm 1 tên, cùng bấm **Xác nhận**: nút bận như nhau, dòng "Đã ghi nhận…" giống nhau.
-5. Bước Phù thủy: giữ lá bài ở A, có "① Trăng = cứu. ② Sao = độc…". Đọc hết được trên màn nhỏ nhất.
-6. Ở A bấm ①, bấm ②, chạm đúng tên nạn nhân, rồi **Xác nhận**. Ngoài lá bài vẫn là "Đã ghi nhận". Giữ lá bài: có câu báo cứu và độc cùng một người.
-7. Bấm **Đổi lựa chọn**, chỉ dùng ①, xác nhận. Sang đêm 2 giữ lá bài: câu hướng dẫn ở bước Phù thủy không còn nhắc ①.
+5. Bước Phù thủy: giữ lá bài ở A, có ô "Sói cắn" và hai ô "① CỨU", "② ĐỘC". Đọc hết được trên màn nhỏ nhất.
+6. Ở A bấm ①, bấm ②, chạm đúng tên nạn nhân, rồi **Xác nhận**. Ngoài lá bài vẫn là "Đã ghi nhận". Giữ lá bài: có dòng đỏ "CỨU VÀ ĐỘC CÙNG 1 NGƯỜI · CHỌN LẠI".
+7. Bấm **Đổi lựa chọn**, chỉ dùng ①, xác nhận. Sang đêm 2 giữ lá bài: ở bước Phù thủy ô ① ghi "Đã dùng".
 8. Mở **Menu** > **Luật vai** ở A và B: mục Phù thủy có phần "Bấm thế nào", giống nhau ở hai máy.
 
 ### Option Sói
 
 1. Trong **Luật & giờ**, thẻ **Ma sói**, bật **Sói được cắn Sói**. Bắt đầu ván với A mở bằng `/?role=werewolf`.
 2. Mọi máy chạm **tên của chính mình** rồi bấm **Xác nhận**: đều hiện "Bạn đang chọn tên mình. Bấm lần nữa để xác nhận." và chưa gửi. Bấm lần hai mới "Đã ghi nhận".
-3. Giữ lá bài ở A (Sói): có dòng đỏ "Bạn đang chọn cắn CHÍNH MÌNH". Máy không phải Sói không có dòng này.
+3. Giữ lá bài ở A (Sói): có dòng đỏ "BẠN ĐANG CẮN CHÍNH MÌNH". Máy không phải Sói không có dòng này.
 4. Có 2 người thật cùng là Sói (A, B): A chọn và xác nhận B, B chọn người khác. Chủ phòng bấm **Bỏ qua**: B không chết.
 5. Ván khác: cả A và B (cùng mọi Sói còn sống) đều chọn và xác nhận B: sáng ra B chết. Bầy có Máy thì Máy tự đồng ý hoặc từ chối.
-6. A và B cùng xác nhận 1 người, rồi B bấm **Đổi lựa chọn** và chạm tên khác: nút ở A lặng lẽ quay về **Xác nhận**, không rung, không tiếng. Giữ lá bài ở A: "Bầy vừa đổi lựa chọn, hãy xác nhận lại".
+6. A và B cùng xác nhận 1 người, rồi B bấm **Đổi lựa chọn** và chạm tên khác: nút ở A lặng lẽ quay về **Xác nhận**, không rung, không tiếng. Giữ lá bài ở A: "BẦY ĐỔI Ý · XÁC NHẬN LẠI".
 7. Bật **Sói phải cắn 1 người**: ở bước Sói không máy nào có nút "Không chọn ai"; mục hòa phiếu bị khóa ở ngẫu nhiên. Sói không chọn ai, chủ phòng bấm **Bỏ qua**: có đúng 1 người không phải Sói bị cắn.
 8. Tắt **Sói phải cắn 1 người**, Sói không chọn ai, chủ phòng bấm **Bỏ qua**: không ai bị cắn.
 9. Tắt **Sói phải cắn 1 người**, 3 Sói: 2 Sói bấm "Không chọn ai" rồi **Xác nhận**, 1 Sói chọn tên, chủ phòng bấm **Bỏ qua**: không ai bị cắn. Làm lại nhưng 2 Sói đó không bấm Xác nhận: tên được chọn bị cắn.
+
+### Lá bài và màn CHẾT / SỐNG
+
+1. Trên màn nhỏ nhất: giữ lá bài ở từng bước đêm, đọc được hết, không phải cuộn, ngón tay không che chữ. Tên dài cũng không tràn.
+2. Hai máy cùng là Sói: chọn hai người khác nhau, lá bài ghi **CHƯA KHỚP**; chọn giống nhau thì ghi **BẦY CẮN** và tên. Mục **Đồng bọn** có dấu tích khi máy kia xác nhận.
+3. Ban ngày: đặt hai máy cạnh nhau, lá bài úp giống hệt. Giữ lá bài của Sói thì thấy tên đồng bọn.
+4. Vote xong: hiện số phiếu, chủ phòng bấm **Tiếp tục**, mọi máy hiện **CHẾT** hoặc **SỐNG** kèm tên, không nói vai.
+
+### Vào lại đúng ghế
+
+1. Giữa ván, máy B đóng tab. Mở link mời ở trình duyệt khác hoặc trong **Messenger**: hiện tên của B trong danh sách ghế.
+2. Chạm tên B: máy B chờ, chưa thấy vai. Máy A hiện bảng hỏi, không che lá bài đang giữ. Bấm **Từ chối**, máy B báo bị từ chối. Xin lại, bấm **Cho vào**: B về đúng vai.
+3. Mở lại tab cũ của B: báo "Ghế đã chuyển sang máy khác".
+
+### Mã phòng và tự cập nhật
+
+1. Chạm mã phòng ở góc trên: trên iPhone (**Safari**) và Android hiện bảng chia sẻ; trong **Messenger** thì copy hoặc hiện link để nhấn giữ.
+2. Phần này cần app trên Vercel (`https://`). Mở app ở 3 nơi: Safari, app đã thêm vào màn hình chính, Messenger. Một máy đứng ở sảnh chờ, một máy đang trong ván.
+3. Deploy bản mới. Trong khoảng 2 phút, máy ở sảnh chờ tự tải lại và về đúng phòng. Máy trong ván chỉ báo có bản mới, không tải lại; hết ván về sảnh chờ thì tự cập nhật.
+4. So số phiên bản ở cuối **Menu**: các máy phải giống nhau. Không máy nào tải lại lặp đi lặp lại.

@@ -230,6 +230,9 @@ function decide(choice: string) {
     press('Quyết định sống chết');
     expectTableScreen();
     press('Treo');
+    // The table knows its votes: only the fate is shown.
+    expect(heading()).toMatch(/^(CHẾT|SỐNG) /);
+    return;
   }
   expect(heading()).toBe('Kết quả');
 }
@@ -251,7 +254,7 @@ function dayStep(lynched = 'Không treo ai') {
     press('Bỏ phiếu ngay');
   } else {
     expectTableScreen();
-    press(/^(Người chết nói lời cuối|Vào thảo luận|Tiếp tục)$/);
+    press(/^(Người chết nói lời cuối|Vào thảo luận|Tiếp tục|Sang đêm \d+)$/);
   }
 }
 
@@ -752,15 +755,16 @@ describe('day on the table', { timeout: 30_000 }, () => {
     toDiscussion(seer);
     press('Bỏ phiếu ngay');
     decide(fool);
-    expect(pageText()).toContain(`${fool} lật bài: Thằng ngốc! Được sống nhưng mất quyền bỏ phiếu.`);
-    press('Tiếp tục');
+    expect(heading()).toBe(`SỐNG ${fool}`);
+    expect(pageText()).toContain('Lật bài Thằng ngốc: được sống, mất quyền bỏ phiếu.');
+    press('Sang đêm 2');
     quietNight();
     press('Vào thảo luận');
     expect(roster()).toContain(`${fool}Thằng ngốcmất quyền bầu`);
     press('Bỏ phiếu ngay');
     expect(tile(fool).textContent).toBe(`${fool}Thằng ngốc, mất quyền bầu`);
     decide(fool);
-    expect(pageText()).toContain(`${fool} bị treo cổ.`);
+    expect(heading()).toBe(`CHẾT ${fool}`);
   });
 
   it('lets the accused speak on the clock, then takes only the decision of the table', () => {
@@ -780,16 +784,18 @@ describe('day on the table', { timeout: 30_000 }, () => {
     // No timer: the table takes as long as it needs.
     wait(600_000);
     press('Tha');
-    expect(document.querySelector('main .notice')!.textContent).toBe('Người 1 thoát treo cổ.');
+    expect(heading()).toBe('SỐNG Người 1');
+    expect(pageText()).toContain('Thoát giàn treo.');
     expectTableScreen();
-    press('Tiếp tục');
+    press('Sang đêm 2');
     expect(pageText()).toContain('Đêm 2');
     quietNight();
     press('Vào thảo luận');
     expect(roster()).toHaveLength(PLAYERS);
     press('Bỏ phiếu ngay');
     decide('Người 1');
-    expect(pageText()).toContain('Người 1 bị treo cổ.');
+    expect(heading()).toBe('CHẾT Người 1');
+    expect(pageText()).toContain('Bị dân làng treo cổ.');
   });
 
   it('adds exactly 30 s, running or paused, and opens the vote at the end', () => {
@@ -1317,7 +1323,9 @@ describe('after a reload', { timeout: 30_000 }, () => {
     reload();
     expect(heading()).toBe('Treo cổ Người 1?');
     press('Tha');
-    expect(pageText()).toContain('Người 1 thoát treo cổ.');
+    expect(heading()).toBe('SỐNG Người 1');
+    reload();
+    expect(heading()).toBe('SỐNG Người 1');
   });
 
   it('starts with the full time when the clock was not stored', () => {

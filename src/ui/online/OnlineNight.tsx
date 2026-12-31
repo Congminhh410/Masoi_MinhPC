@@ -8,10 +8,11 @@ import { Heading, PlayerGrid, ScrollList } from '../components';
 import { T, privateErrorText } from '../text';
 import { Choices, useRequest } from './Frame';
 import { HostControls, useCanContinue, useHostAway } from './HostControls';
-import { NightCard, PACK_ICONS } from './NightCard';
+import { NightCard } from './NightCard';
 import { GameFrame, StepBar, Waiting, gameOf, isPaused, isPractice } from './OnlineGame';
 import type { GameProps } from './OnlineGame';
 import { TurnFooter } from './TurnCover';
+import { PACK_ICONS } from './WolfFace';
 import { Icon } from '../icons';
 import { NO_TAPS, drawChoice, packState, readPack, readTurn, tapCard, tapMoon, tapName, tapNone, tapStar } from './nightTurn';
 import type { PackState, Taps, TurnReading } from './nightTurn';
@@ -46,8 +47,7 @@ function Watching(props: GameProps) {
 }
 
 function stepLabel({ room }: GameProps): string {
-  const { night, nightRound } = gameOf(room);
-  return text.title(night, text.steps[nightRound!.kind]);
+  return text.steps[gameOf(room).nightRound!.kind];
 }
 
 function SentText(props: GameProps) {

@@ -21,14 +21,16 @@ import {
   CODE_LENGTH,
   GRACE_MS,
   HOST_AWAY_MS,
+  MAX_CLAIMS,
   NAME_LENGTH,
   NIGHT_MIN_MAX_MS,
   NIGHT_MIN_MS,
   NIGHT_MIN_SPREAD_MS,
   botName,
+  outdatedPids,
   pidAvatar,
 } from '../src/online/protocol';
-import type { ApiError, RoomRequest, RoomSettings, SeatAction } from '../src/online/protocol';
+import type { ApiError, LastGame, RoomEntry, RoomRequest, RoomSettings, SeatAction } from '../src/online/protocol';
 import { upgradeSettings } from '../src/online/upgrade';
 import { botAction, drawBites, drawOne } from './bots';
 
@@ -37,11 +39,17 @@ export interface Room {
   code: string;
   createdAt: number;
   /** The first one is the host. The order becomes the seat order. The server plays for a `bot`. */
-  players: { uid: string; pid: string; name: string; bot: boolean; avatarId: number }[];
+  players: { uid: string; pid: string; name: string; bot: boolean; avatarId: number; version: string | null }[];
   nextPid: number;
   kicked: string[];
+  /** Devices whose seat another device took over. */
+  moved: string[];
+  /** Who asks for the seat `pid`, one per uid. A refused one stays, so that the device learns it. */
+  claims: { id: number; uid: string; pid: string; rejected: boolean }[];
+  nextClaim: number;
   settings: RoomSettings;
   game: GameState | null;
+  lastGame: LastGame | null;
   /** The order of the names for each seat, drawn at the start. Empty in the lobby. A player may see only the own one. */
   orders: PlayerId[][];
   step: number;
@@ -109,11 +117,15 @@ export function createRoom(code: string, uid: string, name: string, avatarId: nu
   return {
     code,
     createdAt: now,
-    players: [{ uid, pid: 'p1', name, bot: false, avatarId }],
+    players: [{ uid, pid: 'p1', name, bot: false, avatarId, version: null }],
     nextPid: 2,
     kicked: [],
+    moved: [],
+    claims: [],
+    nextClaim: 1,
     settings: defaultSettings(),
     game: null,
+    lastGame: null,
     orders: [],
     step: 0,
     stepStartedAt: now,
@@ -159,7 +171,12 @@ export function upgradeRoom(room: Room): Room {
       ...player,
       bot: player.bot ?? false,
       avatarId: player.avatarId ?? pidAvatar(player.pid),
+      version: player.version ?? null,
     })),
+    moved: room.moved ?? [],
+    claims: room.claims ?? [],
+    nextClaim: room.nextClaim ?? 1,
+    lastGame: room.lastGame ?? null,
     settings: upgradeSettings(settings, game !== null),
     game,
     orders: room.orders ?? [],
@@ -182,10 +199,87 @@ function join(room: Room, uid: string, rawName: string, avatarId: number): RoomR
   if (room.players.some((player) => nameKey(player.name) === nameKey(name))) return fail('nameTaken');
   return done({
     ...room,
-    players: [...room.players, { uid, pid: `p${room.nextPid}`, name, bot: false, avatarId }],
+    players: [...room.players, { uid, pid: `p${room.nextPid}`, name, bot: false, avatarId, version: null }],
     nextPid: room.nextPid + 1,
-    kicked: room.kicked.filter((other) => other !== uid),
+    ...without(room, uid),
   });
+}
+
+/** The room forgets what this device was before. */
+function without({ kicked, moved, claims }: Room, uid: string): Pick<Room, 'kicked' | 'moved' | 'claims'> {
+  return {
+    kicked: kicked.filter((other) => other !== uid),
+    moved: moved.filter((other) => other !== uid),
+    claims: claims.filter((claim) => claim.uid !== uid),
+  };
+}
+
+/** A seat that somebody else may ask for: of a person who is offline, never the host. */
+const isFree = (room: Room, pid: string, offlineSince: RoomContext['offlineSince']) =>
+  room.players.findIndex((player) => player.pid === pid && !player.bot) > 0 && offlineSince(pid) !== null;
+
+/** What somebody with the code may know before joining. */
+export function lookUp(room: Room, uid: string, offlineSince: RoomContext['offlineSince']): RoomEntry {
+  if (room.players.some((player) => player.uid === uid)) return { state: 'member', seats: [] };
+  if (room.claims.some((claim) => claim.uid === uid && !claim.rejected)) return { state: 'waiting', seats: [] };
+  return {
+    state: room.game ? 'started' : 'lobby',
+    seats: room.players
+      .filter(({ pid }) => isFree(room, pid, offlineSince))
+      .map(({ pid, name, avatarId }) => ({ pid, name, avatarId })),
+  };
+}
+
+function claim(room: Room, uid: string, pid: string, { offlineSince }: RoomContext): RoomResult {
+  if (room.players.some((player) => player.uid === uid)) return done(room);
+  const own = room.claims.find((other) => other.uid === uid);
+  if (own && own.pid === pid && !own.rejected) return done(room);
+  if (room.players.findIndex((player) => player.pid === pid && !player.bot) < 1) return fail('badRequest');
+  if (!isFree(room, pid, offlineSince)) return fail('seatOnline');
+  const { claims, ...rest } = without(room, uid);
+  if (claims.filter(({ rejected }) => !rejected).length >= MAX_CLAIMS) return fail('busy');
+  // The oldest refusals make room.
+  const drop = claims.filter(({ rejected }) => rejected).slice(0, Math.max(0, claims.length + 1 - MAX_CLAIMS));
+  const kept = claims.filter((other) => !drop.includes(other));
+  return done({
+    ...room,
+    ...rest,
+    claims: [...kept, { id: room.nextClaim, uid, pid, rejected: false }],
+    nextClaim: room.nextClaim + 1,
+  });
+}
+
+/** Yes: the device of the claim gets the seat with everything in it, and the old device is out. */
+function answer(room: Room, id: number, approve: boolean, { offlineSince }: RoomContext): RoomResult {
+  const wanted = room.claims.find((other) => other.id === id && !other.rejected);
+  if (!wanted) return done(room);
+  const { uid, pid } = wanted;
+  if (!approve) {
+    return done({ ...room, claims: room.claims.map((other) => (other === wanted ? { ...other, rejected: true } : other)) });
+  }
+  if (!isFree(room, pid, offlineSince)) return fail('seatOnline');
+  const old = room.players.find((player) => player.pid === pid)!;
+  const { kicked, moved, claims } = without(room, uid);
+  return done({
+    ...room,
+    players: room.players.map((player) => (player === old ? { ...player, uid, version: null } : player)),
+    kicked,
+    moved: [...moved, old.uid],
+    claims: claims.filter((other) => other.pid !== pid),
+  });
+}
+
+/** Everybody but `pid`, whose seat nobody can ask for any more. */
+function withoutPlayer(room: Room, pid: string): Pick<Room, 'players' | 'claims'> {
+  return {
+    players: room.players.filter((player) => player.pid !== pid),
+    claims: room.claims.filter((other) => other.pid !== pid),
+  };
+}
+
+function hello(room: Room, seat: PlayerId, version: string): Room {
+  if (room.players[seat]!.version === version) return room;
+  return { ...room, players: room.players.map((player, id) => (id === seat ? { ...player, version } : player)) };
 }
 
 /** Adds bots, or removes the last ones, until there are `count`. */
@@ -200,7 +294,7 @@ function setBots(room: Room, count: number): RoomResult {
     const name = botName(n);
     if (players.some((player) => nameKey(player.name) === nameKey(name))) continue;
     const pid = `p${nextPid++}`;
-    players.push({ uid: `bot:${pid}`, pid, name, bot: true, avatarId: pidAvatar(pid) });
+    players.push({ uid: `bot:${pid}`, pid, name, bot: true, avatarId: pidAvatar(pid), version: null });
   }
   return done({ ...room, players, nextPid });
 }
@@ -335,11 +429,18 @@ function advance(room: Room, begun: GameState, { now, rng }: RoomContext): Room 
   };
 }
 
+/** Only a game that was played to its end may show its secrets. */
+function lastGameOf(room: Room, game: GameState): LastGame | null {
+  const { players, log, ending } = publicView(game);
+  return ending && { names: players.map(({ name }) => name), avatarIds: room.players.map(({ avatarId }) => avatarId), winner: ending.winner, log };
+}
+
 /** Back to the lobby with the same people and settings. The step goes on: phones pair their data by it. */
 function restart(room: Room, now: number): RoomResult {
   return done({
     ...room,
     game: null,
+    lastGame: room.game && lastGameOf(room, room.game),
     orders: [],
     step: room.step + 1,
     stepStartedAt: now,
@@ -354,12 +455,14 @@ function restart(room: Room, now: number): RoomResult {
   });
 }
 
-function start(room: Room, settings: RoomSettings, ctx: RoomContext): RoomResult {
+function start(before: Room, settings: RoomSettings, version: string | undefined, ctx: RoomContext): RoomResult {
+  const room = version === undefined ? before : hello(before, 0, version);
+  if (version !== undefined && outdatedPids(room.players).length > 0) return fail('outdated');
   const names = room.players.map((player) => player.name);
   const { rules, timers } = settings;
   const created = createGame({ names, counts: settings.counts ?? suggestRoles(names.length), rules, timers }, ctx.rng);
   if (!created.ok) return { ok: false, error: 'badSetup', setupErrors: created.errors };
-  const started = advance({ ...room, settings }, created.state, ctx);
+  const started = advance({ ...room, settings, lastGame: null }, created.state, ctx);
   return done({ ...started, orders: drawOrders(names.length, ctx.rng) });
 }
 
@@ -581,10 +684,14 @@ function skip(room: Room, game: GameState, isHost: boolean, ctx: RoomContext): R
 export function applyRequest(
   room: Room,
   uid: string,
-  request: Exclude<RoomRequest, { op: 'create' }>,
+  request: Exclude<RoomRequest, { op: 'create' | 'lookup' }>,
   ctx: RoomContext,
 ): RoomResult {
   if (request.op === 'join') return join(room, uid, request.name, request.avatarId ?? drawAvatar(ctx.rng));
+  if (request.op === 'claim') return claim(room, uid, request.pid, ctx);
+  if (request.op === 'unclaim') {
+    return done(room.claims.some((other) => other.uid === uid) ? { ...room, ...without(room, uid) } : room);
+  }
 
   const seat = room.players.findIndex((player) => player.uid === uid);
   // Outsiders learn nothing about the room.
@@ -595,7 +702,7 @@ export function applyRequest(
   switch (request.op) {
     case 'leave':
       if (game) return fail('started');
-      return done(isHost ? null : { ...room, players: room.players.filter((player) => player.uid !== uid) });
+      return done(isHost ? null : { ...room, ...withoutPlayer(room, room.players[seat]!.pid) });
     case 'kick': {
       if (!isHost) return fail('notHost');
       if (game) return fail('started');
@@ -604,10 +711,14 @@ export function applyRequest(
       if (target.uid === uid) return fail('badRequest');
       return done({
         ...room,
-        players: room.players.filter((player) => player !== target),
+        ...withoutPlayer(room, target.pid),
         kicked: target.bot ? room.kicked : [...room.kicked, target.uid],
       });
     }
+    case 'hello':
+      return done(hello(room, seat, request.version));
+    case 'answer':
+      return isHost ? answer(room, request.claim, request.approve, ctx) : fail('notHost');
     case 'bots':
       if (!isHost) return fail('notHost');
       return game ? fail('started') : setBots(room, request.count);
@@ -616,7 +727,7 @@ export function applyRequest(
       if (!isHost) return fail('notHost');
       if (game) return fail('started');
       return request.op === 'start'
-        ? start(room, request.settings, ctx)
+        ? start(room, request.settings, request.version, ctx)
         : done({ ...room, settings: request.settings });
   }
 
