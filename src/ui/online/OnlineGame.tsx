@@ -276,11 +276,11 @@ export function SecretCard({ room, seat, check }: Pick<GameProps, 'room' | 'seat
   const { players } = gameOf(room);
   const { view } = seat;
   const isLoverUp = view.kind === 'ballot' && view.options.some(({ isLover }) => isLover);
-  const abstains = isLoverUp || (view.kind === 'verdict' && !view.canDie);
+  const isBound = isLoverUp || (view.kind === 'verdict' && !view.canDie);
   const extras = [
     seat.potions && text.potions(seat.potions.heal, seat.potions.poison),
     seat.loverId !== null && text.lover(players[seat.loverId]!.name),
-    abstains && (isLoverUp ? text.loverBallot : text.loverTrial),
+    isBound && (isLoverUp ? text.loverBallot : text.loverTrial),
   ].filter(Boolean);
   const title = (
     <span>
@@ -303,7 +303,7 @@ export function SecretCard({ room, seat, check }: Pick<GameProps, 'room' | 'seat
       }
     >
       <span className={`minicard ${team}`}>
-        {check || abstains ? (
+        {check || isBound ? (
           <Fit>
             <span className="lines">
               {title}

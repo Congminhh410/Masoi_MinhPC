@@ -1011,12 +1011,18 @@ describe('gallows and verdict', () => {
     expect(next(state)).toMatchObject({ phase: 'night', night: 2, trial: null });
   });
 
-  it.each(['live', 'die', 'skip'] as const)('takes the %s vote of a lover of the accused and counts it as no vote', (vote) => {
+  it.each([
+    ['live', 'live'],
+    ['die', 'live'],
+    ['skip', 'skip'],
+  ] as const)('takes the %s vote of a lover of the accused and counts it as %s', (vote, counted) => {
     const roles: RoleId[] = ['werewolf', 'cupid', 'villager', 'villager', 'villager'];
     const verdict = next(onTrial(3, 0, playNight(started(roles), { cupid: [2, 3] })));
     let state = must(verdict, { type: 'judge', actorId: 2, vote });
     for (const actorId of [0, 1, 3, 4]) state = must(state, { type: 'judge', actorId, vote: 'skip' });
-    expect(state.result).toMatchObject({ verdict: { live: [], die: [], skip: [0, 1, 2, 3, 4], liveVotes: 0, dieVotes: 0 } });
+    const live = counted === 'live' ? [2] : [];
+    const skip = counted === 'live' ? [0, 1, 3, 4] : [0, 1, 2, 3, 4];
+    expect(state.result).toMatchObject({ verdict: { live, die: [], skip, liveVotes: live.length, dieVotes: 0 } });
     expect(privateView(verdict, 2)).toMatchObject({ canDie: false });
     // His own death is allowed.
     expect(privateView(verdict, 3)).toMatchObject({ canDie: true });

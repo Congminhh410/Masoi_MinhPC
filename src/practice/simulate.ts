@@ -198,10 +198,11 @@ function tieBallots(game: GameState, sims: PlayerId[], rng: Rng): Map<PlayerId, 
 function tieJudgements(game: GameState, sims: PlayerId[], rng: Rng): Map<PlayerId, JudgeVote> | null {
   const { id: accused, votes } = game.trial!;
   const canDie = (id: PlayerId) => game.players[id]!.loverId !== accused;
-  const mine = votes.find(({ by }) => by === USER)?.vote ?? 'skip';
+  const cast = votes.find(({ by }) => by === USER)?.vote ?? 'skip';
+  const mine = cast === 'die' && !canDie(USER) ? 'live' : cast;
   const voters = shuffled(sims, rng).filter((id) => weightOf(game, id) === 1);
   const hanging = voters.filter(canDie);
-  if (mine === 'skip' || (mine === 'die' && !canDie(USER))) {
+  if (mine === 'skip') {
     const [a] = hanging;
     const b = voters.find((id) => id !== a);
     return a === undefined || b === undefined ? null : new Map([[a, 'die'], [b, 'live']]);
@@ -225,7 +226,7 @@ function pollAnswers(game: GameState, { votes }: PracticeOptions, sims: PlayerId
       const mine = cast.find(({ by }) => by === USER)?.vote ?? 'skip';
       return () => judge(mine);
     }
-    return () => (wanted === accused ? judge('die') : null);
+    return (id) => (wanted === accused ? judge(game.players[id]!.loverId === accused ? 'skip' : 'die') : null);
   }
 
   const { candidates, voters, ballots } = game.poll!;

@@ -102,7 +102,7 @@ export function roleGuide(rules: HouseRules): Record<RoleId, RoleGuide> {
     cupid: {
       what: 'Ghép 2 người thành Cặp đôi (có thể có chính mình). Một người chết, người kia chết theo.',
       when: 'Chỉ đêm 1.',
-      tip: 'Người trong Cặp đôi không treo được nhau: phiếu treo người kia, và phiếu khi người kia trên giàn, tính là Không vote. Cặp 1 Sói và 1 người khác phe thắng riêng khi chỉ còn hai người.',
+      tip: 'Người trong Cặp đôi không treo được nhau: phiếu treo người kia tính là Không vote; khi người kia trên giàn, chọn Sống hay Chết đều tính là Sống. Cặp 1 Sói và 1 người khác phe thắng riêng khi chỉ còn hai người.',
     },
     elder: {
       what: `Chịu được ${rules.elderArmour} lần Sói cắn.`,

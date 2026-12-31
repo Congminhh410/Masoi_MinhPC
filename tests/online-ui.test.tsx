@@ -984,7 +984,7 @@ describe('gallows and verdict', () => {
     expect(pageText()).toContain('P2 bị treo cổ.');
   });
 
-  it.each([/^Sống/, /^Chết/])('lets a lover of the accused tap %s like anybody, and counts no vote', async (name) => {
+  it.each([/^Sống/, /^Chết/])('lets a lover of the accused tap %s like anybody, and counts it for life', async (name) => {
     const code = await gallows(({ game }) => {
       game!.players[0]!.loverId = 1;
       game!.players[1]!.loverId = 0;
@@ -994,7 +994,7 @@ describe('gallows and verdict', () => {
     expect([button(/^Sống/).disabled, button(/^Chết/).disabled]).toEqual([false, false]);
     expect(button(/^Chết/).textContent).toBe('ChếtTreo cổ P1');
     expect(pageText()).not.toContain('Cặp đôi');
-    expect(held()).toContain('chọn gì cũng tính là Không vote');
+    expect(held()).toContain('chọn Sống hay Chết đều tính là Sống');
     tap(name);
     const tapped = lit();
     await press('Xác nhận phiếu');
@@ -1003,7 +1003,8 @@ describe('gallows and verdict', () => {
     expect(lit()).toEqual(tapped);
     for (const seat of [1, 2, 3, 4]) await sendAs(seat, code, { type: 'judge', vote: 'skip' });
     const names = orderOf(code, 0).filter((other) => other !== 'P5');
-    expect(groups()[2]).toBe(`Không vote5 người${names.join('').replace('P0', 'P0 Bạn')}`);
+    expect(groups()[0]).toBe('Vote Sống1 ngườiP0 Bạn');
+    expect(groups()[2]).toBe(`Không vote4 người${names.filter((other) => other !== 'P0').join('')}`);
   });
 });
 

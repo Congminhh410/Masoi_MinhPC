@@ -520,7 +520,7 @@ function playPoll(desk: Desk, game: GameState, { days, dies }: Script): void {
   const survivor = () => drawOne(game.players.filter(({ id, alive }) => id > 0 && alive && !dies.includes(id)), desk.rng).id;
   const elected = plan.elect ?? survivor();
   const action = (loverId: PlayerId | null): SeatAction => {
-    if (game.phase === 'verdict') return { type: 'judge', vote: 'die' };
+    if (game.phase === 'verdict') return { type: 'judge', vote: loverId === game.trial!.id ? 'skip' : 'die' };
     if (game.phase === 'election') return { type: 'ballot', target: elected };
     // Lovers may not vote against each other.
     return { type: 'ballot', target: plan.lynch === undefined || plan.lynch === loverId ? null : plan.lynch };

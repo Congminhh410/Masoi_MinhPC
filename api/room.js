@@ -38950,7 +38950,7 @@ function startVerdict(state) {
 	state.phase = "verdict";
 	state.trial.voters = state.players.filter((p) => p.alive && p.canVote).map((p) => p.id);
 }
-/** The vote of a lover of the accused is taken like any other, but counts as no vote. */
+/** A lover of the accused cannot condemn: their choice of death is counted as one for life. */
 function canCondemn(state, voter) {
 	return playerOf(state, voter).loverId !== state.trial.id;
 }
@@ -38968,7 +38968,7 @@ function submitJudgement(state, actorId, vote) {
 function closeVerdict(state) {
 	const votes = state.trial.votes.map(({ by, vote }) => ({
 		by,
-		vote: canCondemn(state, by) ? vote : "skip"
+		vote: vote === "die" && !canCondemn(state, by) ? "live" : vote
 	})).sort((a, b) => a.by - b.by);
 	const group = (vote) => votes.filter((entry) => entry.vote === vote).map((entry) => entry.by);
 	const weigh = (ids) => ids.reduce((sum, id) => sum + voteWeight(state, id), 0);

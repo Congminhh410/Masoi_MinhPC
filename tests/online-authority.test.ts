@@ -1377,7 +1377,7 @@ describe('gallows and verdict', () => {
     expect(viewOf(silent).game).toMatchObject({ phase: 'night', night: 2 });
   });
 
-  it('refuses the vote of the dead, and counts that of a lover of the accused as no vote', async () => {
+  it('refuses the vote of the dead, and counts that of a lover of the accused for life', async () => {
     const code = await verdict(4);
     await patchRoom(code, (_, game) => {
       Object.assign(game.players[5]!, { alive: false });
@@ -1393,7 +1393,7 @@ describe('gallows and verdict', () => {
     expect(seatOf(code, 1).sent).toEqual({ type: 'judge', vote: 'die' });
     expectNoLeak(code);
     for (const seat of [0, 2, 3, 4]) expect(await judge(code, seat, 'skip')).toBeNull();
-    expect(viewOf(code).game!.result!.verdict).toMatchObject({ die: [], skip: [0, 1, 2, 3, 4], dieVotes: 0 });
+    expect(viewOf(code).game!.result!.verdict).toMatchObject({ live: [1], die: [], skip: [0, 2, 3, 4], liveVotes: 1, dieVotes: 0 });
   });
 });
 

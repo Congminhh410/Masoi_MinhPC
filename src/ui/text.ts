@@ -997,7 +997,7 @@ export const T = {
       leaveHint: (code: string) => `Ghế vẫn được giữ: vào lại bằng mã phòng ${code}.`,
       card: (name: string) => `Lá bài của ${name}`,
       lover: (name: string) => `Cặp đôi với ${name}.`,
-      loverTrial: 'Người trên giàn là Cặp đôi của bạn: chọn gì cũng tính là Không vote.',
+      loverTrial: 'Người trên giàn là Cặp đôi của bạn: chọn Sống hay Chết đều tính là Sống.',
       loverBallot: 'Phiếu treo người này tính là Không vote.',
       potions: (heal: boolean, poison: boolean) =>
         `Bình cứu: ${heal ? 'còn' : 'đã dùng'} · Bình độc: ${poison ? 'còn' : 'đã dùng'}.`,
