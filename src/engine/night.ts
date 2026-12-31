@@ -38,6 +38,7 @@ export function noPending(): GameState['pending'] {
 function applyPending(state: GameState): void {
   const { double, blocked, seerDied } = state.pending;
   state.pending = noPending();
+  state.cubDied = double;
   state.cubLost = blocked && double && state.config.rules.diseasedCub === 'cubOnly';
   state.biteLimit = state.cubLost ? 1 : blocked ? 0 : double ? 2 : 1;
   if (state.cubLost) addLog(state, 'wolvesCubLost', {}, 'secret');

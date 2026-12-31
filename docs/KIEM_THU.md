@@ -81,7 +81,7 @@ Nhóm `roles and options together` trong `tests/role-options.test.ts`.
 | Tương tác | Tên test |
 |---|---|
 | Bảo vệ + Phù thủy | `Guard and Witch: a covered victim is not shown and needs no potion, but poison goes through` |
-| Sói con + Người bệnh | `Wolf Cub and Diseased, "block"…`, `Wolf Cub and Diseased, "cubOnly"…`, `Diseased without the Wolf Cub: no bite with "cubOnly" either` |
+| Sói con + Người bệnh | `Wolf Cub and Diseased, "block"…`, `Wolf Cub and Diseased, "cubOnly"…`, `Diseased without the Wolf Cub: no bite with "cubOnly" either`; báo cho bầy: `tells the wolves only that the Wolf Cub died…`, `tells it in the night after the death, and not in the next one` (`tests/online-ui.test.tsx`), `the Wolf Cub and the Diseased die…` (`tests/pass-play.test.tsx`) |
 | Cupid + treo cổ | `Cupid and the gallows: the lover follows, and only then the winner is looked for` |
 | Thợ săn + độc | `Hunter and poison: bitten and poisoned counts as bitten, so he shoots with every rule`, `hunterAlwaysShoots = …` |
 | Kẻ bị nguyền + độc | `Cursed and poison: dies and does not turn` |

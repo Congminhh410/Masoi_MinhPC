@@ -6,6 +6,7 @@ import type { Countdown } from '../passplay/useCountdown';
 import { SeatAvatar } from './Avatar';
 import { LogButton } from './InfoSheets';
 import { Logo } from './Logo';
+import { Nightfall } from './Nightfall';
 import { RolesButton } from './RolesSheet';
 import { YouTag, useViewer } from './Viewer';
 import { Heading, Notice, Person, Portrait, Shell, TimerBar, clockText } from './components';
@@ -73,9 +74,12 @@ export function RoundIntro({ view, onNext, onQuit, onRestart }: PublicProps) {
       title={T.night.title(view.night)}
       footer={<NextButton label={T.night.startRound} onNext={onNext} />}
     >
-      <div className="grow center">
-        <Heading>{index === 0 ? T.night.first : T.night.again}</Heading>
-        <p>{T.night.round(index + 1, total)}</p>
+      <div className="grow center nightsky">
+        <Icon name="moon" />
+        <Heading>{T.night.fall.title}</Heading>
+        <p className="muted">{T.night.round(index + 1, total)}</p>
+        <Nightfall view={view} large />
+        <p>{T.night.pass}</p>
         {view.night === 1 && index === 0 && <p>{T.night.withCards}</p>}
         <p className="muted">{T.night.sameForAll}</p>
       </div>

@@ -262,6 +262,8 @@ export interface GameState {
   biteLimit: 0 | 1 | 2;
   /** The Diseased took the second bite of the Wolf Cub away tonight, see `diseasedCub`. */
   cubLost: boolean;
+  /** The Wolf Cub died since the last night started, whatever the wolves may bite tonight. */
+  cubDied: boolean;
   /** Deaths since the last night started that change the next one: Wolf Cub, Diseased, Seer. */
   pending: { double: boolean; blocked: boolean; seerDied: boolean };
   /** Players who finished the current night round. */

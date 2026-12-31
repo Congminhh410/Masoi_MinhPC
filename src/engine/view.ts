@@ -35,6 +35,8 @@ export type NightTask =
       limit: 0 | 1 | 2;
       /** The Wolf Cub died, but the bitten Diseased leaves the pack one bite. */
       cubLost: boolean;
+      /** The Wolf Cub died since the last night started: the news for the pack, with every `limit`. */
+      cubDied: boolean;
       /** The player became a wolf this night. */
       isNew: boolean;
     }
@@ -139,7 +141,8 @@ function nightTask(state: GameState, id: PlayerId): NightTask {
     case 'wolf': {
       // By role, not by team: a turned Cursed who died before waking up stays unknown to the pack.
       const pack = state.players.filter((p) => isWolfRole(p.role) && p.id !== id).map((p) => p.id);
-      return { kind, targets, pack, current: [...state.nightData.bites], limit: state.biteLimit, cubLost: state.cubLost, isNew };
+      const { biteLimit: limit, cubLost, cubDied } = state;
+      return { kind, targets, pack, current: [...state.nightData.bites], limit, cubLost, cubDied, isNew };
     }
     case 'seer': {
       const { inspected } = state.nightData;

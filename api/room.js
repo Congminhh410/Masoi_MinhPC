@@ -39099,6 +39099,7 @@ function noPending() {
 function applyPending(state) {
 	const { double, blocked, seerDied } = state.pending;
 	state.pending = noPending();
+	state.cubDied = double;
 	state.cubLost = blocked && double && state.config.rules.diseasedCub === "cubOnly";
 	state.biteLimit = state.cubLost ? 1 : blocked ? 0 : double ? 2 : 1;
 	if (state.cubLost) addLog(state, "wolvesCubLost", {}, "secret");
@@ -39559,6 +39560,7 @@ function createGame(config, rng) {
 		hunterPick: null,
 		biteLimit: 1,
 		cubLost: false,
+		cubDied: false,
 		pending: noPending(),
 		submitted: [],
 		queue: [],
@@ -39692,6 +39694,7 @@ function upgradeState(state) {
 		},
 		hunterPick: state.hunterPick ?? null,
 		cubLost: state.cubLost ?? false,
+		cubDied: state.cubDied ?? (state.biteLimit === 2 || (state.cubLost ?? false)),
 		queue: isOld && state.phase !== "lastWords" ? [] : queue.map((turn) => typeof turn === "number" ? turn : turn.id),
 		trial: state.trial ?? null,
 		log: [...state.log]
@@ -39731,15 +39734,20 @@ function nightTask(state, id) {
 			targets,
 			lastGuarded: state.config.rules.guardNoRepeat ? state.lastGuarded : null
 		};
-		case "wolf": return {
-			kind,
-			targets,
-			pack: state.players.filter((p) => isWolfRole(p.role) && p.id !== id).map((p) => p.id),
-			current: [...state.nightData.bites],
-			limit: state.biteLimit,
-			cubLost: state.cubLost,
-			isNew
-		};
+		case "wolf": {
+			const pack = state.players.filter((p) => isWolfRole(p.role) && p.id !== id).map((p) => p.id);
+			const { biteLimit: limit, cubLost, cubDied } = state;
+			return {
+				kind,
+				targets,
+				pack,
+				current: [...state.nightData.bites],
+				limit,
+				cubLost,
+				cubDied,
+				isNew
+			};
+		}
 		case "seer": {
 			const { inspected } = state.nightData;
 			return {

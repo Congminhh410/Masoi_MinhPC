@@ -144,6 +144,41 @@ input[type="range"] { width: 100%; min-height: 32px; accent-color: var(--accent)
 .rolecard .name { font-family: var(--display); font-size: 32px; font-weight: 700; line-height: 1.1; }
 .glyph { font-size: 56px; line-height: 1; width: 96px; height: 96px; border-radius: 50%; display: grid; place-items: center; background: var(--surface-2); font-weight: 700; }
 
+/* Public night announcement, the same for every seat. Bright, so that nobody misses it. */
+.nightfall { border: 2px solid var(--accent); border-radius: var(--radius); background: linear-gradient(180deg, #2c4a8f, #1a2a55); box-shadow: 0 0 16px rgba(245, 185, 66, .35); padding: var(--s2) var(--s3); display: flex; flex-direction: column; gap: 6px; text-align: left; }
+.nightfall-head { display: flex; align-items: center; justify-content: center; gap: var(--s2); font-family: var(--display); font-weight: 700; font-size: 19px; line-height: 1.25; color: var(--accent); }
+.nightfall-head .ic { width: 26px; height: 26px; fill: currentColor; }
+.nightfall ul { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px var(--s2); }
+.nightfall ul.one { grid-template-columns: auto; justify-content: center; }
+.nightfall li { min-width: 0; display: flex; align-items: center; gap: var(--s2); line-height: 1.2; }
+.nightfall li .ic { width: 24px; height: 24px; color: var(--accent); }
+.nightfall li div { min-width: 0; display: flex; flex-direction: column; }
+.nightfall li b { font-size: 16px; }
+.nightfall li span { font-size: 14px; color: #dbe5fb; }
+/* Pass-around intro and the screen of the dead. */
+.nightfall.large { align-self: stretch; padding: var(--s3); }
+.nightfall.large ul { grid-template-columns: minmax(0, 1fr); justify-content: stretch; }
+.nightfall.large li { min-height: 44px; }
+.nightfall.large li .ic { width: 28px; height: 28px; }
+.nightfall.large li div { flex: 1; flex-direction: row; align-items: baseline; justify-content: space-between; gap: var(--s3); }
+.nightfall.large li b { font-size: 18px; }
+.nightfall.large li span { font-size: 16px; text-align: right; }
+.nightsky > .ic { width: 64px; height: 64px; color: var(--accent); fill: currentColor; }
+.nightsky h1 { font-size: 28px; text-wrap: balance; color: var(--accent); }
+/* The night step in the header, online. */
+.top .title .nightstep { font-family: var(--display); font-size: 18px; color: var(--accent); }
+.top:has(.nightstep) { background: linear-gradient(180deg, #2c4a8f, #1a2a55); border-bottom: 2px solid var(--accent); }
+.top:has(.nightstep) .title { color: #dbe5fb; }
+/* A small phone needs the room for the night card and the names. */
+@media (max-width: 379px), (max-height: 700px) {
+  .top .title .nightstep { font-size: 16px; }
+  .nightfall:not(.large) { padding: 5px var(--s2); gap: 3px; }
+  .nightfall:not(.large) .nightfall-head { font-size: 17px; }
+  .nightfall:not(.large) ul { gap: 3px var(--s1); }
+  .nightfall:not(.large) b { font-size: 15px; }
+  .nightfall:not(.large) span { font-size: 13px; }
+}
+
 table { width: 100%; border-collapse: collapse; font-size: 14px; }
 th, td { border: 1px solid var(--line-strong); padding: var(--s2); text-align: left; vertical-align: top; }
 ol, ul { margin: 0; padding-left: 20px; }
@@ -309,6 +344,11 @@ fieldset.live { display: contents; border: 0; margin: 0; padding: 0; min-width: 
 .nc-pair > .ic { width: 24px; height: 24px; color: var(--info); }
 .nc-pair .nc-chip { font-size: 16px; padding: 2px 16px; text-align: center; }
 
+/* Wolf Cub news, for the pack only. */
+.nc-cub { display: flex; align-items: center; gap: var(--s2); padding: 6px 10px; border-radius: 10px; background: var(--danger); color: #2a0610; font-weight: 800; font-size: 15px; line-height: 1.25; }
+.nc-cub .ic { width: 26px; height: 26px; }
+.nc-cub small { display: block; font-weight: 600; font-size: 12px; }
+
 /* Below the night card. Lit buttons are quiet and grey: hard to read from the next seat. */
 .nightpick button[aria-pressed="true"] { border-color: var(--muted); box-shadow: inset 0 0 0 1px var(--muted); background: var(--surface-2); }
 .nightpick .dots { letter-spacing: 2px; }
@@ -413,15 +453,17 @@ main { animation: enter .28s ease-out; }
 .corpse { animation: shake .3s linear; animation-delay: calc(var(--delay) + .33s); }
 .stamp { animation: slam .55s cubic-bezier(.3, 0, .2, 1) both; animation-delay: var(--delay); }
 .ink { animation: ink .7s ease-out both; animation-delay: calc(var(--delay) + .3s); }
+.nightfall { animation: glow 1.2s ease-in-out 2; }
 .flip { animation: flip .6s ease both; animation-delay: var(--delay); }
 @keyframes spin { to { transform: rotate(360deg); } }
 @keyframes enter { from { opacity: 0; transform: translateY(10px); } }
 @keyframes slam { from { opacity: 0; scale: 3.2; } 60% { opacity: 1; scale: .9; } to { scale: 1; } }
 @keyframes ink { from { opacity: 0; transform: scale(.3); } }
 @keyframes shake { 20% { transform: translate(-5px, 2px); } 45% { transform: translate(4px, -2px); } 70% { transform: translate(-2px, 1px); } }
+@keyframes glow { 50% { box-shadow: 0 0 28px 6px rgba(245, 185, 66, .75); } }
 @keyframes flip { from { transform: rotateY(180deg); } to { transform: rotateY(0); } }
 @media (prefers-reduced-motion: reduce) {
-  main, .corpse, .stamp, .ink, .flip { animation: none; }
+  main, .corpse, .stamp, .ink, .nightfall, .flip { animation: none; }
   .face.back, .replay { display: none; }
   .spin { animation-duration: 4s; }
 }

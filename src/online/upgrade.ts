@@ -1,5 +1,5 @@
 import { rolesInGame, suggestRoles, upgradeRules } from '../engine';
-import type { PublicView } from '../engine';
+import type { PrivateView, PublicView } from '../engine';
 import { pidAvatar } from './protocol';
 import type { RoomSettings, RoomView, SeatView } from './protocol';
 
@@ -42,6 +42,12 @@ export function upgradeRoomView(room: RoomView): RoomView {
   return { ...room, players, settings, game, pausedAt: room.pausedAt ?? (pausedLeft === null ? null : stepStartedAt) };
 }
 
+function upgradeView(view: PrivateView): PrivateView {
+  if (view.kind !== 'night' || view.task.kind !== 'wolf') return view;
+  const { task } = view;
+  return { ...view, task: { ...task, cubDied: task.cubDied ?? (task.limit === 2 || (task.cubLost ?? false)) } };
+}
+
 export function upgradeSeat(seat: SeatView): SeatView {
   if (seat.kicked) return seat;
   // Last words used to be a private turn.
@@ -50,7 +56,7 @@ export function upgradeSeat(seat: SeatView): SeatView {
   return {
     ...seat,
     order: seat.order ?? null,
-    view: isOldTurn(seat.view) ? { kind: 'none' } : seat.view,
+    view: isOldTurn(seat.view) ? { kind: 'none' } : upgradeView(seat.view),
     sent: isOldTurn(seat.sent) ? null : seat.sent,
     packVotes: seat.packVotes && seat.packVotes.map((vote) => ({ ...vote, confirmed: vote.confirmed ?? true })),
     control: seat.control ?? null,

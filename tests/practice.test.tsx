@@ -1642,7 +1642,7 @@ describe('the practice screens', () => {
     await press('Chọn bước');
     expect(within(dialog()).getAllByText(/↩ quay lại/).length).toBeGreaterThan(4);
     await press(/^Sói · Tiên tri · Bảo vệ ↩ quay lại · lượt của bạn/);
-    expect(label()).toBe('Đêm 1 · Bước Bảo vệ, Sói, Tiên tri');
+    expect(label()).toBe('Đêm 1 · Lượt đêm chung');
     await press('Chọn bước');
     expect(within(dialog()).queryByText(/↩ quay lại/)).toBeNull();
     expect(scroll).toHaveBeenCalled();
@@ -1746,7 +1746,7 @@ describe('the practice screens', () => {
     if (find('Tiếp: chia vai')) await press('Tiếp: chia vai');
     select(ROLE, 'seer');
     await press('Bắt đầu ván');
-    while (!label()!.includes('Tiên tri')) await press('Qua bước');
+    while (!label()!.includes('Lượt đêm chung')) await press('Qua bước');
     fireEvent.click(button('Người 1 Bạn'));
     await press('Xác nhận');
     expect(pageText()).toContain('Đã ghi nhận.');

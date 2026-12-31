@@ -3,6 +3,7 @@ import type { NightChoice, NightTask, PlayerId } from '../../engine';
 import type { RoomClient } from '../../online/client';
 import type { RoomView, SeatAction } from '../../online/protocol';
 import { isWaitingNight } from '../../online/useRoom';
+import { Nightfall } from '../Nightfall';
 import { Heading, PlayerGrid, ScrollList } from '../components';
 import { T, privateErrorText } from '../text';
 import { Choices, useRequest } from './Frame';
@@ -33,8 +34,10 @@ function Watching(props: GameProps) {
   const hasControls = room.hostPid === seat.pid || isPaused(room) || (isWaitingNight(room) && away);
   return (
     <GameFrame game={props} label={stepLabel(props)} footer={hasControls && <HostControls {...props} />}>
-      <div className="grow center">
-        <Heading>{text.deadTitle}</Heading>
+      <div className="grow center nightsky">
+        <Icon name="moon" />
+        <Heading>{T.night.fall.title}</Heading>
+        <Nightfall view={gameOf(room)} large />
         <p>{text.dead}</p>
         <p className="muted">{text.deadHint}</p>
       </div>
@@ -218,6 +221,7 @@ function Turn(props: GameProps & { task: NightTask }) {
       footer={<HostControls {...props} split editing={!confirmed} />}
     >
       {isWaitingNight(room) ? <Waiting>{text.noClock}</Waiting> : <StepBar room={room} now={now} seconds={game.timers.night} />}
+      <Nightfall view={game} />
       <NightCard
         room={room}
         seat={seat}

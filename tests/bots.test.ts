@@ -123,7 +123,7 @@ describe('one bot move', () => {
   });
 
   it.each([0, 1, 2] as const)('bites at most %i different players', (limit) => {
-    const task: NightTask = { kind: 'wolf', targets: [3, 4, 5], pack: [], current: [], limit, cubLost: false, isNew: false };
+    const task: NightTask = { kind: 'wolf', targets: [3, 4, 5], pack: [], current: [], limit, cubLost: false, cubDied: limit === 2, isNew: false };
     const bites = choices(task).map((choice) => (choice.kind === 'wolf' ? choice.targets : []));
     expect(Math.max(...bites.map((targets) => targets.length))).toBe(limit);
     for (const targets of bites) expect(new Set(targets).size).toBe(targets.length);

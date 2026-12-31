@@ -1857,6 +1857,17 @@ describe('data stored by an older version', () => {
     expect(upgradeSeat(oldSeat as SeatState)).toEqual({ ...seat, control: null, order: null });
     expect(upgradeSeat(seat)).toEqual(seat);
     expect(upgradeSeat({ kicked: true })).toEqual({ kicked: true });
+    const wolfSeat = (task: object) => ({ ...seat, view: { kind: 'night', card: null, loverId: null, task: { kind: 'wolf', ...task } } }) as unknown as SeatState;
+    for (const [task, cubDied] of [
+      [{ limit: 2, cubLost: false }, true],
+      [{ limit: 1, cubLost: true }, true],
+      [{ limit: 1, cubLost: false }, false],
+      [{ limit: 0 }, false],
+    ] as const) {
+      expect(upgradeSeat(wolfSeat(task))).toEqual(wolfSeat({ ...task, cubDied }));
+    }
+    const current = wolfSeat({ limit: 0, cubLost: false, cubDied: true });
+    expect(upgradeSeat(current)).toEqual(current);
     const speaking = { ...seat, view: { kind: 'lastWords', heirs: [] }, sent: { type: 'lastWords', shot: 1, heir: null }, packVotes: [{ by: 1, targets: [2] }] };
     expect(upgradeSeat(speaking as unknown as SeatState)).toMatchObject({
       view: { kind: 'none' },
@@ -1987,6 +1998,8 @@ const SECRET_KEYS = [
 
 /** Engine state that no client may receive, not even about the own seat. */
 const STATE_KEYS = ['wolfPicks', 'lastPicks', 'botVotes', 'hunterPick', 'mayorSince', 'heirFrom', 'biteLimit', 'pending', 'turned', 'changedNight', 'advanceFrom', 'orders'];
+/** For wolves only. */
+const WOLF_KEYS = ['cubDied', 'cubLost'];
 
 /** Every string value and key in `value`, with the path that leads to it. */
 function strings(value: unknown, path = ''): { path: string; text: string }[] {
@@ -2013,7 +2026,7 @@ function expectNoLeak(code: string): void {
   // The step name, the roles and the rules depend on the setup only, and a Fool may have shown the card.
   const allowed = ['.game.nightRound.kind', '.game.players[].shownRole', '.game.roles[]', '.game.rules.fool', '.game.rules.tanner'];
   expect(publicTexts.filter(isRole).filter(({ path }) => !allowed.includes(path))).toEqual([]);
-  expect(publicTexts.filter(({ text }) => [...SECRET_KEYS, ...STATE_KEYS].includes(text))).toEqual([]);
+  expect(publicTexts.filter(({ text }) => [...SECRET_KEYS, ...STATE_KEYS, ...WOLF_KEYS].includes(text))).toEqual([]);
   expect(view.game!.ending).toBeNull();
   // Before the close only the number of votes is public, and everybody knows only the own one.
   if (view.game!.trial) expect(Object.keys(view.game!.trial)).toEqual(['id', 'totals', 'voterCount']);
@@ -2037,6 +2050,7 @@ function expectNoLeak(code: string): void {
     expect(seat.order).toEqual(roomOf(code).orders[id] ?? null);
     if (seat.order) expect(seat.order[0]).toBe(id);
     expect(strings(seat).filter((entry) => STATE_KEYS.includes(entry.text))).toEqual([]);
+    if (!isWolfRole(player.role)) expect(strings(seat).filter((entry) => WOLF_KEYS.includes(entry.text))).toEqual([]);
     if (id !== 0) expect(seat.control).toBeNull();
     if (player.turned) expect(seat.role).toBe('cursed');
     const task: NightTask | null = seat.view.kind === 'night' ? seat.view.task : null;

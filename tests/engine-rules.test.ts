@@ -1077,6 +1077,23 @@ describe('a state stored by an older version', () => {
     if (state.announcement) old.announcement = { kind: 'dawn', deaths: state.announcement.deaths };
     return Object.assign(old, { queue, unannounced }) as unknown as GameState;
   }
+  it.each([
+    [2, false, true],
+    [1, true, true],
+    [1, false, false],
+    [0, false, false],
+    // Before `cubLost` was stored.
+    [2, undefined, true],
+    [1, undefined, false],
+  ] as const)('tells the pack about the Wolf Cub with %i bites and cubLost %s: %s', (biteLimit, cubLost, cubDied) => {
+    const { cubDied: _, ...old } = { ...started(BASE), biteLimit, cubLost };
+    const state = upgradeState(old as GameState);
+    expect(state.cubDied).toBe(cubDied);
+    expect(upgradeState(state)).toEqual(state);
+    // What was stored wins.
+    expect(upgradeState({ ...state, biteLimit: 0, cubLost: false, cubDied: true }).cubDied).toBe(true);
+  });
+
   /** It must be complete, stay as it is afterwards, and be playable to the end. */
   function revive(old: GameState): GameState {
     const before = JSON.stringify(old);
@@ -1559,7 +1576,7 @@ describe('Wolf Cub', () => {
 
   it('wakes with the pack, cannot be bitten and is seen as a wolf', () => {
     const state = toRound(started(DECK), 'main', { cupid: LOVERS });
-    expect(taskOf(state, CUB)).toMatchObject({ kind: 'wolf', pack: [WOLF], limit: 1, isNew: false });
+    expect(taskOf(state, CUB)).toMatchObject({ kind: 'wolf', pack: [WOLF], limit: 1, cubDied: false, isNew: false });
     expect(taskOf(state, WOLF)).toMatchObject({ pack: [CUB] });
     expect(errorOf(state, { type: 'night', actorId: WOLF, choice: { kind: 'wolf', targets: [CUB] } })).toBe('badTarget');
     expect(taskOf(must(state, { type: 'inspect', actorId: EYE, target: CUB }), EYE)).toMatchObject({ inspected: { isWolf: true } });
@@ -1581,11 +1598,11 @@ describe('Wolf Cub', () => {
     const state = settle(start());
     expect(state).toMatchObject({ phase: 'night', night: 2 });
     expect(bitesTonight(state)).toBe(2);
-    expect(taskOf(state, WOLF)).toMatchObject({ limit: 2 });
+    expect(taskOf(state, WOLF)).toMatchObject({ limit: 2, cubDied: true });
     expect(secretKeys(state)).toContain('wolvesDouble');
     const later = playNight(state, { bites: [B, C] });
     expect(deadIds(later)).toEqual(expect.arrayContaining([B, C]));
-    expect(bitesTonight(toNight(later))).toBe(1);
+    expect(toNight(later)).toMatchObject({ biteLimit: 1, cubDied: false });
   });
 
   it('allows up to two different living targets and lets the later wolf change both', () => {
@@ -1645,7 +1662,7 @@ describe('Diseased', () => {
   it('blocks the bite of the next night only', () => {
     const state = after({ wolf: SICK });
     expect(bitesTonight(state)).toBe(0);
-    expect(taskOf(state, WOLF)).toMatchObject({ kind: 'wolf', limit: 0 });
+    expect(taskOf(state, WOLF)).toMatchObject({ kind: 'wolf', limit: 0, cubDied: false });
     expect(errorOf(state, { type: 'night', actorId: WOLF, choice: { kind: 'wolf', targets: [A] } })).toBe('badTarget');
     expect(taskOf(toRound(state, 'witch'), HEALER)).toMatchObject({ victims: [], victimHidden: false, healable: [] });
     const quiet = playNight(state);
@@ -1668,27 +1685,29 @@ describe('Diseased', () => {
     const state = after({ wolf: SICK, poison: CUB });
     expect(bitesTonight(state)).toBe(0);
     expect(secretKeys(state)).not.toContain('wolvesDouble');
-    expect(bitesTonight(toNight(playNight(state)))).toBe(1);
+    // The pack is told all the same, in this night only.
+    expect(taskOf(state, WOLF)).toMatchObject({ limit: 0, cubLost: false, cubDied: true });
+    expect(toNight(playNight(state))).toMatchObject({ biteLimit: 1, cubDied: false });
   });
 
   it('leaves one bite of the double with "cubOnly", for that night only', () => {
     const cubOnly = (moves: Moves) => toNight(playNight(started(DECK, { diseasedCub: 'cubOnly' }), moves));
     const state = cubOnly({ wolf: SICK, poison: CUB });
     expect(state).toMatchObject({ biteLimit: 1, cubLost: true });
-    expect(taskOf(state, WOLF)).toMatchObject({ limit: 1, cubLost: true });
+    expect(taskOf(state, WOLF)).toMatchObject({ limit: 1, cubLost: true, cubDied: true });
     expect(secretKeys(state)).toContain('wolvesCubLost');
     expect(secretKeys(state)).not.toContain('wolvesBlocked');
     const later = playNight(state, { wolf: A });
     expect(deadIds(later)).toEqual([CUB, SICK, A]);
-    expect(toNight(later)).toMatchObject({ biteLimit: 1, cubLost: false });
+    expect(toNight(later)).toMatchObject({ biteLimit: 1, cubLost: false, cubDied: false });
     // One of the two alone is as before.
-    expect(cubOnly({ wolf: SICK })).toMatchObject({ biteLimit: 0, cubLost: false });
-    expect(cubOnly({ poison: CUB })).toMatchObject({ biteLimit: 2, cubLost: false });
+    expect(cubOnly({ wolf: SICK })).toMatchObject({ biteLimit: 0, cubLost: false, cubDied: false });
+    expect(cubOnly({ poison: CUB })).toMatchObject({ biteLimit: 2, cubLost: false, cubDied: true });
   });
 
   it.each([['block', 0], ['cubOnly', 1]] as const)('counts a Wolf Cub hanged on the next day too, with "%s"', (diseasedCub, limit) => {
     const day = toVote(playNight(started(DECK, { diseasedCub }), { wolf: SICK }), A);
-    expect(settle(voteAll(day, CUB))).toMatchObject({ phase: 'night', night: 2, biteLimit: limit, cubLost: limit === 1 });
+    expect(settle(voteAll(day, CUB))).toMatchObject({ phase: 'night', night: 2, biteLimit: limit, cubLost: limit === 1, cubDied: true });
   });
 
   it('is bitten together with a lover in a double night and still blocks the next one', () => {

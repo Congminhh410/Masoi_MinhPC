@@ -24,11 +24,13 @@ export function taskText(
     case 'hunter':
       return text.hunter;
     case 'wolf': {
-      const { current, limit } = task;
+      const { current, limit, cubDied } = task;
       const mates = task.pack.map((id) => (players[id]!.alive ? name(id) : text.deadMate(name(id))));
-      const news = [task.isNew && text.newWolf, text.pack(mates.join(', ')), text.wolfNews[limit]];
+      const sick = limit === 0 && !cubDied && text.sickNews;
+      const cub = cubDied && [text.wolf[limit], limit < 2 && text.sickBitten].filter(Boolean).join(' ');
+      const news = [cub, task.isNew && text.newWolf, text.pack(mates.join(', ')), sick];
       const state = current.length === 0 ? text.packNone : text.packChose(current.map(name).join(', '));
-      return [text.wolf[limit], news.filter(Boolean).join(' '), limit === 0 ? text.idle[2]! : state];
+      return [cubDied ? text.cubNews[limit] : text.wolf[limit], news.filter(Boolean).join(' '), limit === 0 ? text.idle[2]! : state];
     }
     case 'seer': {
       const { inspected } = task;

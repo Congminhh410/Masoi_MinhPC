@@ -378,7 +378,7 @@ describe('every house rule', () => {
     await night(code, [[WOLF, wolf(B)], [A, wolf(B)]]);
     await hang(code, A);
     await toNight(code);
-    expect(taskOf(code, WOLF)).toMatchObject({ limit, cubLost: limit === 1 });
+    expect(taskOf(code, WOLF)).toMatchObject({ limit, cubLost: limit === 1, cubDied: true });
   };
 
   const RULES: Values<HouseRules> = {
@@ -503,18 +503,19 @@ describe('roles and options together', () => {
     await night(code, [[WOLF, wolf(B)], [A, wolf(B)]]);
     await hang(code, A);
     await toNight(code);
+    expect(taskOf(code, WOLF)).toMatchObject({ limit: bitten.length, cubDied: true });
     if (bitten.length > 0) expect(await choose(code, WOLF, wolf(V7, V8))).toBe('badTarget');
     await night(code, [[WOLF, wolf(...bitten)]]);
     expect(dead(code)).toEqual([A, B, ...bitten]);
     await toNight(code);
-    expect(gameOf(code).biteLimit).toBe(1);
+    expect(taskOf(code, WOLF)).toMatchObject({ limit: 1, cubDied: false });
   });
 
   it('Diseased without the Wolf Cub: no bite with "cubOnly" either', async () => {
     const code = await ruled({ diseasedCub: 'cubOnly' }, 'diseased');
     await night(code, [[WOLF, wolf(A)]]);
     await toNight(code);
-    expect(taskOf(code, WOLF)).toMatchObject({ limit: 0, cubLost: false });
+    expect(taskOf(code, WOLF)).toMatchObject({ limit: 0, cubLost: false, cubDied: false });
   });
 
   it('Cupid and the gallows: the lover follows, and only then the winner is looked for', async () => {

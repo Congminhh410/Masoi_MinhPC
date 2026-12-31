@@ -40,6 +40,7 @@ export function upgradeState(state: GameState): GameState {
     nightData: { ...state.nightData, hunter: state.nightData.hunter ?? null },
     hunterPick: state.hunterPick ?? null,
     cubLost: state.cubLost ?? false,
+    cubDied: state.cubDied ?? (state.biteLimit === 2 || (state.cubLost ?? false)),
     // A turn in progress becomes plain last words.
     queue: isOld && state.phase !== 'lastWords' ? [] : queue.map((turn) => (typeof turn === 'number' ? turn : turn.id)),
     trial: state.trial ?? null,

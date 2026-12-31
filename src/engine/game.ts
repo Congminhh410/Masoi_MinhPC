@@ -49,6 +49,7 @@ export function createGame(
     hunterPick: null,
     biteLimit: 1,
     cubLost: false,
+    cubDied: false,
     pending: noPending(),
     submitted: [],
     queue: [],

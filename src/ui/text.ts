@@ -404,9 +404,21 @@ export const T = {
   night: {
     title: (night: number) => `Đêm ${night}`,
     turn: (night: number, index: number, total: number) => `Đêm ${night} · Lượt ${index}/${total}`,
-    first: 'Trời tối, cả làng đi ngủ',
-    again: 'Chuyền thêm một vòng',
-    round: (index: number, total: number) => `Vòng ${index}/${total}. Chuyền máy cho tất cả mọi người theo chỗ ngồi, kể cả người đã chết.`,
+    /** Public, by the roles of the deck only: never who holds one, or whether that player is alive. */
+    fall: {
+      title: 'Đêm xuống, mọi người đi ngủ',
+      acts: {
+        thief: 'đổi bài',
+        cupid: 'ghép đôi',
+        guard: 'che một người',
+        werewolf: 'chọn nạn nhân',
+        seer: 'soi một người',
+        hunter: 'chọn người đi cùng',
+        witch: 'cứu hoặc độc',
+      },
+    },
+    round: (index: number, total: number) => `Vòng ${index}/${total} · Những vai hành động ở vòng này:`,
+    pass: 'Chuyền máy cho tất cả mọi người theo chỗ ngồi, kể cả người đã chết.',
     withCards: 'Vòng này mỗi người xem lá bài của mình rồi làm lượt đêm luôn, không chuyền máy ở giữa.',
     sameForAll: 'Ai cũng phải bấm và chờ như nhau.',
     startRound: 'Bắt đầu vòng',
@@ -430,7 +442,14 @@ export const T = {
     lastNight: 'Đêm trước',
     /** By the number of bites this night. */
     wolf: ['Ma sói: đêm nay không cắn được.', 'Ma sói: chọn nạn nhân.', 'Ma sói: chọn tối đa 2 nạn nhân.'] as const,
-    wolfNews: ['Bầy đã cắn Người bệnh nên đêm nay không cắn được ai.', '', 'Sói con đã chết nên đêm nay được cắn 2 người.'] as const,
+    sickNews: 'Bầy đã cắn Người bệnh nên đêm nay không cắn được ai.',
+    /** For living wolves only, in the night after the Wolf Cub died. By the number of bites, like `wolf`. */
+    cubNews: [
+      'Sói con đã chết. Đêm nay không cắn được ai.',
+      'Sói con đã chết. Đêm nay chỉ cắn được 1 người.',
+      'Sói con đã chết. Đêm nay bầy được cắn 2 người.',
+    ] as const,
+    sickBitten: 'Bầy đã cắn Người bệnh.',
     newWolf: 'Bạn đã thành Ma sói.',
     pack: (names: string) => `Đồng bọn: ${names || 'không có'}.`,
     packChose: (names: string) => `Bầy đang chọn ${names}. Giữ nguyên hoặc đổi.`,
@@ -1058,7 +1077,7 @@ export const T = {
       steps: {
         thief: 'Bước Ăn trộm',
         cupid: 'Bước Cupid',
-        main: 'Bước Bảo vệ, Sói, Tiên tri',
+        main: 'Lượt đêm chung',
         witch: 'Bước Phù thủy',
       } satisfies Record<NightRound, string>,
       moon: '① Trăng',
@@ -1121,7 +1140,6 @@ export const T = {
         wholePack: 'Cắn Sói: cả bầy phải cùng xác nhận.',
         mustBite: 'Đêm nay phải cắn 1 người. Cả bầy không chọn thì app chọn ngẫu nhiên.',
         packChanged: 'Bầy vừa đổi lựa chọn, hãy xác nhận lại',
-        cubLost: 'Sói con đã chết, nhưng bầy đã cắn Người bệnh: đêm nay chỉ cắn được 1 người.',
         wolvesSure: (count: number, total: number) => `Đã xác nhận ${count}/${total} Sói.`,
         me: 'Bạn',
         waiting: 'Chưa chọn',
@@ -1145,9 +1163,8 @@ export const T = {
         healSkipped: 'Trăng •• không cứu ai. Bấm Trăng tiếp đến • để cứu.',
         healNobody: 'Trăng không cứu ai.',
       },
-      deadTitle: 'Bạn đã bị loại',
-      dead: 'Cả làng đang ngủ. Bạn chỉ xem, không thao tác.',
-      deadHint: 'Đừng tiết lộ điều bạn biết cho người còn sống.',
+      dead: 'Bạn đã chết.',
+      deadHint: 'Giữ im lặng và chờ trời sáng.',
     },
 
     day: {

@@ -101,12 +101,18 @@ function holdCard(): string {
   return shown;
 }
 
+/** The announcement of the round. Null: the screen has none. */
+const nightfall = () => document.querySelector('.nightfall')?.textContent ?? null;
+
 function expectNoSecret() {
   const names = Object.values(ROLES).map((role) => role.name);
+  const page = document.body.cloneNode(true) as HTMLElement;
+  // It names the roles of the deck, see "the announcement of the night".
+  page.querySelector('.nightfall')?.remove();
   // A Fool who showed the card is public, and stays in the log.
-  const secretText = pageText().replace(/Người \d+ lật bài Thằng ngốc và được sống\./g, '');
+  const secretText = page.textContent!.replace(/Người \d+ lật bài Thằng ngốc và được sống\./g, '');
   expect(names.filter((name) => secretText.includes(name))).toEqual([]);
-  expect(pageText()).not.toMatch(/Sói chọn|Sói cắn|soi |bí mật\)/);
+  expect(page.textContent).not.toMatch(/Sói chọn|Sói cắn|Sói con|soi |bí mật\)/);
 }
 
 function expectCleanPublicScreen() {
@@ -378,6 +384,19 @@ describe('nights changed by a death', () => {
     }
     expect(pageText()).toContain('Đêm 2');
   }
+  /** Who was told that the Wolf Cub died, and how. */
+  const cubNewsOf = (played: Played[]) =>
+    played.flatMap(({ task }, seat) => {
+      const news = /Sói con đã chết\. Đêm nay [^.]*\./.exec(task);
+      return news ? [[NAMES[seat], news[0]]] : [];
+    });
+  /** Edits the stored game and opens it again. */
+  function changeSave(change: (state: Record<string, any>) => void) {
+    const record = JSON.parse(localStorage.getItem('ma-soi.game')!) as { state: Record<string, any> };
+    change(record.state);
+    localStorage.setItem('ma-soi.game', JSON.stringify(record));
+    reload();
+  }
   const taskOf = (played: Played[], name: string) => played[NAMES.indexOf(name)]!.task;
   const shownDead = () => [...document.querySelectorAll('.corpse b')].map((node) => node.textContent!.replace(/ đã chết$/, ''));
 
@@ -400,7 +419,9 @@ describe('nights changed by a death', () => {
       expect(taskOf(main, name)).not.toContain('Bạn đã thành');
     }
     const [early, late] = [wolf, cursed].sort() as [string, string];
-    expect(taskOf(main, early)).toContain('Sói con đã chết nên đêm nay được cắn 2 người.');
+    expect(cubNewsOf(main)).toEqual([wolf, cursed].sort().map((name) => [name, 'Sói con đã chết. Đêm nay bầy được cắn 2 người.']));
+    expect(taskOf(main, early)).toContain('Ma sói: chọn tối đa 2 nạn nhân.');
+    expect(taskOf(main, early)).not.toContain('Bầy đã cắn Người bệnh.');
     expect(taskOf(main, early)).toContain('Bầy chưa chọn ai.');
     // A dead mate stays in the line and is marked, a living one is not.
     expect(taskOf(main, wolf)).toContain(`${cub} (đã chết)`);
@@ -416,6 +437,43 @@ describe('nights changed by a death', () => {
     expect(taskOf(last, witch)).toContain(`Đêm nay Sói cắn ${a}, ${b}.`);
     expect(shownDead()).toEqual([a]);
     expectCleanPublicScreen();
+
+    // Told in one night only.
+    while (!find('Bắt đầu vòng')) dayStep();
+    expect(pageText()).toContain('Đêm 3');
+    expect(cubNewsOf(playRound(scripted({})))).toEqual([]);
+  });
+
+  it.each([
+    ['block', 'Sói con đã chết. Đêm nay không cắn được ai.', 'Ma sói: đêm nay không cắn được.'],
+    ['cubOnly', 'Sói con đã chết. Đêm nay chỉ cắn được 1 người.', 'Ma sói: chọn nạn nhân.'],
+  ])('the Wolf Cub and the Diseased die, "%s": only living wolves are told', { timeout: 30_000 }, (diseasedCub, news, task) => {
+    const who = startKnown(['Sói con', 'Người bệnh'], ['Ma sói', 'Bảo vệ']);
+    const [wolf, cub, sick] = ['Ma sói', 'Sói con', 'Người bệnh'].map((role) => who(role)[0]!) as [string, string, string];
+    // Not offered on a shared device, but the text must be right for it.
+    changeSave((state) => (state.config.rules.diseasedCub = diseasedCub));
+    // It opens in the first turn, not at the introduction.
+    expectSameTurns(NAMES.map((name) => waitTurn(name, scripted({ bite: [sick] }))));
+    expectSameTurns(playRound(scripted({ poison: cub })));
+    expect(shownDead().sort()).toEqual([cub, sick].sort());
+    toNight2();
+
+    const main = playRound(scripted({}));
+    expectSameTurns(main);
+    expect(cubNewsOf(main)).toEqual([[wolf, news]]);
+    expect(taskOf(main, wolf)).toContain(`${task} Bầy đã cắn Người bệnh. Đồng bọn: ${cub} (đã chết).`);
+    for (const name of NAMES.filter((other) => other !== wolf)) expect(taskOf(main, name)).not.toMatch(/Sói con|Người bệnh/);
+  });
+
+  it('a save from before the news of the Wolf Cub opens and still tells it', { timeout: 30_000 }, () => {
+    const who = startKnown(['Sói con'], ['Ma sói']);
+    const cub = who('Sói con')[0]!;
+    playRound(scripted({}));
+    playRound(scripted({ poison: cub }));
+    toNight2();
+    changeSave((state) => delete state.cubDied);
+    const main = NAMES.map((name) => waitTurn(name, scripted({})));
+    expect(cubNewsOf(main).map(([name]) => name)).toEqual(who('Ma sói'));
   });
 
   it('a night without a bite looks like any other night', { timeout: 30_000 }, () => {
@@ -442,6 +500,56 @@ describe('nights changed by a death', () => {
   });
 });
 
+describe('the announcement of the night', { timeout: 30_000 }, () => {
+  const GUARD = 'Bảo vệ che một người';
+  const WOLF = 'Ma sói chọn nạn nhân';
+  const SEER = 'Tiên tri soi một người';
+  const HUNTER = 'Thợ săn chọn người đi cùng';
+  const WITCH = 'Phù thủy cứu hoặc độc';
+
+  /** The introduction of every round up to the morning. Nobody acts. */
+  function announced(): string[] {
+    const lines: string[] = [];
+    while (find('Bắt đầu vòng')) {
+      expect(heading()).toBe('Đêm xuống, mọi người đi ngủ');
+      expect(pageText()).toContain('Những vai hành động ở vòng này:');
+      expect(nightfall()).not.toMatch(/Người \d/);
+      lines.push(nightfall()!);
+      press('Bắt đầu vòng');
+      for (const name of NAMES) {
+        expect(nightfall()).toBeNull();
+        waitTurn(name, nightAction);
+      }
+    }
+    return lines;
+  }
+
+  it('names the acting roles of the deck, round by round', () => {
+    startGame(5, ['Cupid']);
+    expect(announced()).toEqual(['Cupid ghép đôi', GUARD + WOLF + SEER + HUNTER, WITCH]);
+    cleanup();
+    localStorage.clear();
+    startGame(5, ['Ăn trộm']);
+    expect(announced()[0]).toBe('Ăn trộm đổi bài');
+  });
+
+  it('leaves out what is not in the deck, and calls a lone Wolf Cub by the name of the pack', () => {
+    startGame(5, ['Sói con', 'Tiên tri tập sự', 'Dân thường'], ['Ma sói', 'Bảo vệ', 'Ma sói']);
+    expect(announced()).toEqual([WOLF + SEER + HUNTER, WITCH]);
+  });
+
+  it('still names the roles of the dead', () => {
+    const who = startKnown([]);
+    const [seer, guard] = [who('Tiên tri')[0]!, who('Bảo vệ')[0]!];
+    playRound(scripted({ bite: [seer] }));
+    playRound(scripted({ poison: guard }));
+    expect(document.querySelectorAll('.corpse')).toHaveLength(2);
+    while (!find('Bắt đầu vòng')) dayStep();
+    expect(pageText()).toContain('Đêm 2');
+    expect(announced()).toEqual([GUARD + WOLF + SEER + HUNTER, WITCH]);
+  });
+});
+
 describe('role cards in the first round of night 1', () => {
   const CARD_HINT = 'Vòng này mỗi người xem lá bài của mình rồi làm lượt đêm luôn';
   /** Text that starts the task of a role in the round where it acts. */
@@ -454,7 +562,7 @@ describe('role cards in the first round of night 1', () => {
   function startFirstRound(extra: string[]) {
     startGame(5, extra);
     // No separate pass-around for the cards: the game opens with night 1.
-    expect(heading()).toBe('Trời tối, cả làng đi ngủ');
+    expect(heading()).toBe('Đêm xuống, mọi người đi ngủ');
     expect(pageText()).toContain('Đêm 1');
     expect(pageText()).toContain(CARD_HINT);
   }
@@ -1127,7 +1235,7 @@ describe('after a reload', { timeout: 30_000 }, () => {
   }
 
   it.each([
-    ['Trời tối, cả làng đi ngủ', 'night'],
+    ['Đêm xuống, mọi người đi ngủ', 'night'],
     ['Trời sáng', 'dawn'],
     ['Ai làm Thị trưởng?', 'election'],
     ['Kết quả', 'result'],
@@ -1322,7 +1430,7 @@ describe('after a reload', { timeout: 30_000 }, () => {
       });
     }
     startGame();
-    expect(heading()).toBe('Trời tối, cả làng đi ngủ');
+    expect(heading()).toBe('Đêm xuống, mọi người đi ngủ');
   });
 
   it('forgets the online room when a game on this device starts', () => {
@@ -1395,7 +1503,7 @@ describe('restart', { timeout: 30_000 }, () => {
     expect(screen.getByLabelText<HTMLInputElement>('Chơi có Thị trưởng').checked).toBe(true);
 
     press('Bắt đầu ván');
-    expect(heading()).toBe('Trời tối, cả làng đi ngủ');
+    expect(heading()).toBe('Đêm xuống, mọi người đi ngủ');
     restart();
     press('Trang chủ');
     press('Ván mới');

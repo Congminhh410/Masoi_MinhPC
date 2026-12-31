@@ -224,9 +224,19 @@ function Body(props: NightCardProps) {
             {short[id]}
           </Chip>
         ));
+      const cubNews = task.cubDied && (
+        <span className="nc-cub">
+          <Icon name="wolf" />
+          <span>
+            {T.night.cubNews[task.limit]}
+            {task.limit < 2 && <small>{T.night.sickBitten}</small>}
+          </span>
+        </span>
+      );
       if (task.limit === 0) {
         return (
           <>
+            {cubNews}
             <Big icon="moon" title={text.noBite} hint={text.noBiteHint} />
             {mates.length > 0 && <Row label={<Icon name="wolf" />}>{mateChips(mates)}</Row>}
           </>
@@ -248,10 +258,10 @@ function Body(props: NightCardProps) {
       const oldChoice = oldChoiceText(props);
       const news = (
         <>
+          {cubNews}
           {isSelfBite && <Alert kind="bad">{text.selfBite}</Alert>}
           {loverNews && <Alert kind="bad">{loverNews}</Alert>}
           {packChanged && <Alert>{text.packChanged}</Alert>}
-          {task.cubLost && <span className="nc-note warn">{text.cubLost}</span>}
           {isMissing && <span className="nc-note warn">{text.mustBite}</span>}
         </>
       );

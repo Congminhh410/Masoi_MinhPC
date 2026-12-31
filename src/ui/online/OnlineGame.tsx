@@ -154,7 +154,7 @@ function StepTitle({ room, now, label }: Pick<GameProps, 'room' | 'now'> & { lab
   const timed = room.deadline !== null || room.pausedLeft !== null;
   return (
     <>
-      <b>{label}</b>
+      <b className={gameOf(room).phase === 'night' ? 'nightstep' : undefined}>{label}</b>
       <br />
       {timed && (
         <>
