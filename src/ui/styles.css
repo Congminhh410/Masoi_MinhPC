@@ -178,6 +178,17 @@ input[type="range"] { width: 100%; min-height: 32px; accent-color: var(--accent)
   .nightfall:not(.large) b { font-size: 15px; }
   .nightfall:not(.large) span { font-size: 13px; }
 }
+/* A short screen: the step name stays on one line and the announcement is lower, so that names show without a swipe. */
+@media (max-height: 700px) {
+  .top:has(.nightstep) .brand { display: none; }
+  .nightfall:not(.large) { padding-block: 2px; gap: 1px; }
+  .nightfall:not(.large) .nightfall-head { font-size: 15px; }
+  .nightfall:not(.large) .nightfall-head .ic { width: 18px; height: 18px; }
+  .nightfall:not(.large) ul { row-gap: 1px; }
+  .nightfall:not(.large) li { line-height: 1.1; }
+  .nightfall:not(.large) li .ic { width: 20px; height: 20px; }
+  .nightfall:not(.large) b { font-size: 14px; }
+}
 
 table { width: 100%; border-collapse: collapse; font-size: 14px; }
 th, td { border: 1px solid var(--line-strong); padding: var(--s2); text-align: left; vertical-align: top; }
