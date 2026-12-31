@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { ROLES } from '../../engine';
 import type { PlayerId, PublicView } from '../../engine';
 import type { Presence, RoomClient } from '../../online/client';
+import { orderFor } from '../../online/nameOrder';
 import { HOST_AWAY_MS } from '../../online/protocol';
 import type { RoomView, SeatState } from '../../online/protocol';
 import { useNow } from '../../online/useRoom';
@@ -10,6 +11,7 @@ import { useWakeLock } from '../../online/useWakeLock';
 import { AvatarContext, SeatAvatar } from '../Avatar';
 import { LogList } from '../InfoSheets';
 import { RolesSheet } from '../RolesSheet';
+import { ViewerContext, YouTag, useViewer } from '../Viewer';
 import { HoldToReveal, Sheet, TimerBar, clockText } from '../components';
 import { T, TEAM_NAMES } from '../text';
 import { Fit } from './Fit';
@@ -49,13 +51,16 @@ function useCheck(seat: SeatState, night: number): Check | null {
 /** A practice game can go back and forth, so it brings its own `check`. */
 export function OnlineGame(game: Omit<GameProps, 'check'> & { check?: Check | null }) {
   const { room, seat } = game;
-  const { phase, night } = room.game!;
+  const { phase, night, players } = room.game!;
+  const own = seat.seat!;
   const seen = useCheck(seat, night);
   const props: GameProps = { ...game, check: game.check === undefined ? seen : game.check };
   useWakeLock(room.settings.keepAwake && phase !== 'end');
   return (
     <AvatarContext value={room.players.map((player) => player.avatarId)}>
-      <StepScreen {...props} />
+      <ViewerContext value={{ seat: own, order: orderFor(seat.order, own, players.length) }}>
+        <StepScreen {...props} />
+      </ViewerContext>
     </AvatarContext>
   );
 }
@@ -182,19 +187,20 @@ function RestartSheet({ client, room, onClose }: SheetProps) {
 }
 
 function PlayersSheet({ room, seat, presence, onClose }: SheetProps) {
+  const { sorted } = useViewer();
   return (
     <Sheet label={text.players} onClose={onClose}>
       <h2>{text.players}</h2>
       <ul className="plist">
-        {gameOf(room).players.map(({ id, name, alive, canVote, isMayor, shownRole }) => {
+        {sorted(gameOf(room).players, ({ id }) => id).map(({ id, name, alive, canVote, isMayor, shownRole }) => {
           const { pid, bot } = room.players[id]!;
           return (
             <li key={id}>
               <SeatAvatar seat={id} />
               <div className="who">
                 {name}
+                <YouTag seat={id} />
                 <div className="tags">
-                  {pid === seat.pid && <span className="badge ok">{T.online.you}</span>}
                   {pid === room.hostPid && <span className="badge">{T.online.host}</span>}
                   {isMayor && <span className="badge warn">{T.day.mayorTag}</span>}
                   {shownRole && <span className="badge warn">{T.day.foolTag}</span>}

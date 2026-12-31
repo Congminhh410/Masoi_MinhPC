@@ -8,6 +8,7 @@ import { ROLE_IDS, applyAction, defaultRules, defaultTimers, isWolfRole } from '
 import type { GameState, HouseRules, JudgeVote, NightChoice, NightTask, PlayerId, RoleCounts, RoleId } from '../src/engine';
 import { AVATAR_COUNT, GRACE_MS, HOST_AWAY_MS, NIGHT_MIN_MAX_MS, NIGHT_MIN_MS, NIGHT_MIN_SPREAD_MS } from '../src/online/protocol';
 import type { RoomRequest, RoomSettings, RoomView, SeatAction, SeatState, SeatView } from '../src/online/protocol';
+import { drawOrders, orderFor } from '../src/online/nameOrder';
 import { upgradeRoomView, upgradeSeat } from '../src/online/upgrade';
 import { AVATARS } from '../src/ui/Avatar';
 import { MemoryStore, seededRng } from './helpers';
@@ -615,7 +616,9 @@ describe('nights changed by a death', () => {
     expect(roomOf(code).game!.players[4]!.turned).toBe(true);
     expect(viewOf(code).game).toEqual(viewOf(quiet).game);
     PACK.forEach((role, seat) => {
-      expect(seatOf(code, seat)).toEqual(seatOf(quiet, seat));
+      // Drawn at the start, so different in every game whatever happens later.
+      const { order } = seatOf(code, seat);
+      expect(seatOf(code, seat)).toEqual({ ...seatOf(quiet, seat), order });
       expect(seatOf(code, seat).role).toBe(role);
     });
 
@@ -1689,7 +1692,7 @@ describe('data stored by an older version', () => {
   function ageOneVersion(code: string, change: object = {}): void {
     const room = roomOf(code);
     const game = room.game!;
-    drop(room, ['wolfPicks']);
+    drop(room, ['wolfPicks', 'orders']);
     drop(room.settings.rules, LATER);
     drop(game.config.rules, LATER);
     drop(game, ['trial', 'mayorSince', 'heirFrom', 'hunterPick']);
@@ -1759,6 +1762,21 @@ describe('data stored by an older version', () => {
       expectNoLeak(code);
     }
     expect(viewOf(code).game!.night).toBe(2);
+  });
+
+  it('plays on without the orders of the names, and draws them for the next game', async () => {
+    const code = await started(VILLAGE);
+    ageOneVersion(code);
+    expect(roomOf(code)).not.toHaveProperty('orders');
+    expect(await choose(code, 1, { kind: 'seer' })).toBeNull();
+    expect(seatOf(code, 1).order).toBeNull();
+    await sleep(code);
+    expect(viewOf(code).game!.phase).toBe('dawn');
+    expectNoLeak(code);
+    await ok(uid(0), { op: 'restart', code, step: viewOf(code).step });
+    await ok(uid(0), { op: 'start', code, settings: settings() });
+    expect(seatOf(code, 1).order).toHaveLength(VILLAGE.length);
+    expectNoLeak(code);
   });
 
   /** Removes everything that was added with the Mayor option and the pause. */
@@ -1835,8 +1853,8 @@ describe('data stored by an older version', () => {
     expect(upgradeRoomView({ ...old, pausedLeft: 5 }).pausedAt).toBe(now.stepStartedAt);
 
     const seat = seatOf(code, 0);
-    const { control: _control, ...oldSeat } = seat;
-    expect(upgradeSeat(oldSeat as SeatState)).toEqual({ ...seat, control: null });
+    const { control: _control, order: _order, ...oldSeat } = seat;
+    expect(upgradeSeat(oldSeat as SeatState)).toEqual({ ...seat, control: null, order: null });
     expect(upgradeSeat(seat)).toEqual(seat);
     expect(upgradeSeat({ kicked: true })).toEqual({ kicked: true });
     const speaking = { ...seat, view: { kind: 'lastWords', heirs: [] }, sent: { type: 'lastWords', shot: 1, heir: null }, packVotes: [{ by: 1, targets: [2] }] };
@@ -1845,6 +1863,45 @@ describe('data stored by an older version', () => {
       sent: null,
       packVotes: [{ by: 1, targets: [2], confirmed: true }],
     });
+  });
+});
+
+describe('the orders of the names', () => {
+  const SEATS = Array.from({ length: 8 }, (_, seat) => seat);
+
+  it('hold everybody once, the viewer first and the rest at random', () => {
+    const orders = drawOrders(8, seededRng(1));
+    expect(orders).toHaveLength(8);
+    orders.forEach((order, seat) => {
+      expect(order[0]).toBe(seat);
+      expect([...order].sort()).toEqual(SEATS);
+      expect(orderFor(order, seat, 8)).toEqual(order);
+    });
+    expect(new Set(orders.map((order) => order.slice(1).join())).size).toBe(8);
+  });
+
+  it('fall back to the viewer and the seat order when the stored one cannot be used', () => {
+    for (const stored of [undefined, null, 'x', [], [2, 0, 1], [0, 1, 2, 3], [2, 0, 1, 1], [2, 0, 1, 4], [2, 0, 1, 3, 3]]) {
+      expect(orderFor(stored, 2, 4)).toEqual([2, 0, 1, 3]);
+    }
+  });
+
+  it('are drawn at the start, kept in every step and drawn again after a restart', async () => {
+    const code = await lobby(8);
+    expect(seatOf(code, 3)).toMatchObject({ seat: null, order: null });
+    const start = () => ok(uid(0), { op: 'start', code, settings: settings() });
+    const orders = () => SEATS.map((seat) => seatOf(code, seat).order);
+    await start();
+    const first = orders();
+    expect(first).toEqual(roomOf(code).orders);
+    expectNoLeak(code);
+    await sleep(code);
+    expect(await next(code)).toBeNull();
+    expect(orders()).toEqual(first);
+    await ok(uid(0), { op: 'restart', code, step: viewOf(code).step });
+    expect(orders()).toEqual(SEATS.map(() => null));
+    await start();
+    expect(orders()).not.toEqual(first);
   });
 });
 
@@ -1929,7 +1986,7 @@ const SECRET_KEYS = [
 ];
 
 /** Engine state that no client may receive, not even about the own seat. */
-const STATE_KEYS = ['wolfPicks', 'lastPicks', 'botVotes', 'hunterPick', 'mayorSince', 'heirFrom', 'biteLimit', 'pending', 'turned', 'changedNight', 'advanceFrom'];
+const STATE_KEYS = ['wolfPicks', 'lastPicks', 'botVotes', 'hunterPick', 'mayorSince', 'heirFrom', 'biteLimit', 'pending', 'turned', 'changedNight', 'advanceFrom', 'orders'];
 
 /** Every string value and key in `value`, with the path that leads to it. */
 function strings(value: unknown, path = ''): { path: string; text: string }[] {
@@ -1950,6 +2007,8 @@ function expectNoLeak(code: string): void {
   const { settings: _settings, ...rest } = view;
   expect(node.public).not.toContain('uid');
   expect(node.public).not.toContain('"drafts"');
+  // Whoever knows the order of a player can tell from the place of a tap who was chosen.
+  expect(node.public).not.toContain('"order"');
   const publicTexts = strings(rest);
   // The step name, the roles and the rules depend on the setup only, and a Fool may have shown the card.
   const allowed = ['.game.nightRound.kind', '.game.players[].shownRole', '.game.roles[]', '.game.rules.fool', '.game.rules.tanner'];
@@ -1975,6 +2034,8 @@ function expectNoLeak(code: string): void {
     expect(text).not.toContain('uid');
     const seat = JSON.parse(text) as SeatState;
     expect(seat).toMatchObject({ seat: id, role: player.role, loverId: player.loverId });
+    expect(seat.order).toEqual(roomOf(code).orders[id] ?? null);
+    if (seat.order) expect(seat.order[0]).toBe(id);
     expect(strings(seat).filter((entry) => STATE_KEYS.includes(entry.text))).toEqual([]);
     if (id !== 0) expect(seat.control).toBeNull();
     if (player.turned) expect(seat.role).toBe('cursed');

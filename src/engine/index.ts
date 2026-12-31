@@ -11,6 +11,7 @@ export {
   defaultTimers,
   isUnique,
   rolesInGame,
+  shuffled,
   suggestRoles,
   validateSetup,
 } from './setup';

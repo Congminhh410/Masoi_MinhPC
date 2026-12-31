@@ -15,6 +15,7 @@ import {
   upgradeState,
 } from '../src/engine';
 import type { Action, GameState, NightChoice, NightTask, PackVote, PlayerId, Rng, SetupError } from '../src/engine';
+import { drawOrders } from '../src/online/nameOrder';
 import {
   AVATAR_COUNT,
   CODE_LENGTH,
@@ -41,6 +42,8 @@ export interface Room {
   kicked: string[];
   settings: RoomSettings;
   game: GameState | null;
+  /** The order of the names for each seat, drawn at the start. Empty in the lobby. A player may see only the own one. */
+  orders: PlayerId[][];
   step: number;
   stepStartedAt: number;
   deadline: number | null;
@@ -111,6 +114,7 @@ export function createRoom(code: string, uid: string, name: string, avatarId: nu
     kicked: [],
     settings: defaultSettings(),
     game: null,
+    orders: [],
     step: 0,
     stepStartedAt: now,
     deadline: null,
@@ -158,6 +162,7 @@ export function upgradeRoom(room: Room): Room {
     })),
     settings: upgradeSettings(settings, game !== null),
     game,
+    orders: room.orders ?? [],
     drafts,
     wolfPicks: room.wolfPicks ?? confirmedPicks(drafts),
     lastPicks: room.lastPicks ?? room.wolfPicks ?? confirmedPicks(drafts),
@@ -335,6 +340,7 @@ function restart(room: Room, now: number): RoomResult {
   return done({
     ...room,
     game: null,
+    orders: [],
     step: room.step + 1,
     stepStartedAt: now,
     deadline: null,
@@ -353,7 +359,8 @@ function start(room: Room, settings: RoomSettings, ctx: RoomContext): RoomResult
   const { rules, timers } = settings;
   const created = createGame({ names, counts: settings.counts ?? suggestRoles(names.length), rules, timers }, ctx.rng);
   if (!created.ok) return { ok: false, error: 'badSetup', setupErrors: created.errors };
-  return done(advance({ ...room, settings }, created.state, ctx));
+  const started = advance({ ...room, settings }, created.state, ctx);
+  return done({ ...started, orders: drawOrders(names.length, ctx.rng) });
 }
 
 /** For actions the server builds itself: a rejection is a bug. */

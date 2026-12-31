@@ -128,6 +128,8 @@ export interface SeatState {
   step: number;
   pid: string;
   seat: PlayerId | null;
+  /** The order in which this player sees the names. Null in the lobby and in a game of an older version. */
+  order: PlayerId[] | null;
   role: RoleId | null;
   loverId: PlayerId | null;
   /** Potions left, for the Witch only. */

@@ -49,6 +49,7 @@ export function upgradeSeat(seat: SeatView): SeatView {
     value !== null && ('kind' in value ? value.kind : value.type) === 'lastWords';
   return {
     ...seat,
+    order: seat.order ?? null,
     view: isOldTurn(seat.view) ? { kind: 'none' } : seat.view,
     sent: isOldTurn(seat.sent) ? null : seat.sent,
     packVotes: seat.packVotes && seat.packVotes.map((vote) => ({ ...vote, confirmed: vote.confirmed ?? true })),

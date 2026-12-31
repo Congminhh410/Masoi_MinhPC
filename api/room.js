@@ -40215,6 +40215,12 @@ function parseRequest(value) {
 		throw error;
 	}
 }
+// src/online/nameOrder.ts
+var othersOf = (seat, count) => Array.from({ length: count }, (_, id) => id).filter((id) => id !== seat);
+/** One order per seat, for a whole game: the viewer first, then the others at random. */
+function drawOrders(count, rng) {
+	return Array.from({ length: count }, (_, seat) => [seat, ...shuffled(othersOf(seat, count), rng)]);
+}
 // src/online/upgrade.ts
 function upgradeSettings(settings, running) {
 	return {
@@ -40355,6 +40361,7 @@ function createRoom(code, uid, name, avatarId, now) {
 		kicked: [],
 		settings: defaultSettings(),
 		game: null,
+		orders: [],
 		step: 0,
 		stepStartedAt: now,
 		deadline: null,
@@ -40398,6 +40405,7 @@ function upgradeRoom(room) {
 		})),
 		settings: upgradeSettings(settings, game !== null),
 		game,
+		orders: room.orders ?? [],
 		drafts,
 		wolfPicks: room.wolfPicks ?? confirmedPicks(drafts),
 		lastPicks: room.lastPicks ?? room.wolfPicks ?? confirmedPicks(drafts),
@@ -40612,6 +40620,7 @@ function restart(room, now) {
 	return done({
 		...room,
 		game: null,
+		orders: [],
 		step: room.step + 1,
 		stepStartedAt: now,
 		deadline: null,
@@ -40638,10 +40647,13 @@ function start(room, settings, ctx) {
 		error: "badSetup",
 		setupErrors: created.errors
 	};
-	return done(advance({
-		...room,
-		settings
-	}, created.state, ctx));
+	return done({
+		...advance({
+			...room,
+			settings
+		}, created.state, ctx),
+		orders: drawOrders(names.length, ctx.rng)
+	});
 }
 /** For actions the server builds itself: a rejection is a bug. */
 function must(game, action, rng) {
@@ -41026,6 +41038,7 @@ function seatView(room, seat) {
 		step,
 		pid,
 		seat: null,
+		order: null,
 		role: null,
 		loverId: null,
 		potions: null,
@@ -41040,6 +41053,7 @@ function seatView(room, seat) {
 		step,
 		pid,
 		seat,
+		order: room.orders[seat] ?? null,
 		role,
 		loverId,
 		potions: role === "witch" ? {

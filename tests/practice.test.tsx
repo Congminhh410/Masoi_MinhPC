@@ -1445,6 +1445,35 @@ describe('the practice screens', () => {
     expect(find('Phòng tập')).not.toBeNull();
   }, 60_000);
 
+  it('shows the names in an own order that stays for the game, and draws it again for the next one', async () => {
+    await open();
+    await press('Tiếp: chia vai');
+    await press('Bắt đầu ván');
+    const names = (selector: string) => [...document.querySelectorAll(selector)].map((node) => /Người \d/.exec(node.textContent!)![0]);
+    const CELLS = 'main .grid button:not(.last)';
+    const first = names(CELLS);
+    const seats = Array.from({ length: 8 }, (_, seat) => `Người ${seat + 1}`);
+    expect(document.querySelector(CELLS)!.textContent).toBe('Người 1 Bạn');
+    expect([...first].sort()).toEqual(seats);
+    expect(first).not.toEqual(seats);
+    await press('Menu');
+    await press('Người chơi');
+    expect(names('.plist li')).toEqual(first);
+    await press('Đóng');
+    while (!pageText().includes('Bỏ phiếu treo cổ')) await press('Qua bước');
+    const voters = names(CELLS);
+    expect(voters.length).toBeGreaterThan(0);
+    expect(voters).toEqual(first.filter((name) => voters.includes(name)));
+    // The tools of the practice room stay in seat order.
+    await press('Tùy chọn');
+    fireEvent.click(screen.getByLabelText('Lật bài mọi người'));
+    expect(names('[role="dialog"] .plist li')).toEqual(seats);
+    expect(screen.getByRole('dialog').querySelector('.you')).toBeNull();
+    await press('Chơi lại');
+    expect(document.querySelector(CELLS)!.textContent).toBe('Người 1 Bạn');
+    expect(names(CELLS)).not.toEqual(first);
+  });
+
   it('shows only the options of the role, and why a situation cannot start', async () => {
     await open();
     await press('Tiếp: chia vai');
@@ -1477,7 +1506,7 @@ describe('the practice screens', () => {
     await press('Bắt đầu ván');
     expect(find('Không chọn ai')).toBeNull();
     // The own name asks twice here too.
-    fireEvent.click(button('Người 1'));
+    fireEvent.click(button('Người 1 Bạn'));
     await press('Xác nhận');
     expect(pageText()).toContain('Bạn đang chọn tên mình. Bấm lần nữa để xác nhận.');
     await press('Xác nhận');
@@ -1718,7 +1747,7 @@ describe('the practice screens', () => {
     select(ROLE, 'seer');
     await press('Bắt đầu ván');
     while (!label()!.includes('Tiên tri')) await press('Qua bước');
-    fireEvent.click(button('Người 1'));
+    fireEvent.click(button('Người 1 Bạn'));
     await press('Xác nhận');
     expect(pageText()).toContain('Đã ghi nhận.');
     await press('Đổi lựa chọn');

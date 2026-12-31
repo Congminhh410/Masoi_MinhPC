@@ -6,6 +6,7 @@ import { App } from '../src/App';
 import { ROLES, ROLE_IDS, defaultRules } from '../src/engine';
 import type { HouseRules } from '../src/engine';
 import { saveRoom, savedRoom } from '../src/online/savedRoom';
+import type { SavedGame } from '../src/passplay/savedGame';
 import { cue, setSound } from '../src/ui/sound';
 import { dayFlow, nightFlow, roleGuide, winText } from '../src/ui/roleGuide';
 import { seededRng } from './helpers';
@@ -247,6 +248,9 @@ function dayStep(lynched = 'Không treo ai') {
     press(/^(Người chết nói lời cuối|Vào thảo luận|Tiếp tục)$/);
   }
 }
+
+/** The names of the open list, from the first cell to the last. */
+const shownNames = () => [...document.querySelectorAll('main .grid .who')].map((node) => /Người \d/.exec(node.textContent!)![0]);
 
 const tile = (name: string) => button(new RegExp(`^${name}`));
 
@@ -841,6 +845,10 @@ describe('deaths of the night', { timeout: 30_000 }, () => {
       press(/mở khóa$/);
       expect(heading()).toBe('Chọn người kế nhiệm');
       expect(find(new RegExp(`^${mayor}`))).toBeNull();
+      const { state, orders } = JSON.parse(localStorage.getItem('ma-soi.game')!) as SavedGame;
+      const heirs = orders[NAMES.indexOf(mayor)]!.filter((id) => state.players[id]!.alive);
+      expect(shownNames()).toEqual(heirs.map((id) => NAMES[id]));
+      expect(document.querySelector('.you')).toBeNull();
     }
     expect(button('Chọn một người').disabled).toBe(true);
     tap(new RegExp(`^${heir}`));
@@ -987,6 +995,81 @@ describe('role rules', () => {
     expect(roleGuide(rules({ hunterLynch: true })).hunter.tip).toContain('kéo theo người đã chọn đêm liền trước');
     // The word of the group is "bảo vệ".
     expect(JSON.stringify(roleGuide(rules()))).not.toMatch(/(^|[^\p{L}])che([^\p{L}]|$)/iu);
+  });
+});
+
+describe('the own order of names', { timeout: 30_000 }, () => {
+  const saved = () => JSON.parse(localStorage.getItem('ma-soi.game')!) as SavedGame;
+  const orderOf = (seat: number) => saved().orders[seat]!.map((id) => NAMES[id]!);
+  const others = (names: string[], ...out: string[]) => names.filter((name) => !out.includes(name));
+  const taggedNames = () => [...document.querySelectorAll('.you')].map((node) => /^Người \d Bạn/.exec(node.closest('.who')!.textContent!)![0]);
+
+  /** Passes the device through a round and returns the names as every holder saw them. */
+  function readRound(): string[][] {
+    press('Bắt đầu vòng');
+    const lists: string[][] = [];
+    for (const name of NAMES) {
+      waitTurn(name, () => {
+        lists.push(shownNames());
+        expect(taggedNames()).toEqual([`${name} Bạn`]);
+      });
+    }
+    return lists;
+  }
+
+  it('starts with the holder, differs between two holders and stays for the game', () => {
+    startGame();
+    const first = readRound();
+    expect(first).toEqual(NAMES.map((_, seat) => orderOf(seat)));
+    first.forEach((names, seat) => {
+      expect(names[0]).toBe(NAMES[seat]);
+      expect([...names].sort()).toEqual(NAMES);
+    });
+    expect(others(first[0]!, NAMES[0]!, NAMES[1]!)).not.toEqual(others(first[1]!, NAMES[0]!, NAMES[1]!));
+    expect(readRound()).toEqual(first);
+    while (!find('Bắt đầu vòng')) dayStep();
+    reload();
+    // A reload in the night opens at the lock screen of the first player.
+    press(/mở khóa$/);
+    expect(shownNames()).toEqual(first[0]);
+    expect(taggedNames()).toEqual([`${NAMES[0]} Bạn`]);
+  });
+
+  it('is not used on the screens of the table, and is drawn again for the next game', () => {
+    startGame();
+    const before = saved().orders;
+    for (let step = 0; !pageText().includes('Toàn bộ vai được lật'); step++) {
+      if (step > 200) throw new Error(`stuck at ${pageText()}`);
+      expect(document.querySelector('.you')).toBeNull();
+      if (!find(/mở khóa$/)) expect(shownNames()).toEqual([...shownNames()].sort());
+      const living = [...document.querySelectorAll('.roster .who')].map((node) => node.firstChild!.textContent!);
+      expect(living).toEqual([...living].sort());
+      if (find('Bắt đầu vòng')) playRound();
+      else dayStep();
+    }
+    expect(document.querySelector('.you')).toBeNull();
+    expect([...document.querySelectorAll('.face b')].map((node) => node.textContent)).toEqual(NAMES);
+    press('Chơi lại với nhóm này');
+    expect(saved().orders).not.toEqual(before);
+    expect(readRound()).toEqual(NAMES.map((_, seat) => orderOf(seat)));
+  });
+
+  it.each([
+    ['no orders', () => undefined],
+    ['no list', () => 'x'],
+    ['an order that is too short', (orders: number[][]) => orders.map((order) => order.slice(1))],
+    ['a name twice', (orders: number[][]) => orders.map((order) => [...order.slice(0, -1), order[0]])],
+    ['the orders of other seats', (orders: number[][]) => [...orders].reverse()],
+  ])('opens a save with %s, the holder before the seat order', (_label, change) => {
+    startGame();
+    localStorage.setItem('ma-soi.game', JSON.stringify({ ...saved(), orders: change(saved().orders) }));
+    reload();
+    for (const name of NAMES) {
+      waitTurn(name, () => {
+        expect(shownNames()).toEqual([name, ...others(NAMES, name)]);
+        expect(taggedNames()).toEqual([`${name} Bạn`]);
+      });
+    }
   });
 });
 

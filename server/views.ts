@@ -91,7 +91,7 @@ export function seatView(room: Room, seat: PlayerId): SeatState {
   const { pid } = room.players[seat]!;
   if (!game) {
     const view = { kind: 'none' } as const;
-    return { step, pid, seat: null, role: null, loverId: null, potions: null, view, sent: null, packVotes: null, control: null };
+    return { step, pid, seat: null, order: null, role: null, loverId: null, potions: null, view, sent: null, packVotes: null, control: null };
   }
   const { role, loverId } = game.players[seat]!;
   const view = privateView(game, seat);
@@ -99,6 +99,7 @@ export function seatView(room: Room, seat: PlayerId): SeatState {
     step,
     pid,
     seat,
+    order: room.orders[seat] ?? null,
     role,
     // Set by the engine when the Cupid round ends.
     loverId,

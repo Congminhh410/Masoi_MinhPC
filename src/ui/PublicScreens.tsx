@@ -7,6 +7,7 @@ import { SeatAvatar } from './Avatar';
 import { LogButton } from './InfoSheets';
 import { Logo } from './Logo';
 import { RolesButton } from './RolesSheet';
+import { YouTag, useViewer } from './Viewer';
 import { Heading, Notice, Person, Portrait, Shell, TimerBar, clockText } from './components';
 import { Icon } from './icons';
 import type { IconName } from './icons';
@@ -193,7 +194,8 @@ export function LastNight({ view }: { view: PublicView }) {
 }
 
 export function Roster({ view }: { view: PublicView }) {
-  const alive = view.players.filter((p) => p.alive);
+  const { sorted } = useViewer();
+  const alive = sorted(view.players.filter((p) => p.alive), ({ id }) => id);
   return (
     <>
       <h2>{T.day.alive(alive.length)}</h2>
@@ -203,6 +205,7 @@ export function Roster({ view }: { view: PublicView }) {
             <SeatAvatar seat={player.id} />
             <div className="who">
               <span>{player.name}</span>
+              <YouTag seat={player.id} />
               {playerTags(player).map((tag) => (
                 <span key={tag} className={tag === T.day.noVoteTag ? 'badge' : 'badge warn'}>
                   {tag}
@@ -374,6 +377,7 @@ function LastEvent({ view, names }: { view: PublicView; names: string[] }) {
 export function EndDetails({ view, run }: { view: PublicView; run: number }) {
   const { winner, sideWinners, players } = view.ending!;
   const names = view.players.map((p) => p.name);
+  const { sorted } = useViewer();
   const { icon, team } = WINNER_ART[winner];
   useCue('end', run);
   return (
@@ -389,11 +393,14 @@ export function EndDetails({ view, run }: { view: PublicView; run: number }) {
       )}
       <p className="muted center">{T.end.open}</p>
       <div className="reveal">
-        {players.map(({ id, dealtRole, role, loverId, cause, won }, i) => (
+        {sorted(players, ({ id }) => id).map(({ id, dealtRole, role, loverId, cause, won }, i) => (
           <div key={`${id}-${run}`} className="flip" style={delay(FLIP_START_S + i * FLIP_GAP_S)}>
             <div className={`face ${ROLES[role].team} ${won ? 'won' : 'lost'}`}>
               <SeatAvatar seat={id} />
-              <b>{names[id]}</b>
+              <b>
+                {names[id]}
+                <YouTag seat={id} />
+              </b>
               <span className="is">
                 {dealtRole === role ? ROLES[role].name : T.end.changed(ROLES[dealtRole].name, ROLES[role].name)}
                 {loverId !== null && ` · ${T.end.lover}`}

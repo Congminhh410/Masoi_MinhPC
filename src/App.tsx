@@ -16,6 +16,7 @@ import type { LeaveGame } from './ui/PublicScreens';
 import { SetupScreen, draftOf, initialSetup, toConfig } from './ui/SetupScreen';
 import { SuccessorScreen } from './ui/SuccessorScreen';
 import { T } from './ui/text';
+import { ViewerContext } from './ui/Viewer';
 import { Landing } from './ui/online/Landing';
 import type { OnlineAppProps, OnlineStart } from './ui/online/OnlineApp';
 import { LoadFailed, Loading } from './ui/online/StatusScreen';
@@ -140,6 +141,7 @@ function GameScreen({ game, onReplay, onQuit, onRestart }: LeaveGame & { game: G
   // Private screens are keyed by seat: every turn starts locked and with empty state.
   const seat = game.seat ?? 0;
   const mine = game.privateFor(seat);
+  const viewer = { seat, order: game.orders[seat]! };
   const leave = (from: 'dawn' | 'result') => () => void dispatch({ type: 'continue', actorId: 0, from });
   const exits = { onQuit, onRestart };
 
@@ -152,7 +154,9 @@ function GameScreen({ game, onReplay, onQuit, onRestart }: LeaveGame & { game: G
           intro={(onNext) => <RoundIntro view={view} onNext={onNext} {...exits} />}
         >
           {mine.kind === 'night' && (
-            <NightScreen key={seat} view={view} seat={seat} mine={mine} reopened={reopened} dispatch={dispatch} {...exits} />
+            <ViewerContext value={viewer}>
+              <NightScreen key={seat} view={view} seat={seat} mine={mine} reopened={reopened} dispatch={dispatch} {...exits} />
+            </ViewerContext>
           )}
         </AfterIntro>
       );
@@ -162,7 +166,9 @@ function GameScreen({ game, onReplay, onQuit, onRestart }: LeaveGame & { game: G
       return <SpeakerScreen key={seat} view={view} dispatch={dispatch} {...exits} />;
     case 'successor':
       return mine.kind === 'successor' ? (
-        <SuccessorScreen view={view} seat={seat} mine={mine} reopened={reopened} dispatch={dispatch} {...exits} />
+        <ViewerContext value={viewer}>
+          <SuccessorScreen view={view} seat={seat} mine={mine} reopened={reopened} dispatch={dispatch} {...exits} />
+        </ViewerContext>
       ) : null;
     case 'election':
       return <TableVote view={view} dispatch={dispatch} {...exits} />;

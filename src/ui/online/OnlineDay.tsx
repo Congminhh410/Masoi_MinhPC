@@ -15,6 +15,7 @@ import {
   useResultCue,
 } from '../PublicScreens';
 import { RolesButton } from '../RolesSheet';
+import { useViewer } from '../Viewer';
 import { Heading, Notice, Person, PlayerGrid, Portrait, ScrollList } from '../components';
 import { Icon } from '../icons';
 import type { IconName } from '../icons';
@@ -367,6 +368,7 @@ export function Verdict(props: GameProps) {
 
 /** Who voted what on life or death. */
 function VerdictGroups({ verdict, names }: { verdict: NonNullable<PollResult['verdict']>; names: string[] }) {
+  const { sorted } = useViewer();
   return (
     <>
       <p className="muted center">{verdictText(verdict)}</p>
@@ -378,8 +380,8 @@ function VerdictGroups({ verdict, names }: { verdict: NonNullable<PollResult['ve
           </h3>
           {verdict[group].length === 0 && <p className="muted">{T.trial.nobody}</p>}
           <div className="people">
-            {verdict[group].map((id) => (
-              <Person key={id} seat={id} name={names[id]!} />
+            {sorted(verdict[group], (id) => id).map((id) => (
+              <Person key={id} seat={id} name={names[id]!} you />
             ))}
           </div>
         </section>

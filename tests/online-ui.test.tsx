@@ -246,13 +246,34 @@ const sentChoice = (code: string, seat: number) => {
 };
 const actions = (client: MemoryClient) => client.sent.flatMap((request) => (request.op === 'act' ? [request.action.type] : []));
 
-/** Everything a neighbour could notice while no card is held, without the own name and what only the host has. */
+/** All names in the order that this seat got from the server. */
+const orderOf = (code: string, seat: number) => seatOf(code, seat).order!.map((id) => `P${id}`);
+const NAME_CELLS = 'main .grid button:not(.last)';
+const namesIn = (selector: string) => [...document.querySelectorAll(selector)].map((node) => /P\d/.exec(node.textContent!)![0]);
+/** The names with the tag "Bạn". */
+const taggedIn = (selector: string) =>
+  [...document.querySelectorAll(selector)].filter((node) => node.querySelector('.you')).map((node) => /P\d/.exec(node.textContent!)![0]);
+
+/**
+ * Everything a neighbour could notice while no card is held, without the own name and what only the host has.
+ * Every viewer has an own order of the names and an own tag: both are left out, everything else has to match.
+ */
 function publicLook() {
   const page = document.body.cloneNode(true) as HTMLElement;
   // The clock is public, but it runs on between two screens.
   page.querySelectorAll('.hostbar, [role="timer"], .bar').forEach((node) => node.remove());
   // An avatar is as public as the name next to it.
   page.querySelectorAll('.ava > *').forEach((node) => node.remove());
+  page.querySelectorAll('.you').forEach((node) => {
+    // The space before it.
+    node.previousSibling!.remove();
+    node.remove();
+  });
+  page.querySelectorAll('.grid, .roster').forEach((list) => {
+    const cells = [...list.children].filter((cell) => cell.querySelector('.who'));
+    // "Nobody" stays behind the names.
+    list.prepend(...cells.sort((a, b) => a.textContent!.localeCompare(b.textContent!)));
+  });
   const own = (value: string) => value.replace(/Lá bài của P\d+/, '');
   return {
     text: own(page.textContent!),
@@ -631,7 +652,9 @@ describe('game screens', () => {
     await reopen(1, code);
     expect(heading()).toBe('Cả làng thảo luận');
     expect(document.querySelector('.gone')!.textContent).toBe('Bị loại đêm quaP5');
-    expect([...document.querySelectorAll('.roster li')].map((item) => item.textContent)).toEqual(['P0', 'P1', 'P2Thị trưởng', 'P3', 'P4']);
+    expect([...document.querySelectorAll('.roster li')].map((item) => item.textContent)).toEqual(
+      orderOf(code, 1).filter((name) => name !== 'P5').map((name) => ({ P1: 'P1 Bạn', P2: 'P2Thị trưởng' })[name] ?? name),
+    );
     for (const name of [PAUSE, RESUME, 'Tiếp tục', '+30 giây', 'Bỏ phiếu ngay']) expect(find(name)).toBeNull();
 
     await reopen(0, code);
@@ -956,7 +979,7 @@ describe('gallows and verdict', () => {
     tap(/^Chết/);
     await press('Xác nhận phiếu');
     for (const seat of [1, 2, 3, 4]) await sendAs(seat, code, { type: 'judge', vote: seat === 2 ? 'live' : 'skip' });
-    expect(groups()[1]).toBe('Vote Chết1 ngườiP0');
+    expect(groups()[1]).toBe('Vote Chết1 ngườiP0 Bạn');
     expect(pageText()).toContain('Chết 2 (Thị trưởng tính 2), Sống 1');
     expect(pageText()).toContain('P2 bị treo cổ.');
   });
@@ -979,7 +1002,8 @@ describe('gallows and verdict', () => {
     await reopen(0, code);
     expect(lit()).toEqual(tapped);
     for (const seat of [1, 2, 3, 4]) await sendAs(seat, code, { type: 'judge', vote: 'skip' });
-    expect(groups()[2]).toBe('Không vote5 ngườiP0P1P2P3P4');
+    const names = orderOf(code, 0).filter((other) => other !== 'P5');
+    expect(groups()[2]).toBe(`Không vote5 người${names.join('').replace('P0', 'P0 Bạn')}`);
   });
 });
 
@@ -1138,7 +1162,9 @@ describe('private turns', () => {
 
     await reopen(3, code);
     expect(heading()).toBe('Chọn người kế nhiệm');
-    expect([...document.querySelectorAll('main .grid button')].map((node) => node.textContent!.trim())).toEqual(['P0', 'P1', 'P2', 'P4', 'P5']);
+    expect([...document.querySelectorAll('main .grid button')].map((node) => node.textContent!.trim())).toEqual(
+      orderOf(code, 3).filter((name) => name !== 'P3'),
+    );
     expect(button('Chọn một người').disabled).toBe(true);
     await press(/^P4/);
     await press('Trao chức cho P4');
@@ -1472,7 +1498,7 @@ describe('night turns', () => {
     expect(held()).toContain('Chọn người đi cùngNếu đêm nay bạn chết, người này chết theo.');
     tap(/^P5/);
     await press('Xác nhận');
-    expect([lit(), actions(client), sentChoice(code, 5)]).toEqual([['P5'], ['night'], { kind: 'hunter', target: null }]);
+    expect([lit(), actions(client), sentChoice(code, 5)]).toEqual([['P5 Bạn'], ['night'], { kind: 'hunter', target: null }]);
     expect(pageText()).not.toContain('chính mình');
     expect(held()).toContain('Không chọn được chính mình');
     await press('Đổi lựa chọn');
@@ -2301,6 +2327,124 @@ describe('a night that waits for everybody', () => {
   });
 });
 
+describe('the own order of names', () => {
+  const EIGHT: RoleId[] = ['villager', 'werewolf', 'seer', 'guard', 'witch', 'villager', 'wolfCub', 'villager'];
+  const SEAT_ORDER = EIGHT.map((_, seat) => `P${seat}`);
+  const without = (names: string[], ...out: string[]) => names.filter((name) => !out.includes(name));
+
+  /** The viewer comes first with the tag, the others follow in the order of this viewer. */
+  function expectOwnOrder(selector: string, names: string[], own: string) {
+    expect(namesIn(selector)).toEqual(names);
+    expect(names[0]).toBe(own);
+    expect(taggedIn(selector)).toEqual([own]);
+  }
+
+  it('starts with the viewer, differs between two viewers and stays for the game, the dead included', { timeout: 30_000 }, async () => {
+    const code = await startGame(undefined, EIGHT);
+    const orders = SEAT_ORDER.map((_, seat) => orderOf(code, seat));
+    for (const order of orders) expect([...order].sort()).toEqual(SEAT_ORDER);
+    expect(without(orders[0]!, 'P0', 'P4')).not.toEqual(without(orders[4]!, 'P0', 'P4'));
+    expect(without(orders[0]!, 'P0')).not.toEqual(without(SEAT_ORDER, 'P0'));
+
+    const expectNight = async () => {
+      for (const seat of [0, 4]) {
+        await reopen(seat, code);
+        expectOwnOrder(NAME_CELLS, orders[seat]!, `P${seat}`);
+        expect(document.querySelector('main .grid')!.lastElementChild!.textContent).toBe('Không chọn ai');
+      }
+    };
+    await expectNight();
+    await openMenu('Người chơi');
+    expectOwnOrder('.plist li', orders[4]!, 'P4');
+    expect(screen.getByRole('dialog').querySelector('li')!.textContent).toBe('P4 BạnSống');
+    await press('Đóng');
+
+    await stepEnds();
+    expect(pageText()).toContain('Bước Phù thủy');
+    await expectNight();
+    await stepEnds();
+    await toNight2(code, 5);
+    await expectNight();
+    expect([...document.querySelectorAll<HTMLButtonElement>(NAME_CELLS)].filter((cell) => cell.disabled).map((cell) => cell.textContent)).toEqual(['P5Đã loại']);
+  });
+
+  it('is the same by day: the living, the ballot, the verdict and the cards at the end', { timeout: 30_000 }, async () => {
+    const code = await startGame(undefined, EIGHT, false);
+    await patchRoom(code, ({ game }) => {
+      game!.players[5]!.alive = false;
+      game!.phase = 'discussion';
+    });
+    const order = orderOf(code, 3);
+    const living = without(order, 'P5');
+    await reopen(3, code);
+    expectOwnOrder('.roster li', living, 'P3');
+    await act(async () => void (await post(uid(0), { op: 'next', code, step: viewOf(code).step })));
+    expectOwnOrder(NAME_CELLS, living, 'P3');
+    for (const seat of [0, 1, 2, 3, 4, 6, 7]) await sendAs(seat, code, { type: 'ballot', target: 2 });
+    await stepEnds();
+    for (const seat of [0, 1, 2, 3, 4, 6, 7]) await sendAs(seat, code, { type: 'judge', vote: 'live' });
+    expectOwnOrder('.group.live .person', living, 'P3');
+    await patchRoom(code, ({ game }) => Object.assign(game!, { phase: 'end', winner: 'village' }));
+    expectOwnOrder('.face b', order, 'P3');
+    // The cards turn over from the first to the last one on the screen.
+    const delays = [...document.querySelectorAll<HTMLElement>('.flip')].map((card) => parseFloat(card.style.getPropertyValue('--delay')));
+    expect(delays).toEqual([...delays].sort((a, b) => a - b));
+  });
+
+  it('holds for the heirs, without a tag when the viewer is not one of them', async () => {
+    const code = await startGame(undefined, EIGHT);
+    await patchRoom(code, ({ game }) => {
+      game!.players[3]!.alive = false;
+      game!.config.rules.mayorSuccessor = true;
+      Object.assign(game!, { phase: 'successor', night: 2, heirFrom: 3 });
+    });
+    await reopen(3, code);
+    expect(namesIn(NAME_CELLS)).toEqual(without(orderOf(code, 3), 'P3'));
+    expect(document.querySelector('.you')).toBeNull();
+  });
+
+  it('sends the player whose name is on the tapped cell', { timeout: 30_000 }, async () => {
+    const code = await startGame(undefined, EIGHT, false);
+    await reopen(3, code);
+    const cell = (index: number) => document.querySelectorAll<HTMLButtonElement>(NAME_CELLS)[index]!;
+    for (const index of [0, 1, 4, 7]) {
+      const id = Number(namesIn(NAME_CELLS)[index]!.slice(1));
+      fireEvent.click(cell(index));
+      await press('Xác nhận');
+      expect(sentChoice(code, 3)).toEqual({ kind: 'guard', target: id });
+      await press('Đổi lựa chọn');
+      fireEvent.click(cell(index));
+    }
+    await patchRoom(code, ({ game }) => (game!.phase = 'discussion'));
+    await act(async () => void (await post(uid(0), { op: 'next', code, step: viewOf(code).step })));
+    const voted = namesIn(NAME_CELLS)[5]!;
+    fireEvent.click(cell(5));
+    await press('Xác nhận phiếu');
+    expect(seatOf(code, 3).sent).toEqual({ type: 'ballot', target: Number(voted.slice(1)) });
+  });
+
+  it('is drawn again for the next game', async () => {
+    const code = await startGame(undefined, EIGHT);
+    const before = orderOf(code, 0);
+    expect(namesIn(NAME_CELLS)).toEqual(before);
+    await openMenu(RESTART);
+    await press('Chơi lại');
+    expect(seatOf(code, 0).order).toBeNull();
+    await press('Luật & giờ');
+    await press('Bắt đầu ván');
+    expect(orderOf(code, 0)).not.toEqual(before);
+    expectOwnOrder(NAME_CELLS, orderOf(code, 0), 'P0');
+  });
+
+  it('puts the viewer before the seat order in a game that started without one', async () => {
+    const code = await startGame(undefined, EIGHT);
+    await patchRoom(code, (room) => (room.orders = []));
+    await reopen(3, code);
+    expect(seatOf(code, 3).order).toBeNull();
+    expectOwnOrder(NAME_CELLS, ['P3', ...without(SEAT_ORDER, 'P3')], 'P3');
+  });
+});
+
 describe('restart', () => {
   it('brings everybody back to the lobby, where the host can start again', async () => {
     const code = await startGame();
@@ -2383,7 +2527,7 @@ describe('one person and bots', () => {
     expect(find('Thêm máy')).toBeNull();
   });
 
-  it.each([1, 2, 3])('plays on screen to the end (seed %i)', { timeout: 60_000 }, async (seed) => {
+  it.each([1, 3, 4])('plays on screen to the end (seed %i)', { timeout: 60_000 }, async (seed) => {
     rng = seededRng(seed);
     const code = await createRoom(0);
     for (let i = 0; i < 5; i++) await press('Thêm máy');

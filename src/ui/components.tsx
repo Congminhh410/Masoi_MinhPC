@@ -5,6 +5,7 @@ import type { PlayerId } from '../engine';
 import { useCountdown } from '../passplay/useCountdown';
 import { SeatAvatar } from './Avatar';
 import { Logo } from './Logo';
+import { YouTag, useViewer } from './Viewer';
 import { Icon } from './icons';
 import { cue, isSoundOn, setSound } from './sound';
 import { T } from './text';
@@ -155,12 +156,13 @@ export function LockScreen({ title, seat, name, menu, reopened, onUnlock }: Lock
   );
 }
 
-/** Avatar and name, for lists in a sentence or a row. */
-export function Person({ seat, name }: { seat: PlayerId; name: string }) {
+/** Avatar and name, for lists in a sentence or a row. `you` marks the viewer. */
+export function Person({ seat, name, you = false }: { seat: PlayerId; name: string; you?: boolean }) {
   return (
     <span className="person">
       <SeatAvatar seat={seat} />
       {name}
+      {you && <YouTag seat={seat} />}
     </span>
   );
 }
@@ -184,10 +186,12 @@ interface PlayerGridProps {
   children?: ReactNode;
 }
 
+/** In the order of the viewer, if there is one. */
 export function PlayerGrid({ players, picked, onPick, isDisabled, tag, children }: PlayerGridProps) {
+  const { sorted } = useViewer();
   return (
     <div className="grid">
-      {players.map(({ id, name }) => (
+      {sorted(players, ({ id }) => id).map(({ id, name }) => (
         <button
           key={id}
           type="button"
@@ -198,6 +202,7 @@ export function PlayerGrid({ players, picked, onPick, isDisabled, tag, children 
           <SeatAvatar seat={id} />
           <span className="who">
             {name}
+            <YouTag seat={id} />
             {tag?.(id) && <span className="sub">{tag(id)}</span>}
           </span>
         </button>

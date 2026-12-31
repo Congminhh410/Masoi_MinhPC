@@ -1,5 +1,6 @@
 import { privateView, publicView, upgradeState } from '../engine';
-import type { GameState } from '../engine';
+import type { GameState, PlayerId } from '../engine';
+import { orderFor } from '../online/nameOrder';
 import { AVATAR_COUNT } from '../online/protocol';
 
 const GAME_KEY = 'ma-soi.game';
@@ -11,6 +12,8 @@ export interface SavedGame {
   state: GameState;
   /** By seat. */
   avatars: number[];
+  /** The order of the names for each seat. */
+  orders: PlayerId[][];
   /** Milliseconds left of the discussion of this day, null when it has not started. */
   clockLeft: number | null;
 }
@@ -32,7 +35,7 @@ function write(key: string, value: unknown): void {
 }
 
 /** The running game. null forgets it together with its clock. */
-export function storeGame(game: Pick<SavedGame, 'state' | 'avatars'> | null): void {
+export function storeGame(game: Pick<SavedGame, 'state' | 'avatars' | 'orders'> | null): void {
   if (game !== null) {
     write(GAME_KEY, { version: VERSION, ...game });
     return;
@@ -63,15 +66,26 @@ function avatarsOf(saved: unknown, players: number): number[] {
   });
 }
 
+/** An older version stored none. */
+function ordersOf(saved: unknown, players: number): PlayerId[][] {
+  return Array.from({ length: players }, (_, seat) => orderFor(Array.isArray(saved) ? saved[seat] : null, seat, players));
+}
+
 /** The game this device was playing. A record that cannot be played on is removed. */
 export function loadGame(): SavedGame | null {
-  const saved = read(GAME_KEY) as { version?: unknown; state?: GameState; avatars?: unknown } | null;
+  const saved = read(GAME_KEY) as { version?: unknown; state?: GameState; avatars?: unknown; orders?: unknown } | null;
   try {
     if (saved?.version === VERSION && saved.state && saved.state.phase !== 'end') {
       const state = upgradeState(saved.state);
       // Throws when something that the screens need is missing.
       for (const { id } of publicView(state).players) privateView(state, id);
-      return { state, avatars: avatarsOf(saved.avatars, state.players.length), clockLeft: clockOf(state) };
+      const count = state.players.length;
+      return {
+        state,
+        avatars: avatarsOf(saved.avatars, count),
+        orders: ordersOf(saved.orders, count),
+        clockLeft: clockOf(state),
+      };
     }
   } catch {
     // Falls through to the removal.

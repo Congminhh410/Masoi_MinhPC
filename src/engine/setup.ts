@@ -107,7 +107,7 @@ export function rolesInGame(counts: RoleCounts): RoleId[] {
   return ROLE_IDS.filter((role) => counts[role] > 0 || (role === 'villager' && counts.thief > 0));
 }
 
-function shuffled<T>(items: T[], rng: Rng): T[] {
+export function shuffled<T>(items: T[], rng: Rng): T[] {
   const result = [...items];
   for (let i = result.length - 1; i > 0; i--) {
     const j = Math.floor(rng() * (i + 1));
