@@ -9,7 +9,7 @@ import type { TileMark, TileTag } from './nightTurn';
 
 const text = T.online.night;
 
-/** Free for labels on the right of every tile, as in the styles. */
+/** Free for labels on the right of a tile that has one. */
 const LABEL_ROOM_PX = 50;
 /** From a label to the border (3) and to the name (2). */
 const LABEL_GAP_PX = 5;
@@ -94,11 +94,14 @@ export function NightGrid({ players, markOf, locked, none, onPick, onNone }: Nig
 
 const spoken = ({ heart, text: label }: TileTag) => (heart ? `${text.heart} ${label}` : label);
 
-/** A label that is wider than the free room takes more from the name of its own tile. */
+/** Only a labelled tile gives room from its name, and more of it to a wider label. */
 function fitLabels(grid: HTMLElement): void {
   const tiles = [...grid.querySelectorAll<HTMLElement>('.tile')];
-  const rooms = tiles.map((tile) => Math.max(0, ...[...tile.querySelectorAll<HTMLElement>('.tag')].map((tag) => tag.offsetWidth)) + LABEL_GAP_PX);
-  tiles.forEach((tile, i) => (tile.style.paddingRight = rooms[i]! > LABEL_ROOM_PX ? `${rooms[i]}px` : ''));
+  const rooms = tiles.map((tile) => {
+    const widths = [...tile.querySelectorAll<HTMLElement>('.tag')].map((tag) => tag.offsetWidth);
+    return widths.length > 0 ? Math.max(LABEL_ROOM_PX, ...widths.map((width) => width + LABEL_GAP_PX)) : 0;
+  });
+  tiles.forEach((tile, i) => (tile.style.paddingRight = rooms[i] ? `${rooms[i]}px` : ''));
 }
 
 /** Shortens the own name until the tag behind it is inside the two lines. */

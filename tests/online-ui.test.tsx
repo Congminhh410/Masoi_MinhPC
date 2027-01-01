@@ -2273,6 +2273,20 @@ describe('the labels of the night', () => {
     expect(marks()).toEqual(['P3 red: bottom red độc', 'P5 green: bottom green cứu']);
   });
 
+  it('keep room on the right of a name only while it has a label', async () => {
+    const code = await witchStep([0, 5]);
+    await reopen(4, code);
+    const rooms = () =>
+      [...document.querySelectorAll<HTMLElement>('.ngrid .tile')].filter((tile) => tile.style.paddingRight).map((tile) => `${plainText(tile)} ${tile.style.paddingRight}`);
+    expect(rooms()).toEqual([]);
+    tap(/^① Trăng/);
+    expect(rooms()).toEqual(['P0 50px']);
+    tap(/^① Trăng/);
+    expect(rooms()).toEqual(['P5 50px']);
+    tap(/^① Trăng/);
+    expect(rooms()).toEqual([]);
+  });
+
   /** Every name that a role cannot choose: the seat, the taps, the marked name, the reason on the card, and a legal name. */
   const BARRED: [name: string, () => Promise<string>, seat: number, taps: RegExp[], bad: string, why: string, legal: RegExp][] = [
     ['the Seer herself', () => play(), 2, [/^P2/], 'P2', 'KHÔNG CHỌN ĐƯỢC MÌNH', /^P0/],
