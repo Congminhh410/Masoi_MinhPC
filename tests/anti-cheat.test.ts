@@ -73,6 +73,7 @@ async function started(roles: RoleId[], rules: Partial<HouseRules> = {}): Promis
     continueWithoutHost: false,
     keepAwake: true,
     nightWaitsForAll: true,
+    showNightLabels: true,
   };
   expect(await errorOf(0, { op: 'start', code, settings })).toBeNull();
   await patch(code, (game) => {

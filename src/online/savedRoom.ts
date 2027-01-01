@@ -20,3 +20,42 @@ export function saveRoom(code: string | null): void {
     // Storage may be blocked. Only the return after a reload is lost.
   }
 }
+
+const PICK_KEY = 'ma-soi.pick';
+
+/** One seat in one step of a room. */
+export interface PickPlace {
+  /** Empty in a practice game, where nothing is stored. */
+  code: string;
+  pid: string;
+  step: number;
+}
+
+/** What a player without an action has confirmed: it means nothing, so only this device knows it. */
+export interface IdlePick {
+  color: 'green' | 'red';
+  picks: number[];
+}
+
+/** Null for another place. */
+export function savedIdlePick({ code, pid, step }: PickPlace): IdlePick | null {
+  if (code === '') return null;
+  try {
+    const saved = JSON.parse(storage().getItem(PICK_KEY)!) as Partial<PickPlace & IdlePick> | null;
+    if (saved?.code !== code || saved.pid !== pid || saved.step !== step) return null;
+    const { color, picks } = saved;
+    if ((color !== 'green' && color !== 'red') || !Array.isArray(picks) || !picks.every(Number.isInteger)) return null;
+    return { color, picks };
+  } catch {
+    return null;
+  }
+}
+
+export function saveIdlePick({ code, pid, step }: PickPlace, { color, picks }: IdlePick): void {
+  if (code === '') return;
+  try {
+    storage().setItem(PICK_KEY, JSON.stringify({ code, pid, step, color, picks }));
+  } catch {
+    // Only the label after a reload is lost.
+  }
+}

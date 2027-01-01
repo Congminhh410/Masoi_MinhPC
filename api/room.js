@@ -40140,14 +40140,15 @@ function withLaterRules(rules) {
 	return LATER_RULES.reduce((all, key) => withOption(all, key, defaults[key]), rules);
 }
 function parseSettings(value) {
-	const all = fields(withOption(value, "nightWaitsForAll", false), [
+	const all = fields(withOption(withOption(value, "nightWaitsForAll", false), "showNightLabels", true), [
 		"counts",
 		"rules",
 		"timers",
 		"wolfTie",
 		"continueWithoutHost",
 		"keepAwake",
-		"nightWaitsForAll"
+		"nightWaitsForAll",
+		"showNightLabels"
 	]);
 	const rules = fields(withLaterRules(all.rules), Object.keys(defaultRules()));
 	for (const [key, allowed] of Object.entries(RULES)) oneOf(rules[key], allowed);
@@ -40161,7 +40162,8 @@ function parseSettings(value) {
 		wolfTie: oneOf(all.wolfTie, ["random", "none"]),
 		continueWithoutHost: boolean(all.continueWithoutHost),
 		keepAwake: boolean(all.keepAwake),
-		nightWaitsForAll: boolean(all.nightWaitsForAll)
+		nightWaitsForAll: boolean(all.nightWaitsForAll),
+		showNightLabels: boolean(all.showNightLabels)
 	};
 }
 /** An app of an older version sends no avatar. */
@@ -40322,7 +40324,8 @@ function upgradeSettings(settings, running) {
 	return {
 		...settings,
 		rules: upgradeRules(settings.rules, running),
-		nightWaitsForAll: settings.nightWaitsForAll ?? false
+		nightWaitsForAll: settings.nightWaitsForAll ?? false,
+		showNightLabels: settings.showNightLabels ?? true
 	};
 }
 // server/bots.ts
@@ -40432,7 +40435,8 @@ function defaultSettings() {
 		wolfTie: "random",
 		continueWithoutHost: false,
 		keepAwake: true,
-		nightWaitsForAll: true
+		nightWaitsForAll: true,
+		showNightLabels: true
 	};
 }
 /** null when the name cannot be used. */

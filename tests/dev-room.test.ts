@@ -14,6 +14,7 @@ const SETTINGS: RoomSettings = {
   continueWithoutHost: false,
   keepAwake: true,
   nightWaitsForAll: false,
+  showNightLabels: true,
 };
 
 beforeEach(() => void vi.useFakeTimers());

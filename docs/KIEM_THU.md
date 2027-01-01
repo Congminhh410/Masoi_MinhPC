@@ -69,6 +69,7 @@ Nhóm `every house rule` và `every room setting` trong `tests/role-options.test
 | **Khi Người bệnh trùng Sói con** (mới) | `diseasedCub = block`, `diseasedCub = cubOnly` |
 | Khi phiếu cắn bị hòa | `wolfTie = random`, `wolfTie = none` |
 | Chủ phòng mất mạng quá 60 giây | `continueWithoutHost = true`, `continueWithoutHost = false` |
+| **Hiện nhãn hành động ngoài lá bài** (mới) | `showNightLabels = true`, `showNightLabels = false`; chi tiết: `the labels of the night` (`tests/online-ui.test.tsx`) |
 | Giữ màn hình luôn sáng | `keepAwake = true`, `keepAwake = false`; hoạt động: `screen wake lock` (`tests/online-ui.test.tsx`) |
 | Đêm đợi mọi người chọn xong | `nightWaitsForAll = true`, `nightWaitsForAll = false`; chi tiết: `a night that waits for everybody` (`tests/online-authority.test.ts`) |
 | Bộ vai | `counts: the suggestion for the group, or the own deck` |
@@ -103,6 +104,7 @@ Kết thúc ngay khi phân thắng bại: nhóm `the end of the game` (`tests/en
 | Mọi máy phải cùng một bản app | `the version of the apps` (`tests/online-authority.test.ts`), `does not start while somebody has an old app, and names who` (`tests/online-ui.test.tsx`) |
 | Lá bài ban ngày, đồng bọn của Sói | `the secret card by day` (`tests/online-ui.test.tsx`), `the pack on the card by day` (`tests/online-authority.test.ts`) |
 | Lá bài của Sói: khớp, chưa khớp, đổi ý | `night turns`, `the wolves and their options on the card` (`tests/online-ui.test.tsx`) |
+| Nhãn trên ô tên ban đêm, chọn 2 tên, tên không hợp lệ bị chặn ở nút Xác nhận | `the labels of the night` (`tests/online-ui.test.tsx`); phòng tập: `switches the labels at once, and a step back does not bring them back` (`tests/practice.test.tsx`) |
 
 ## 5. Chống gian lận → test
 
@@ -118,13 +120,14 @@ Kết thúc ngay khi phân thắng bại: nhóm `the end of the game` (`tests/en
 | Phản hồi và lỗi của API không lộ vai | `tests/anti-cheat.test.ts`, nhóm `the answers` |
 | Xin ghế không làm lộ vai, chỉ chủ phòng duyệt được, máy cũ mất quyền | `tests/anti-cheat.test.ts`, nhóm `a request for the seat of somebody else`; `tests/online-authority.test.ts`, nhóm `a seat that comes back on another device` |
 | Lá bài đang úp giống nhau ở mọi vai, cả ban ngày | `tests/online-ui.test.tsx`, nhóm `the secret card by day` và `private turns` |
-| Màn hình ngoài lá bài và thời gian bận của nút không lộ vai | `tests/online-ui.test.tsx`, nhóm `nothing outside the card tells the role` |
+| Khi tắt nhãn: màn hình ngoài lá bài không lộ vai trước khi chạm; thời gian bận của nút như nhau. Khi bật nhãn thì nhãn cho thấy hành động, đây là lựa chọn đã duyệt | `tests/online-ui.test.tsx`, nhóm `nothing outside the card tells the role` |
+| Nhãn và màu chỉ tính trên máy, không gửi lên máy chủ | `refuses a choice that carries a label or a colour` (`tests/anti-cheat.test.ts`), `stores nothing about the labels besides the setting of the room` (`tests/online-authority.test.ts`) |
 
 ## 6. Lỗ hổng tìm thấy và cách vá
 
 | Lỗ hổng | Cách vá |
 |---|---|
-| Chọn tên không hợp lệ (tên mình, người đã che đêm trước, cứu và độc cùng một người) thì hiện câu báo chỉ vài vai mới có | Ngoài lá bài hiện "Đã ghi nhận" như mọi người, máy chủ nhận là "không chọn ai". Lý do chỉ nằm trong lá bài, chọn lại được trước khi hết bước |
+| Chọn tên không hợp lệ (tên mình, người đã che đêm trước, cứu và độc cùng một người) thì hiện câu báo chỉ vài vai mới có | Đã đổi theo yêu cầu: nút **Xác nhận** báo "Lựa chọn không hợp lệ. Hãy chọn lại." và không gửi gì cho đến khi chọn lại. Câu báo giống nhau ở mọi vai, lý do chỉ nằm trong lá bài. Đổi lại, người ngồi cạnh thấy câu này có thể đoán ra vai có giới hạn chọn |
 | Sói bấm Xác nhận khi bầy chưa thống nhất thì bị từ chối, vai khác thì không | Máy chủ luôn ghi nhận. Bước đêm chỉ tự kết thúc khi bầy đã chốt |
 | Tiên tri và Sói gửi nhiều yêu cầu hơn nên nút bận lâu hơn | Nút bận tối thiểu 0,7 giây với mọi vai |
 | Phiếu treo làm mờ và gắn nhãn người yêu của mình | Hiện và bấm như mọi tên, tính là Không vote khi chốt. Lời giải thích nằm trong lá bài |
@@ -145,6 +148,7 @@ Không tìm thấy lỗ hổng trong `database.rules.json` nên file này giữ 
 
 - **Duyệt nhầm người vào ghế**: ai được chủ phòng bấm **Cho vào** sẽ thấy vai của ghế đó. App không biết người xin là ai, nên chủ phòng phải hỏi trước. Người có mã phòng cũng thấy tên các ghế đang mất kết nối.
 - Chủ phòng đổi máy thì chưa xin lại ghế được.
+- **Nhãn hành động ngoài lá bài** (mặc định bật) cho người ngồi cạnh biết vai. Tắt option thì hết nhãn và màu, nhưng số tên đang sáng, câu "Lựa chọn không hợp lệ" và các ô Tiên tri bị khóa sau khi soi vẫn có thể gợi ý vai.
 - **Nút tự đổi về "Xác nhận"**: Sói đã xác nhận mà đồng bọn chuyển sang tên khác thì nút của Sói đó quay về "Xác nhận", không kèm câu báo, rung hay tiếng. Ai nhìn đúng lúc đó vẫn có thể đoán ra Sói. Đây là lựa chọn đã duyệt.
 - **Thời điểm hết bước đêm có thể gợi ý Sói**: khi nhiều người cùng đang đổi lựa chọn, bước kết thúc ngay lúc Sói cuối cùng xác nhận lại, vì lựa chọn cũ của vai khác vẫn được tính còn của Sói thì không. Cùng gốc với dòng trên.
 - **Sói gửi một yêu cầu mỗi lần chạm tên**, Tiên tri gửi thêm một yêu cầu khi xác nhận. Màn hình không cho thấy, nhưng ai theo dõi lưu lượng Wi-Fi có thể nhận ra. Mạng chậm hơn 0,7 giây thì nút của các vai này có thể bận lâu hơn.
@@ -161,18 +165,18 @@ Chuẩn bị: chạy `npm run dev:room -- --host`, mở địa chỉ **Network**
 ### Hướng dẫn Phù thủy
 
 1. Máy A mở bằng `/?role=witch`, tạo phòng, bắt đầu ván. Bộ bài phải có Phù thủy.
-2. Bước Sói: chưa giữ lá bài, đặt A cạnh B. Hai màn phải giống nhau, không có câu hướng dẫn nào.
+2. Bước Sói: chưa giữ lá bài và chưa chạm tên, đặt A cạnh B. Hai màn phải giống nhau (máy Sói có thêm nhãn "sói" ở đồng bọn), không có câu hướng dẫn nào.
 3. Giữ lá bài ở A: có ô "Chờ Sói / Lượt sau". Giữ lá bài ở B: không có ô này.
-4. A và B cùng chạm 1 tên, cùng bấm **Xác nhận**: nút bận như nhau, dòng "Đã ghi nhận…" giống nhau.
+4. A và B cùng chạm 1 tên, cùng bấm **Xác nhận**: nút bận như nhau, dòng "Đã ghi nhận…" giống nhau. Ô tên có nhãn "đã chọn", màu xanh lá hoặc đỏ ngẫu nhiên.
 5. Bước Phù thủy: giữ lá bài ở A, có ô "Sói cắn" và hai ô "① CỨU", "② ĐỘC". Đọc hết được trên màn nhỏ nhất.
-6. Ở A bấm ①, bấm ②, chạm đúng tên nạn nhân, rồi **Xác nhận**. Ngoài lá bài vẫn là "Đã ghi nhận". Giữ lá bài: có dòng đỏ "CỨU VÀ ĐỘC CÙNG 1 NGƯỜI · CHỌN LẠI".
-7. Bấm **Đổi lựa chọn**, chỉ dùng ①, xác nhận. Sang đêm 2 giữ lá bài: ở bước Phù thủy ô ① ghi "Đã dùng".
+6. Ở A bấm ①, bấm ②, chạm đúng tên nạn nhân, rồi **Xác nhận**. Hiện "Lựa chọn không hợp lệ. Hãy chọn lại.", chưa gửi. Giữ lá bài: có dòng đỏ "CỨU VÀ ĐỘC CÙNG 1 NGƯỜI · CHỌN LẠI".
+7. Tắt ②, chỉ dùng ①, xác nhận: ô nạn nhân ghi "đã cứu". Sang đêm 2 giữ lá bài: ở bước Phù thủy ô ① ghi "Đã dùng".
 8. Mở **Menu** > **Luật vai** ở A và B: mục Phù thủy có phần "Bấm thế nào", giống nhau ở hai máy.
 
 ### Option Sói
 
 1. Trong **Luật & giờ**, thẻ **Ma sói**, bật **Sói được cắn Sói**. Bắt đầu ván với A mở bằng `/?role=werewolf`.
-2. Mọi máy chạm **tên của chính mình** rồi bấm **Xác nhận**: đều hiện "Bạn đang chọn tên mình. Bấm lần nữa để xác nhận." và chưa gửi. Bấm lần hai mới "Đã ghi nhận".
+2. Mọi máy (trừ Tiên tri và Thợ săn: tên mình không hợp lệ) chạm **tên của chính mình** rồi bấm **Xác nhận**: đều hiện "Bạn đang chọn tên mình. Bấm lần nữa để xác nhận." và chưa gửi. Bấm lần hai mới "Đã ghi nhận".
 3. Giữ lá bài ở A (Sói): có dòng đỏ "BẠN ĐANG CẮN CHÍNH MÌNH". Máy không phải Sói không có dòng này.
 4. Có 2 người thật cùng là Sói (A, B): A chọn và xác nhận B, B chọn người khác. Chủ phòng bấm **Bỏ qua**: B không chết.
 5. Ván khác: cả A và B (cùng mọi Sói còn sống) đều chọn và xác nhận B: sáng ra B chết. Bầy có Máy thì Máy tự đồng ý hoặc từ chối.

@@ -44,6 +44,7 @@ function settings(patch: Partial<RoomSettings> = {}): RoomSettings {
     continueWithoutHost: false,
     keepAwake: true,
     nightWaitsForAll: false,
+    showNightLabels: true,
     ...patch,
   };
 }

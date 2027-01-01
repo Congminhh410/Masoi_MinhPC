@@ -54,7 +54,8 @@ p { margin: 0; }
 
 button, input, select { font: inherit; color: inherit; }
 button { min-height: 48px; padding: var(--s2) var(--s4); border-radius: var(--radius); border: 1px solid var(--line-strong); background: var(--surface-2); cursor: pointer; touch-action: manipulation; }
-button:hover:not(:disabled) { border-color: var(--accent); }
+/* A touch leaves the hover behind on the last button. */
+@media (hover: hover) { button:hover:not(:disabled) { border-color: var(--accent); } }
 button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible { outline: 3px solid var(--info); outline-offset: 2px; }
 button:disabled { opacity: .45; cursor: not-allowed; }
 button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 700; }
@@ -387,15 +388,57 @@ fieldset.live { display: contents; border: 0; margin: 0; padding: 0; min-width: 
 .wf-mark.sure { border: 0; background: var(--ok); color: #04231a; }
 .wf-mark .ic { width: 13px; height: 13px; stroke-width: 3; }
 
-/* Below the night card. Lit buttons are quiet and grey: hard to read from the next seat. */
-.nightpick button[aria-pressed="true"] { border-color: var(--muted); box-shadow: inset 0 0 0 1px var(--muted); background: var(--surface-2); }
+/* The target on the night card is a quarter smaller than by day, and in the middle with what follows it. */
+.ncwrap .kf-hero { flex: 0 0 auto; margin-top: auto; gap: 3px; padding: 3px 6px; }
+.ncwrap .kf-hero small { font-size: 11px; }
+.ncwrap .kf-hero b { font-size: 24px; gap: 6px; }
+.ncwrap .kf-hero .ava { --size: 30px; }
+.ncwrap .kf-hero strong { font-size: 18px; gap: 6px; }
+.ncwrap .kf-hero b .ic, .ncwrap .kf-hero strong .ic { width: 22px; height: 22px; }
+.ncwrap .wf-target { flex: 0 0 auto; margin-top: auto; min-height: 54px; gap: 1px; padding: 3px; }
+.ncwrap .wf-target > small, .ncwrap .wf-target > strong { font-size: 11px; }
+.ncwrap .wf-prey .ava { --size: 27px; }
+.ncwrap .wf-prey b { font-size: 18px; }
+.ncwrap .split .wf-prey .ava { --size: 20px; }
+.ncwrap .split .wf-prey b { font-size: 15px; }
+.ncwrap .wf-ask { font-size: 17px; }
+.ncwrap .kf .fit > span::after { content: ""; margin-bottom: auto; }
+
+/* Below the night card. Lit symbols are quiet and grey: hard to read from the next seat. */
+.nightpick.footrow button[aria-pressed="true"] { border-color: var(--muted); box-shadow: inset 0 0 0 1px var(--muted); background: var(--surface-2); }
 .nightpick .dots { letter-spacing: 2px; }
+/* The names of a night step. The border and the height are fixed, so nothing moves when a label comes or goes. */
+.ngrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: 56px; gap: 8px; }
+/* The right 50px belong to the labels. A wider label raises it for its own tile only, see NightGrid. */
+.ngrid button.tile { position: relative; min-width: 0; min-height: 0; height: 56px; padding: 0 50px 0 6px; display: flex; align-items: center; gap: 6px; border: 2px solid var(--line-strong); border-radius: 8px; background: var(--surface-2); box-shadow: none; text-align: left; font-size: 14px; line-height: 1.2; overflow-wrap: anywhere; }
+.ngrid button.tile.none { padding: 0 6px; justify-content: center; text-align: center; }
+/* Alone in the last row. */
+.ngrid button.tile.none:nth-child(odd) { grid-column: 1 / -1; }
+@media (hover: hover) { .ngrid button.tile:not([aria-disabled="true"], [aria-pressed="true"]):hover:not(:disabled) { border-color: rgba(255, 255, 255, .42); } }
+.ngrid button.tile.sel-green { border-color: #22c55e; }
+.ngrid button.tile.sel-red { border-color: #ef4444; }
+.ngrid button.tile.sel-plain { border-color: #a9b3c7; }
+/* Locked after confirming, but fully readable. */
+.ngrid button.tile[aria-disabled="true"] { cursor: default; }
+.ngrid .ava { --size: 28px; }
+.ngrid .who { min-width: 0; }
+.ngrid .nm { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.ngrid .you { font-size: 10px; line-height: 1; padding: 0 4px; vertical-align: baseline; }
+.ngrid .sub { display: block; font-size: 12px; color: var(--muted); }
+/* Fully inside the border: two corners on the right. */
+.ngrid .tag { position: absolute; right: 3px; display: inline-flex; align-items: center; gap: 2px; height: 16px; padding: 0 5px; border-radius: 5px; font-size: 11px; line-height: 16px; white-space: nowrap; pointer-events: none; }
+.ngrid .tag.tr { top: 3px; }
+.ngrid .tag.br { bottom: 3px; }
+.ngrid .tag.green { background: #16402a; color: #86efac; }
+.ngrid .tag.red { background: #4a1d24; color: #fca5a5; }
+.ngrid .tag .ic { width: 11px; height: 11px; fill: currentColor; vertical-align: 0; }
 .sent { display: flex; align-items: center; gap: var(--s2); font-size: 13px; line-height: 1.3; }
 .sent > p { flex: 1; }
 .sent > button { flex-shrink: 0; }
 /* Above the footer, so that nothing moves. */
 .toast { position: absolute; left: var(--s3); right: var(--s3); bottom: calc(100% + var(--s2)); z-index: 5; padding: var(--s3) var(--s4); border-radius: var(--radius); background: var(--surface-2); border: 1px solid var(--line-strong); box-shadow: 0 8px 24px rgba(0, 0, 0, .6); font-size: 14px; pointer-events: none; }
-.toast:empty { visibility: hidden; }
+/* The held card tells the reason, so the message must not cover it. */
+.toast:empty, body:has(.ncwrap .hold.open) .toast { visibility: hidden; }
 
 /* The viewer, right after the own name. */
 .you { display: inline-block; font-size: 11px; font-weight: 700; line-height: 1.5; padding: 0 7px; border-radius: 99px; border: 1px solid var(--info); color: var(--info); white-space: nowrap; }

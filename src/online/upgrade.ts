@@ -13,6 +13,7 @@ export function upgradeSettings(settings: RoomSettings, running: boolean): RoomS
     ...settings,
     rules: upgradeRules(settings.rules, running),
     nightWaitsForAll: settings.nightWaitsForAll ?? false,
+    showNightLabels: settings.showNightLabels ?? true,
   };
 }
 

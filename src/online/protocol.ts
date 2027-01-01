@@ -45,6 +45,8 @@ export interface RoomSettings {
   keepAwake: boolean;
   /** Night steps have no deadline and end by themselves once every living player has confirmed. */
   nightWaitsForAll: boolean;
+  /** At night the own phone marks the tapped names with what the player does, and a wolf sees its mates. */
+  showNightLabels: boolean;
 }
 
 /** Name of the n-th player that the server plays. */

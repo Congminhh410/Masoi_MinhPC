@@ -2,19 +2,39 @@ import { useEffect, useRef, useState } from 'react';
 import type { NightChoice, NightTask, PlayerId } from '../../engine';
 import type { RoomClient } from '../../online/client';
 import type { RoomView, SeatAction } from '../../online/protocol';
+import { saveIdlePick, savedIdlePick } from '../../online/savedRoom';
+import type { IdlePick } from '../../online/savedRoom';
 import { isWaitingNight } from '../../online/useRoom';
 import { Nightfall } from '../Nightfall';
-import { Heading, PlayerGrid, ScrollList } from '../components';
+import { Heading, ScrollList } from '../components';
 import { T, privateErrorText } from '../text';
 import { Choices, useRequest } from './Frame';
 import { HostControls, useCanContinue, useHostAway } from './HostControls';
 import { NightCard } from './NightCard';
+import { NightGrid } from './NightGrid';
 import { GameFrame, StepBar, Waiting, gameOf, isPaused, isPractice } from './OnlineGame';
 import type { GameProps } from './OnlineGame';
 import { TurnFooter } from './TurnCover';
 import { PACK_ICONS } from './WolfFace';
 import { Icon } from '../icons';
-import { NO_TAPS, drawChoice, packState, readPack, readTurn, tapCard, tapMoon, tapName, tapNone, tapStar } from './nightTurn';
+import {
+  drawChoice,
+  maxPicks,
+  moonSteps,
+  nightMarks,
+  packState,
+  pickMode,
+  readPack,
+  readTurn,
+  shownPicks,
+  takesNames,
+  tapCard,
+  tapMoon,
+  tapName,
+  tapNone,
+  tapStar,
+  tapsOf,
+} from './nightTurn';
 import type { PackState, Taps, TurnReading } from './nightTurn';
 
 const text = T.online.night;
@@ -101,6 +121,21 @@ function practicePack({ room, seat }: GameProps, task: NightTask, { choice }: Tu
   return packState(readPack(seat.packVotes ?? [], mates, seat.seat!, mine, task.limit), mine);
 }
 
+/**
+ * For a player without an action: the colour, drawn once per step, and the names that were confirmed. They mean
+ * nothing, so they stay on this phone. Returns the names of before a reload, and `keep` for the confirmed ones.
+ */
+function useIdlePick({ code, step }: RoomView, pid: string, isIdle: boolean) {
+  const [{ color, picks }] = useState<IdlePick>(
+    () => savedIdlePick({ code, pid, step }) ?? { color: Math.random() < 0.5 ? 'red' : 'green', picks: [] },
+  );
+  const [kept, setKept] = useState(picks);
+  useEffect(() => {
+    if (isIdle) saveIdlePick({ code, pid, step }, { color, picks: kept });
+  }, [isIdle, code, pid, step, color, kept]);
+  return { color, kept, keep: setKept };
+}
+
 function Turn(props: GameProps & { task: NightTask }) {
   const { client, room, seat, now, check, task } = props;
   const game = gameOf(room);
@@ -131,20 +166,24 @@ function Turn(props: GameProps & { task: NightTask }) {
     setConfirmed(false);
     setPackChanged(wasStored.current && !ownChange.current);
   }, [isStored]);
-  // Null after a reload: lighting the stored names would tell a neighbour which taps count.
+  // Null until the first tap, also after a reload.
   const [touched, setTouched] = useState<Taps | null>(null);
-  const [inspected, setInspected] = useState(false);
-  const taps = touched ?? NO_TAPS;
-  // The same for every role, so that it tells nothing about a wolf that bites itself.
-  const [askedOwnName, setAskedOwnName] = useState(false);
-  const hasOwnName = game.rules.wolfBiteWolf && taps.picks.includes(seat.seat!);
+  /** An accepted check. The answer of the server may still be on its way. */
+  const [inspected, setInspected] = useState<PlayerId | null>(null);
+  const seen = task.kind === 'seer' ? (task.inspected?.id ?? inspected) : null;
   const own = seat.packVotes?.find(({ by }) => by === seat.seat);
   const picked: NightChoice | undefined = own && { kind: 'wolf', targets: own.targets };
+  const isIdle = pickMode(task) === 'idle';
+  const idle = useIdlePick(room, seat.pid, isIdle);
+  const taps = touched ?? tapsOf(task, stored ?? picked, idle.kept);
   const reading = readTurn(task, touched, stored ?? picked);
+  // The words are the same for every role.
+  const [toast, setToast] = useState<'ownName' | 'invalid' | null>(null);
+  const hasOwnName = game.rules.wolfBiteWolf && shownPicks(task, taps).includes(seat.seat!);
 
   const change = (next: Taps) => {
     setTouched(next);
-    setAskedOwnName(false);
+    setToast(null);
     ownChange.current = true;
     if (task.kind !== 'wolf' || task.limit === 0) return;
     const { choice } = readTurn(task, next);
@@ -153,38 +192,47 @@ function Turn(props: GameProps & { task: NightTask }) {
   const isConfirming = useRef(false);
   const confirm = async () => {
     if (isConfirming.current) return;
-    if (hasOwnName && !askedOwnName) {
-      setAskedOwnName(true);
+    if (reading.problem) {
+      setToast('invalid');
+      return;
+    }
+    if (hasOwnName && toast !== 'ownName') {
+      setToast('ownName');
       return;
     }
     isConfirming.current = true;
     setBusy(true);
     const least = isPractice(room) ? 0 : MIN_BUSY_MS;
-    const [isDone] = await Promise.all([sendTurn(), least > 0 && new Promise((resolve) => setTimeout(resolve, least))]);
+    const choice = reading.choice ?? drawChoice(task, Math.random);
+    const [isDone] = await Promise.all([sendTurn(choice), least > 0 && new Promise((resolve) => setTimeout(resolve, least))]);
     isConfirming.current = false;
     setBusy(false);
-    setAskedOwnName(false);
+    setToast(null);
     if (!isDone()) return;
+    // The app may have drawn the pair.
+    if (choice.kind === 'cupid') setTouched({ ...taps, none: false, picks: [...choice.pair] });
+    if (isIdle) idle.keep(taps.picks);
     ownChange.current = false;
     setChanging(false);
     setConfirmed(true);
   };
   /** The answer tells whether the choice still stands: a mate may change the pick in the meantime. */
-  const sendTurn = async (): Promise<() => boolean> => {
+  const sendTurn = async (choice: NightChoice): Promise<() => boolean> => {
     if (task.kind === 'wolf') await pack.settle();
-    if (reading.inspect !== null && !inspected) {
+    if (reading.inspect !== null && seen === null) {
       if (!(await act({ type: 'inspect', target: reading.inspect }))) return () => false;
-      setInspected(true);
+      setInspected(reading.inspect);
     }
     const before = revoked.current;
-    const ok = await act({ type: 'night', choice: reading.choice ?? drawChoice(task, Math.random) });
+    const ok = await act({ type: 'night', choice });
     return () => ok && revoked.current === before;
   };
 
   const paused = isPaused(room);
   const isLocked = confirmed || busy;
   const packIs = practicePack(props, task, reading);
-  // Below the card nothing may depend on the role or the task: a neighbour can see it. Nobody can in a practice game.
+  const turn = { task, taps, confirmed, seen, idleColor: idle.color, labels: room.settings.showNightLabels };
+  // Below the card only the names may depend on the role or the task: a neighbour can see it. Nobody can in a practice game.
   return (
     <GameFrame
       game={props}
@@ -195,12 +243,13 @@ function Turn(props: GameProps & { task: NightTask }) {
           busy={busy}
           confirmed={confirmed}
           changing={changing}
-          locked={packIs !== null && packIs !== 'ok'}
+          // An invalid name keeps the button lit, so that a press tells about it.
+          locked={packIs !== null && packIs !== 'ok' && !reading.problem}
           status={<SentText {...props} />}
           notice={
             <>
               <div className="toast" role="status">
-                {askedOwnName && text.ownName}
+                {toast && text[toast]}
               </div>
               {notice}
               {packIs && (
@@ -237,7 +286,7 @@ function Turn(props: GameProps & { task: NightTask }) {
       <Choices paused={paused}>
         {kind === 'witch' && (
           <div className="nightpick footrow">
-            <button type="button" aria-pressed={taps.moon > 0} disabled={isLocked} onClick={() => change(tapMoon(taps, both, cub))}>
+            <button type="button" aria-pressed={taps.moon > 0} disabled={isLocked} onClick={() => change(tapMoon(taps, both, moonSteps(task, cub)))}>
               {text.moon} <Icon name="moon" />
               {taps.moon > 0 && <span className="dots"> {'•'.repeat(taps.moon)}</span>}
             </button>
@@ -262,25 +311,14 @@ function Turn(props: GameProps & { task: NightTask }) {
           </div>
         ) : (
           <ScrollList className="nightpick">
-            <PlayerGrid
+            <NightGrid
               players={game.players}
-              picked={taps.picks}
-              onPick={(id) => change(tapName(taps, id, kind === 'witch' ? 1 : 2))}
-              isDisabled={(id) => isLocked || !game.players[id]!.alive}
-              tag={(id) => (game.players[id]!.alive ? '' : T.online.game.out)}
-            >
-              {!(kind === 'main' && game.rules.wolfMustBite) && (
-                <button
-                  type="button"
-                  className="last"
-                  aria-pressed={taps.none}
-                  disabled={isLocked}
-                  onClick={() => change(tapNone(taps))}
-                >
-                  {text.none}
-                </button>
-              )}
-            </PlayerGrid>
+              markOf={(id) => nightMarks(turn, id)}
+              locked={isLocked || seen !== null}
+              none={kind === 'main' && game.rules.wolfMustBite ? null : taps.none}
+              onPick={(id) => (takesNames(task, taps) ? change(tapName(taps, id, maxPicks(task))) : setToast(null))}
+              onNone={() => change(tapNone(taps))}
+            />
           </ScrollList>
         )}
       </Choices>

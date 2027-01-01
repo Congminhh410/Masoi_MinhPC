@@ -1083,6 +1083,7 @@ export const T = {
       continueWithoutHost: 'Chủ phòng mất mạng quá 60 giây: ai cũng bấm tiếp được',
       keepAwake: 'Giữ màn hình luôn sáng',
       nightWaitsForAll: 'Đêm đợi mọi người chọn xong',
+      showNightLabels: 'Hiện nhãn hành động ngoài lá bài',
       waitsHint: 'Lời cuối, thảo luận và bỏ phiếu vẫn tính giờ. Có người không chọn thì chủ phòng bấm "Bỏ qua".',
       fullTime: 'Đêm không tự chuyển bước. Mọi người Xác nhận xong, chủ phòng mới có nút "Tiếp tục" (sau ít nhất 10–15 giây).',
       waitsTime: 'Đêm không đếm ngược. Đủ người chọn xong (sau ít nhất 10–15 giây) thì tự sang bước sau.',
@@ -1098,6 +1099,7 @@ export const T = {
       withMustBite: 'Sói phải cắn 1 người.',
       withCubOnly: 'Người bệnh trùng Sói con: Sói vẫn cắn được 1 người.',
       withWait: 'Đêm không đếm ngược, đợi mọi người chọn xong.',
+      withoutLabels: 'Ban đêm không hiện nhãn hành động ngoài lá bài.',
     },
 
     game: {
@@ -1174,6 +1176,23 @@ export const T = {
       none: 'Không chọn ai',
       /** For every role, when a wolf may bite itself. */
       ownName: 'Bạn đang chọn tên mình. Bấm lần nữa để xác nhận.',
+      /** For every role, whatever makes the choice invalid. */
+      invalid: 'Lựa chọn không hợp lệ. Hãy chọn lại.',
+      /** The labels on the names: while picking, then once confirmed. */
+      labels: {
+        wolf: ['cắn', 'đã cắn'],
+        seer: ['soi', 'đã soi'],
+        guard: ['che', 'đã che'],
+        hunter: ['bắn', 'đã bắn'],
+        heal: ['cứu', 'đã cứu'],
+        poison: ['độc', 'đã độc'],
+        idle: ['chọn', 'đã chọn'],
+      } as const,
+      coupled: 'đã ghép',
+      mate: 'sói',
+      notAllowed: 'không hợp lệ',
+      /** Spoken for the heart. */
+      heart: 'tim',
       spare: (index: number) => `Lá ${index + 1}`,
       dead: 'Bạn đã chết.',
       deadHint: 'Giữ im lặng và chờ trời sáng.',
@@ -1201,10 +1220,12 @@ export const T = {
       ignored: (names: string) => `${names}: không tính`,
       /** While the player changes a confirmed choice. */
       oldChoice: { kept: 'Chưa xác nhận: cũ vẫn tính', lost: 'Cũ không còn tính' },
-      /** Why the choice is "nobody". Only here: outside it looks accepted, like every other. */
+      /** Why the choice cannot be confirmed. Only here: outside the reason is not told. */
       problems: {
         self: 'KHÔNG CHỌN ĐƯỢC MÌNH · CHỌN LẠI',
         repeat: 'ĐÊM TRƯỚC ĐÃ CHE · CHỌN LẠI',
+        wolf: 'KHÔNG CẮN ĐƯỢC SÓI · CHỌN LẠI',
+        poisonSelf: 'KHÔNG ĐỘC ĐƯỢC MÌNH · CHỌN LẠI',
         samePlayer: 'CỨU VÀ ĐỘC CÙNG 1 NGƯỜI · CHỌN LẠI',
       },
       counts: 'Đang tính',
@@ -1221,6 +1242,7 @@ export const T = {
       seerPick: 'Soi',
       seerConfirm: 'Xác nhận để xem',
       seerNone: 'Chưa soi ai',
+      seerLocked: 'Không đổi được',
 
       guard: 'Che ai?',
       guardPick: 'Che',
@@ -1254,7 +1276,7 @@ export const T = {
       moonIdle: 'TRĂNG KHÔNG CỨU AI',
       starIdle: 'SAO KHÔNG TÍNH',
       onePotion: '1 bình/đêm',
-      noPotion: 'Không dùng: chạm 1 tên',
+      noPotion: 'Không dùng: bấm Xác nhận',
       secondVictim: '① lần nữa: người thứ 2',
       noSelfHeal: 'Không được tự cứu',
 

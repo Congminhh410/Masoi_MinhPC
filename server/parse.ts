@@ -141,8 +141,8 @@ function withLaterRules(rules: unknown): unknown {
 }
 
 function parseSettings(value: unknown): RoomSettings {
-  const keys = ['counts', 'rules', 'timers', 'wolfTie', 'continueWithoutHost', 'keepAwake', 'nightWaitsForAll'];
-  const all = fields(withOption(value, 'nightWaitsForAll', false), keys);
+  const keys = ['counts', 'rules', 'timers', 'wolfTie', 'continueWithoutHost', 'keepAwake', 'nightWaitsForAll', 'showNightLabels'];
+  const all = fields(withOption(withOption(value, 'nightWaitsForAll', false), 'showNightLabels', true), keys);
   const rules = fields(withLaterRules(all.rules), Object.keys(defaultRules()));
   for (const [key, allowed] of Object.entries(RULES)) oneOf<unknown>(rules[key], allowed);
   const timers = fields(all.timers, Object.keys(defaultTimers()));
@@ -159,6 +159,7 @@ function parseSettings(value: unknown): RoomSettings {
     continueWithoutHost: boolean(all.continueWithoutHost),
     keepAwake: boolean(all.keepAwake),
     nightWaitsForAll: boolean(all.nightWaitsForAll),
+    showNightLabels: boolean(all.showNightLabels),
   };
 }
 

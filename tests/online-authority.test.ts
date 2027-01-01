@@ -46,6 +46,7 @@ function settings(patch: Partial<RoomSettings> = {}): RoomSettings {
     continueWithoutHost: false,
     keepAwake: true,
     nightWaitsForAll: false,
+    showNightLabels: true,
     ...patch,
   };
 }
@@ -346,6 +347,8 @@ describe('request format', () => {
       { op: 'bots', code: 'ABCD', count: 1.5 },
       withSettings({ nightWaitsForAll: 'yes' }),
       withSettings({ nightWaitsForAll: undefined }),
+      withSettings({ showNightLabels: 'yes' }),
+      withSettings({ showNightLabels: null }),
       act_({ type: 'continue', from: 'dawn' }),
       act_({ type: 'decide', target: 1 }),
       act_({ type: 'reopen' }),
@@ -423,6 +426,22 @@ describe('request format', () => {
     expect(parseRequest(body(missing))).toBeNull();
   });
 
+  it('accepts settings without the night labels from an app that does not know the option yet: they are on', () => {
+    const { showNightLabels: _labels, ...old } = settings();
+    const body = (all: object) => ({ op: 'settings', code: 'ABCD', settings: all });
+    expect(parseRequest(body(old))).toEqual(body(settings({ showNightLabels: true })));
+    const off = body(settings({ showNightLabels: false }));
+    expect(parseRequest(off)).toEqual(off);
+  });
+
+  it('refuses a choice that carries a label or a colour', () => {
+    const body = (choice: object) => ({ op: 'act', code: 'ABCD', step: 1, action: { type: 'night', choice } });
+    for (const choice of [{ kind: 'idle' }, { kind: 'guard', target: 1 }, { kind: 'wolf', targets: [1] }]) {
+      expect(parseRequest(body(choice))).toEqual(body(choice));
+      for (const extra of [{ label: 'đã chọn' }, { color: 'red' }, { picks: [1] }]) expect(parseRequest(body({ ...choice, ...extra }))).toBeNull();
+    }
+  });
+
   it('reports a malformed body without touching the room', async () => {
     const code = await lobby(4);
     const { writes } = store;
@@ -432,6 +451,22 @@ describe('request format', () => {
 });
 
 describe('who may do what, and when', () => {
+  it('stores nothing about the labels besides the setting of the room', async () => {
+    const code = await started(VILLAGE, { showNightLabels: true });
+    for (const { id } of viewOf(code).game!.players) {
+      const { view } = seatOf(code, id);
+      const { task } = view as Extract<SeatState['view'], { kind: 'night' }>;
+      if (task.kind === 'wolf') await act(code, id, { type: 'wolfPick', targets: [1] });
+      const choices: Record<string, NightChoice> = { wolf: { kind: 'wolf', targets: [1] }, seer: { kind: 'seer' }, guard: { kind: 'guard', target: 1 } };
+      expect(await choose(code, id, choices[task.kind] ?? { kind: 'idle' })).toBeNull();
+      expectNoLeak(code);
+    }
+    const { server, public: shared, secrets } = store.node(code)!;
+    const keys = new Set<string>();
+    for (const node of [server, shared, ...Object.values(secrets)]) JSON.parse(node, (key, value: unknown) => (keys.add(key), value));
+    expect([...keys].filter((key) => /label|colou?r|mark/i.test(key))).toEqual(['showNightLabels']);
+  });
+
   it('rejects outsiders, wrong roles, wrong phases and old steps', async () => {
     const code = await started(VILLAGE);
     const { step } = viewOf(code);
@@ -2104,6 +2139,7 @@ describe('data stored by an older version', () => {
       delete old.advanceFrom;
       delete (room.settings.rules as { mayor?: boolean }).mayor;
       delete (room.settings as Partial<RoomSettings>).nightWaitsForAll;
+      delete (room.settings as Partial<RoomSettings>).showNightLabels;
       for (const player of room.players) delete (player as { bot?: boolean }).bot;
       if (game) delete (game.config.rules as { mayor?: boolean }).mayor;
     });
@@ -2118,7 +2154,7 @@ describe('data stored by an older version', () => {
     expect(seatOf(code, 0).control).toEqual({ from: stepStartedAt + 15_000, sent: true });
     clock = stepStartedAt + 15_000;
     expect(await skip(code)).toBeNull();
-    expect(viewOf(code)).toMatchObject({ step: step + 1, settings: { rules: { mayor: true } }, game: { rules: { mayor: true } } });
+    expect(viewOf(code)).toMatchObject({ step: step + 1, settings: { rules: { mayor: true }, showNightLabels: true }, game: { rules: { mayor: true } } });
     await sleep(code);
     expect(await next(code)).toBeNull();
     expect(viewOf(code).game!.phase).toBe('election');
@@ -2155,6 +2191,7 @@ describe('data stored by an older version', () => {
     drop(old.settings.rules, LATER);
     delete (old.settings.rules as { mayor?: boolean }).mayor;
     delete (old.settings as Partial<RoomSettings>).nightWaitsForAll;
+    delete (old.settings as Partial<RoomSettings>).showNightLabels;
     for (const player of old.players) drop(player, ['bot', 'version']);
     drop(old, ['lastGame']);
     expect(upgradeRoomView(old)).toEqual(now);

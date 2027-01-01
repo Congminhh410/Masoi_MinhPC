@@ -132,11 +132,17 @@ type Picker = { kind: 'steps' } | { kind: 'accused'; target: Step } | { kind: 's
 /** The screens of a room, without its clock and its connection. */
 function PracticeGame({ table, onAgain, onSetup, onExit }: PracticeGameProps) {
   const room = useSyncExternalStore(table.subscribe, table.room);
+  const { labels } = useSyncExternalStore(table.subscribe, table.options);
   const [isOpen, setIsOpen] = useState(false);
   const [isGod, setIsGod] = useState(false);
   const [picker, setPicker] = useState<Picker | null>(null);
   // The screens compare these by identity.
-  const view = useMemo(() => ({ room: roomView(room), seat: seatView(room, USER), check: ownCheck(room.game!) }), [room]);
+  const view = useMemo(() => {
+    const shown = roomView(room);
+    // From the options, not from the room: a step back must not bring an old value.
+    const settings = { ...shown.settings, showNightLabels: labels };
+    return { room: { ...shown, settings }, seat: seatView(room, USER), check: ownCheck(room.game!) };
+  }, [room, labels]);
   const now = useCallback(() => practiceNow(table.room()), [table]);
   // The bar outlives the steps, so it guards itself: a double tap must not skip the step that has just begun,
   // or name somebody in the sheet that has just opened.

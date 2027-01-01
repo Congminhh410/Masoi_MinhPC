@@ -1,20 +1,48 @@
 import { nobodyVotes, rankWolfVotes } from '../../engine';
 import type { NightChoice, NightTask, PlayerId, Rng } from '../../engine';
 import type { SeatState } from '../../online/protocol';
+import type { IdlePick } from '../../online/savedRoom';
+import { T } from '../text';
 
-/** What was tapped below the card. Must not depend on the role: a neighbour can see it. */
+const text = T.online.night;
+
+/** What was tapped below the card. */
 export interface Taps {
   /** Lit names, the newest last. */
   picks: PlayerId[];
   /** The cell "nobody", for every role. A name switches it off, and it clears the names. */
   none: boolean;
-  /** On and off. With the Wolf Cub in the deck: first victim, second victim, off. */
+  /** Off, first victim, second victim: see `tapMoon`. */
   moon: 0 | 1 | 2;
   star: boolean;
   card: 0 | 1 | null;
 }
 
 export const NO_TAPS: Taps = { picks: [], none: false, moon: 0, star: false, card: null };
+
+/** `idle`: nothing that this player picks has an effect now. */
+export function pickMode(task: NightTask): 'act' | 'idle' {
+  switch (task.kind) {
+    case 'idle':
+      return 'idle';
+    case 'wolf':
+      return task.limit === 0 ? 'idle' : 'act';
+    case 'witch':
+      return task.healLeft || task.poisonLeft ? 'act' : 'idle';
+    default:
+      return 'act';
+  }
+}
+
+/** How many names may be lit. */
+export const maxPicks = (task: NightTask): 1 | 2 => (task.kind === 'cupid' || (task.kind === 'wolf' && task.limit === 2) ? 2 : 1);
+
+/** A Witch with a potion picks names for the poison only, so they need the star. */
+export const takesNames = (task: NightTask, { star }: Taps): boolean =>
+  task.kind !== 'witch' || pickMode(task) === 'idle' || (star && task.poisonLeft);
+
+/** The names that are lit. */
+export const shownPicks = (task: NightTask, taps: Taps): PlayerId[] => (takesNames(task, taps) ? taps.picks : []);
 
 /** Above `max` the oldest name goes out. */
 export function tapName(taps: Taps, id: PlayerId, max: number): Taps {
@@ -31,12 +59,18 @@ export function tapNone(taps: Taps): Taps {
 }
 
 /**
- * `both`: the room allows two potions in one night. Otherwise one symbol switches the other off, for every role.
- * `cub`: the deck has the Wolf Cub. The number of steps comes from the public deck only, the same for every seat.
+ * `both`: the room allows two potions in one night. Otherwise one symbol switches the other off.
+ * `steps`: how many victims the moon goes through before it is off.
  */
-export function tapMoon(taps: Taps, both: boolean, cub: boolean): Taps {
-  const moon = ((taps.moon + 1) % (cub ? 3 : 2)) as Taps['moon'];
+export function tapMoon(taps: Taps, both: boolean, steps: number): Taps {
+  const moon = ((taps.moon + 1) % (steps + 1)) as Taps['moon'];
   return { ...taps, moon, star: taps.star && (both || moon === 0) };
+}
+
+/** For the Witch the victims she can heal, for the others what the deck allows. */
+export function moonSteps(task: NightTask, hasCub: boolean): number {
+  if (task.kind === 'witch') return Math.max(1, task.healable.length);
+  return hasCub ? 2 : 1;
 }
 
 export function tapStar(taps: Taps, both: boolean): Taps {
@@ -49,23 +83,23 @@ export function tapCard(taps: Taps, card: 0 | 1): Taps {
 }
 
 export interface TurnReading {
-  /** Null while something the rules require is missing, or a wolf has not picked: see `drawChoice`. */
+  /** The legal part. Null while something the rules require is missing, or a wolf has not picked: see `drawChoice`. */
   choice: NightChoice | null;
   /** Whom the Seer checks on confirming. */
   inspect: PlayerId | null;
   /** Lit names that the role cannot choose. */
   ignored: PlayerId[];
-  /** Why the choice is "nobody" in spite of the taps. For the held card only. */
-  problem: 'self' | 'repeat' | 'samePlayer' | null;
+  /** Why this cannot be confirmed. The reason is for the held card only. */
+  problem: 'self' | 'repeat' | 'wolf' | 'poisonSelf' | 'samePlayer' | null;
 }
 
-/** The legal part of the taps. `taps` is null until the first tap: then a choice the server has still stands. */
+/** `taps` is null until the first tap: then a choice the server has still stands. */
 export function readTurn(task: NightTask, taps: Taps | null, stored?: NightChoice): TurnReading {
-  const { picks } = taps ?? NO_TAPS;
-  const targets = 'targets' in task ? task.targets : picks;
-  const valid = picks.filter((id) => targets.includes(id));
-  let problem: TurnReading['problem'] = refusedPick(task, picks);
-  let choice = taps === null && stored ? stored : draft(task, taps ?? NO_TAPS, problem ? [] : valid);
+  const picks = shownPicks(task, taps ?? NO_TAPS);
+  const ignored = picks.filter((id) => isRefused(task, id));
+  const valid = picks.filter((id) => !ignored.includes(id));
+  let problem = refusedPick(task, ignored);
+  let choice = taps === null && stored ? stored : draft(task, taps ?? NO_TAPS, valid);
   if (taps && choice?.kind === 'witch' && choice.heal !== null && choice.heal === choice.poison) {
     problem = 'samePlayer';
     choice = { kind: 'witch', heal: null, poison: null };
@@ -73,17 +107,110 @@ export function readTurn(task: NightTask, taps: Taps | null, stored?: NightChoic
   return {
     choice,
     inspect: task.kind === 'seer' && !task.inspected && !problem ? (valid.at(-1) ?? null) : null,
-    ignored: picks.filter((id) => !targets.includes(id)),
+    ignored,
     problem,
   };
 }
 
-/** The newest name decides: one that is not allowed means nobody, not an older name that is still lit. */
-function refusedPick(task: NightTask, picks: PlayerId[]): 'self' | 'repeat' | null {
-  if (task.kind !== 'seer' && task.kind !== 'guard' && task.kind !== 'hunter') return null;
-  const newest = picks.at(-1);
-  if (newest === undefined || task.targets.includes(newest) || (task.kind === 'seer' && task.inspected)) return null;
-  return task.kind === 'guard' && newest === task.lastGuarded ? 'repeat' : 'self';
+/** A name that the role cannot choose now. */
+function isRefused(task: NightTask, id: PlayerId): boolean {
+  if (pickMode(task) === 'idle' || (task.kind === 'seer' && task.inspected)) return false;
+  return 'targets' in task && !task.targets.includes(id);
+}
+
+function refusedPick(task: NightTask, [id]: PlayerId[]): TurnReading['problem'] {
+  if (id === undefined) return null;
+  if (task.kind === 'wolf') return 'wolf';
+  if (task.kind === 'witch') return 'poisonSelf';
+  return task.kind === 'guard' && id === task.lastGuarded ? 'repeat' : 'self';
+}
+
+/** The taps behind a choice that the server has, so that the next tap goes on from there. `saved`: for a player without an action. */
+export function tapsOf(task: NightTask, stored: NightChoice | undefined, saved: PlayerId[]): Taps {
+  const lit = (...ids: (PlayerId | null)[]): Taps => ({ ...NO_TAPS, picks: ids.filter((id) => id !== null) });
+  if (pickMode(task) === 'idle') return lit(...saved);
+  if (task.kind === 'seer') return lit(task.inspected?.id ?? null);
+  switch (stored?.kind) {
+    case 'cupid':
+      return lit(...stored.pair);
+    case 'guard':
+    case 'hunter':
+      return lit(stored.target);
+    case 'wolf':
+      return { ...lit(...stored.targets), none: stored.targets.length === 0 };
+    case 'witch': {
+      const victim = task.kind === 'witch' && stored.heal !== null ? task.healable.indexOf(stored.heal) : -1;
+      return { ...lit(stored.poison), moon: (victim + 1) as Taps['moon'], star: stored.poison !== null };
+    }
+    default:
+      return NO_TAPS;
+  }
+}
+
+export interface TileTag {
+  corner: 'top' | 'bottom';
+  color: 'green' | 'red';
+  text: string;
+  /** With a heart before the text. */
+  heart?: boolean;
+}
+
+/** How a name looks: the border (null: not lit) and the labels. */
+export interface TileMark {
+  border: 'green' | 'red' | 'plain' | null;
+  tags: TileTag[];
+}
+
+export const NO_MARK: TileMark = { border: null, tags: [] };
+
+interface MarkedTurn {
+  task: NightTask;
+  taps: Taps;
+  confirmed: boolean;
+  /** Whom the Seer has checked: this stands, whatever is changed afterwards. */
+  seen: PlayerId | null;
+  /** For a pick that has no effect. */
+  idleColor: IdlePick['color'];
+  /** The room setting. Without it every lit name looks alike. */
+  labels: boolean;
+}
+
+/** For a living player. Made on this phone from what its owner knows and taps, for the eyes of the owner only. */
+export function nightMarks(turn: MarkedTurn, id: PlayerId): TileMark {
+  const mark = markOf(turn, id);
+  return turn.labels ? mark : { border: mark.border && 'plain', tags: [] };
+}
+
+function markOf({ task, taps, confirmed, seen, idleColor }: MarkedTurn, id: PlayerId): TileMark {
+  const step = confirmed ? 1 : 0;
+  const tags: TileTag[] = [];
+  if (task.kind === 'wolf' && task.pack.includes(id)) tags.push({ corner: 'top', color: 'red', text: text.mate });
+  if (seen !== null) return id === seen ? { border: 'green', tags: [{ corner: 'bottom', color: 'green', text: text.labels.seer[1] }] } : NO_MARK;
+
+  const isHealed = task.kind === 'witch' && taps.moon > 0 && task.healable[taps.moon - 1] === id;
+  if (isHealed) tags.push({ corner: 'bottom', color: 'green', text: text.labels.heal[step] });
+  const picks = shownPicks(task, taps);
+  if (!picks.includes(id)) return { border: isHealed ? 'green' : null, tags };
+
+  /** The heal of the same player has the lower corner. */
+  const corner = isHealed ? 'top' : 'bottom';
+  if (isRefused(task, id)) return { border: 'red', tags: [...tags, { corner, color: 'red', text: text.notAllowed }] };
+  if (task.kind === 'cupid') {
+    tags.push({ corner: 'top', color: 'green', text: String(picks.indexOf(id) + 1), heart: true });
+    if (confirmed) tags.push({ corner: 'bottom', color: 'green', text: text.coupled });
+    return { border: 'green', tags };
+  }
+  const [job, color] = jobOf(task, idleColor);
+  return { border: color, tags: [...tags, { corner, color, text: text.labels[job][step] }] };
+}
+
+function jobOf(task: NightTask, idleColor: IdlePick['color']): [keyof typeof text.labels, IdlePick['color']] {
+  if (pickMode(task) === 'act') {
+    if (task.kind === 'wolf') return ['wolf', 'red'];
+    if (task.kind === 'witch') return ['poison', 'red'];
+    if (task.kind === 'seer' || task.kind === 'guard' || task.kind === 'hunter') return [task.kind, 'green'];
+  }
+  return ['idle', idleColor];
 }
 
 function draft(task: NightTask, { none, moon, star, card }: Taps, valid: PlayerId[]): NightChoice | null {

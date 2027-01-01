@@ -67,8 +67,8 @@ function Body(props: NightCardProps) {
         </Hero>
       );
     }
-    // Nobody was chosen on purpose, or it is too late to choose, or the name is not allowed.
-    const isNobody = confirmed || taps.none || reading.problem !== null;
+    // Nobody was chosen on purpose, or it is too late to choose.
+    const isNobody = confirmed || taps.none;
     return (
       <Hero tone={isNobody ? 'grey' : 'gold'} label={isNobody ? text.counts : texts.ask}>
         {isNobody ? texts.none : text.tapName}
@@ -191,7 +191,10 @@ function Body(props: NightCardProps) {
           ) : (
             pick(reading.inspect, 'gold', { ask: text.seer, picked: text.seerPick, none: text.seerNone }, text.seerConfirm)
           )}
-          <Chips>{common(!task.inspected)}</Chips>
+          <Chips>
+            {task.inspected && <Chip tone="gold">{text.seerLocked}</Chip>}
+            {common(!task.inspected)}
+          </Chips>
         </>
       );
 
@@ -205,6 +208,7 @@ function Body(props: NightCardProps) {
           confirmed={confirmed}
           changing={changing}
           packChanged={packChanged}
+          problem={problem}
           chips={common(task.limit > 0)}
         />
       );
@@ -224,7 +228,7 @@ function Body(props: NightCardProps) {
         <>
           {problem}
           {/* A button cannot be locked for these, a neighbour would see it: the card says so instead. */}
-          {taps.moon > 0 && heal === null && !reading.problem && <Banner tone="gold">{text.moonIdle}</Banner>}
+          {taps.moon > 0 && heal === null && reading.problem !== 'samePlayer' && <Banner tone="gold">{text.moonIdle}</Banner>}
           {taps.star && !poisonLeft && <Banner tone="gold">{text.starIdle}</Banner>}
           <Hero tone={victims.length > 0 ? 'red' : 'grey'} label={text.victims}>
             {victims.map(name).join(', ') || (victimHidden ? text.victimHidden : text.nobody)}

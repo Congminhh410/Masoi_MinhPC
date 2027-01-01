@@ -28,6 +28,8 @@ export interface PracticeOptions {
   start: SituationId;
   /** Whom the situation is about, for the ones that need a player. */
   startWith: PlayerId;
+  /** The room setting `showNightLabels`. */
+  labels: boolean;
 }
 
 export const defaultOptions = (): PracticeOptions => ({
@@ -40,6 +42,7 @@ export const defaultOptions = (): PracticeOptions => ({
   couple: 'random',
   start: 'night1',
   startWith: 1,
+  labels: true,
 });
 
 /** The user always sits at seat 0. */
@@ -101,6 +104,7 @@ function dealtRoom({ config, avatars }: PracticeSetup, { hands, spares, potions 
     continueWithoutHost: false,
     keepAwake: false,
     nightWaitsForAll: true,
+    showNightLabels: true,
   } as const;
   const error = desk.request(USER, { op: 'start', code: '', settings });
   if (error) throw new Error(`Practice game not started: ${error}`);

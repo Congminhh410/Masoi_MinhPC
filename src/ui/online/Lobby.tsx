@@ -214,7 +214,7 @@ interface SettingsProps {
 
 /** The two parts of the rules form that only exist online. */
 function RoomRules({ settings, onChange }: SettingsProps) {
-  const toggle = (key: 'continueWithoutHost' | 'keepAwake' | 'nightWaitsForAll') => (
+  const toggle = (key: 'continueWithoutHost' | 'keepAwake' | 'nightWaitsForAll' | 'showNightLabels') => (
     <label className="switch">
       <input
         type="checkbox"
@@ -248,6 +248,7 @@ function RoomRules({ settings, onChange }: SettingsProps) {
         <h2>{text.room}</h2>
         {toggle('nightWaitsForAll')}
         <p className="muted">{text.waitsHint}</p>
+        {toggle('showNightLabels')}
         {toggle('continueWithoutHost')}
         {toggle('keepAwake')}
       </div>
@@ -407,6 +408,7 @@ export function PlayerLobby({ room, pid, presence, restarted, onLeave }: LobbyPr
         {rules.wolfBiteWolf && <p className="muted">{text.withWolfBite}</p>}
         {rules.diseasedCub === 'cubOnly' && <p className="muted">{text.withCubOnly}</p>}
         {settings.nightWaitsForAll && <p className="muted">{text.withWait}</p>}
+        {!settings.showNightLabels && <p className="muted">{text.withoutLabels}</p>}
       </div>
     </Frame>
   );

@@ -36,6 +36,8 @@ function Field({ label, value, choices, onPick }: { label: string; value: string
   );
 }
 
+type SelectKey = Exclude<keyof PracticeOptions, 'labels'>;
+
 /** What the simulated players do. Only what can happen with this role and deck is shown. */
 export function PracticeOptionsForm({ options, names, role, counts, rules, isSetup, onChange }: PracticeOptionsFormProps) {
   const usable = usableOptions(role, counts, rules);
@@ -45,9 +47,9 @@ export function PracticeOptionsForm({ options, names, role, counts, rules, isSet
   const presets = starts.filter(({ preset }) => preset);
   const presetText = text.presets[role];
   /** A seat comes back from the select as text. */
-  const set = (key: keyof PracticeOptions) => (value: string) =>
+  const set = (key: SelectKey) => (value: string) =>
     onChange({ ...options, [key]: /^\d+$/.test(value) ? Number(value) : value });
-  const field = (key: keyof PracticeOptions, label: string, choices: Choice[]) => (
+  const field = (key: SelectKey, label: string, choices: Choice[]) => (
     <Field label={label} value={options[key]} choices={choices} onPick={set(key)} />
   );
 
@@ -88,6 +90,10 @@ export function PracticeOptionsForm({ options, names, role, counts, rules, isSet
         ...Object.entries(text.voteOptions),
         ...others.map(([seat, name]): Choice => [seat, text.voteFor(name)]),
       ])}
+      <label className="switch">
+        <input type="checkbox" checked={options.labels} onChange={(event) => onChange({ ...options, labels: event.target.checked })} />
+        {T.online.lobby.showNightLabels}
+      </label>
     </>
   );
 }

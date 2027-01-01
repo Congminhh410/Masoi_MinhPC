@@ -33,7 +33,7 @@ export function witchGuide(
     heal && roles.includes('wolfCub') && 'Đêm có 2 nạn nhân: bấm ① lần nữa để cứu người thứ hai.',
     poison && '② Sao = độc, chạm ② rồi chạm tên.',
     heal && poison && !witchBothPotions && 'Mỗi đêm chỉ dùng 1 bình.',
-    'Không dùng bình thì chạm 1 tên. Xong bấm Xác nhận.',
+    'Xong bấm Xác nhận. Không dùng bình thì bấm Xác nhận luôn.',
   ]
     .filter(Boolean)
     .join(' ');

@@ -6,7 +6,7 @@ import { roomView, seatView } from '../server/views';
 import { App } from '../src/App';
 import { ROLES, ROLE_IDS, defaultRules, defaultTimers, isWolfRole, validateSetup } from '../src/engine';
 import type { DeathCause, HouseRules, NightChoice, PlayerId, RoleCounts, RoleId } from '../src/engine';
-import type { SeatAction } from '../src/online/protocol';
+import type { RoomRequest, SeatAction } from '../src/online/protocol';
 import { SITUATIONS, cleanOptions, practiceProblem, situationsFor } from '../src/practice/situations';
 import type { PracticeProblem, SituationId } from '../src/practice/situations';
 import { godView, ownCheck, situationFacts } from '../src/practice/insight';
@@ -1424,6 +1424,9 @@ describe('the practice screens', () => {
     await wait(0);
   }
   const ROLE = /^Vai của bạn/;
+  const LABELS = 'Hiện nhãn hành động ngoài lá bài';
+  const INVALID = 'Lựa chọn không hợp lệ. Hãy chọn lại.';
+  const toast = () => document.querySelector('.toast')!.textContent;
 
   it('plays a whole game from one seat, without the network and without a clock', async () => {
     await open();
@@ -1456,7 +1459,7 @@ describe('the practice screens', () => {
     await press('Tiếp: chia vai');
     await press('Bắt đầu ván');
     const names = (selector: string) => [...document.querySelectorAll(selector)].map((node) => /Người \d/.exec(node.textContent!)![0]);
-    const CELLS = 'main .grid button:not(.last)';
+    const CELLS = 'main .grid button:not(.last), main .ngrid .tile:not(.none)';
     const first = names(CELLS);
     const seats = Array.from({ length: 8 }, (_, seat) => `Người ${seat + 1}`);
     expect(document.querySelector(CELLS)!.textContent).toBe('Người 1 Bạn');
@@ -1542,11 +1545,15 @@ describe('the practice screens', () => {
     expect(pageText()).toContain('Đêm 2');
     fireEvent.click(button('Người 3'));
     await press('Xác nhận');
-    expect(pageText()).toContain('Đã ghi nhận.');
+    expect(toast()).toBe(INVALID);
+    expect(pageText()).not.toContain('Đã ghi nhận.');
     expect(pageText()).not.toContain('đêm trước');
     fireEvent.keyDown(button(/^Lá bài của/), { key: 'Enter' });
     expect(document.querySelector('.kf-banner')!.textContent).toBe('ĐÊM TRƯỚC ĐÃ CHE · CHỌN LẠI');
     fireEvent.keyUp(button(/Bảo vệ/), { key: 'Enter' });
+    await press('Không chọn ai');
+    await press('Xác nhận');
+    expect(pageText()).toContain('Đã ghi nhận.');
     await press('Tùy chọn');
     expect(screen.getByRole('dialog').textContent).toContain('Đêm 1 bạn đã che Người 3.');
   });
@@ -1588,6 +1595,49 @@ describe('the practice screens', () => {
     expect(find('Đổi lựa chọn')).not.toBeNull();
     await press('Qua bước');
     expect(find('Đổi lựa chọn')).toBeNull();
+  });
+
+  it('lights the button of a wolf for a name that cannot be bitten, so that the press explains itself', async () => {
+    const table = start({ role: 'werewolf', options: { mates: 'silent' } });
+    const mate = gameOf(table).players.find(({ id, role }) => id !== 0 && isWolfRole(role))!.name;
+    const client = { send: async (request: RoomRequest) => table.send(request), watch: () => () => undefined };
+    const show = () => (
+      <OnlineGame client={client} room={roomView(table.room())} seat={seatView(table.room(), 0)} presence={null} now={() => 0} onExit={() => undefined} />
+    );
+    const { rerender } = render(show());
+    const tapName = async (name: string) => {
+      fireEvent.click(button(new RegExp(`^${name}\\b`)));
+      await wait(0);
+      rerender(show());
+    };
+    expect(button('Xác nhận').disabled).toBe(true);
+    await tapName(mate);
+    expect(button('Xác nhận').disabled).toBe(false);
+    await press('Xác nhận');
+    expect([toast(), table.room().drafts]).toEqual([INVALID, {}]);
+    // The lock of the pack is back once the name is legal.
+    await tapName(gameOf(table).players[biteable(table)[0]!]!.name);
+    expect([toast(), button('Xác nhận').disabled]).toEqual(['', true]);
+  });
+
+  it('switches the labels at once, and a step back does not bring them back', async () => {
+    await begin('guard', () => {
+      expect((screen.getByLabelText(LABELS) as HTMLInputElement).checked).toBe(true);
+    });
+    fireEvent.click(button('Người 2'));
+    const tags = () => [...document.querySelectorAll('.ngrid .tag')].map((node) => node.textContent);
+    expect(tags()).toEqual(['che']);
+    await press('Tùy chọn');
+    fireEvent.click(screen.getByLabelText(LABELS));
+    await press('Đóng');
+    expect(tags()).toEqual([]);
+    expect(document.querySelector('.tile.sel-plain')!.textContent).toBe('Người 2');
+    await press('Qua bước');
+    await press('Chọn bước');
+    fireEvent.click(within(dialog()).getAllByText(/quay lại/)[0]!.closest('button')!);
+    await wait(0);
+    fireEvent.click(button('Người 2'));
+    expect([document.querySelectorAll('.tile.sel-plain').length, tags()]).toEqual([1, []]);
   });
 
   it('leaves the button of a wolf in a real room lit while the pack disagrees', async () => {
@@ -1760,8 +1810,7 @@ describe('the practice screens', () => {
     while (!label()!.includes('Lượt đêm chung')) await press('Qua bước');
     fireEvent.click(button('Người 1 Bạn'));
     await press('Xác nhận');
-    expect(pageText()).toContain('Đã ghi nhận.');
-    await press('Đổi lựa chọn');
+    expect(toast()).toBe(INVALID);
     fireEvent.click(button('Người 2'));
     await press('Xác nhận');
     expect(find('Đổi lựa chọn')).not.toBeNull();

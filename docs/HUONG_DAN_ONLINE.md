@@ -109,7 +109,7 @@ Trong sảnh chờ, chủ phòng mở **Luật & giờ**:
 - Thẻ **Đêm**, công tắc **Người chết ban đêm được trăng trối** (mặc định tắt). Tắt thì công bố người chết xong vào thẳng thảo luận.
 - Thẻ **Thợ săn**, công tắc **Treo cổ Thợ săn vẫn kéo theo** (mặc định tắt). Bật thì Thợ săn bị treo kéo theo người đã chọn đêm liền trước.
 - Thẻ **Ma sói**:
-  - **Sói được cắn Sói** (mặc định tắt). Bật thì Sói chọn được đồng bọn hoặc chính mình, nhưng chỉ cắn được khi mọi Sói còn sống cùng chọn và xác nhận người đó. Khi bật, ai chọn tên mình ban đêm cũng phải bấm **Xác nhận** 2 lần.
+  - **Sói được cắn Sói** (mặc định tắt). Bật thì Sói chọn được đồng bọn hoặc chính mình, nhưng chỉ cắn được khi mọi Sói còn sống cùng chọn và xác nhận người đó. Khi bật, ai chọn tên mình ban đêm cũng phải bấm **Xác nhận** 2 lần, trừ vai không được chọn chính mình: tên đó không hợp lệ.
   - **Sói phải cắn 1 người** (mặc định tắt). Bật thì bước Sói không có "Không chọn ai", hòa phiếu luôn cắn ngẫu nhiên trong nhóm hòa. Hết giờ hoặc chủ phòng bấm **Bỏ qua** mà chưa Sói nào chọn thì cắn ngẫu nhiên 1 người không phải Sói.
   - **Khi phiếu cắn bị hòa**: ngẫu nhiên trong nhóm hòa, hoặc không cắn ai.
   - **Khi Người bệnh trùng Sói con**: Sói không được cắn (mặc định), hoặc chỉ mất chức năng Sói con, tức vẫn cắn được 1 người.
@@ -119,6 +119,7 @@ Thẻ **Phòng**:
 - **Đêm đợi mọi người chọn xong** (mặc định bật). Bật thì đêm không đếm ngược: khi mọi người còn sống đã Xác nhận và bước đã chạy được 10–15 giây (ngẫu nhiên) thì tự sang bước sau. Lời cuối, thảo luận và bỏ phiếu vẫn tính giờ.
   Có người không chọn: chủ phòng bấm **Bỏ qua**. Chủ phòng mất mạng quá 60 giây thì người khác bấm **Bỏ qua thay chủ phòng** được.
 - **Chủ phòng mất mạng quá 60 giây: ai cũng bấm tiếp được** (mặc định tắt). Chỉ áp dụng ở màn buổi sáng và màn kết quả phiếu.
+- **Hiện nhãn hành động ngoài lá bài** (mặc định bật). Bật thì ô tên đang chọn ban đêm có viền màu và nhãn như "cắn", "soi", "che"; Sói thấy nhãn "sói" ở đồng bọn. Người ngồi cạnh nhìn vào máy có thể đoán ra vai. Tắt thì không có nhãn nào, ô đang chọn chỉ có viền xám ở mọi vai.
 - **Giữ màn hình luôn sáng** (mặc định bật). Máy không hỗ trợ thì tự bỏ qua.
 
 Trong mục **Roles**, ô tổng hợp báo thiếu hoặc thừa lá; **Chia cân bằng nhanh** đưa bộ bài về gợi ý cho số người đang có.
@@ -148,10 +149,13 @@ Không xin được ghế đang có người dùng, ghế của Máy và ghế c
 ## 6. Cần biết khi chơi
 
 - Mặc định đêm không đếm ngược: đủ người còn sống Xác nhận thì tự sang bước sau. Tắt "Đêm đợi mọi người chọn xong" thì đêm chờ hết đồng hồ hoặc chủ phòng bấm **Tiếp tục**.
-- Ban đêm: **nhấn giữ yên lá bài** khoảng 1/4 giây để xem vai và thông tin đêm, thả ra là úp lại. Vuốt qua lá bài thì chỉ cuộn, không mở bài. Ban ngày lá bài nằm ngay trên các nút bấm, cũng nhấn giữ để xem. Ban đêm chạm tên ngay bên dưới rồi bấm **Xác nhận**. Khi không giữ lá bài, vai nào cũng thấy màn hình giống nhau; người bên cạnh có thể thấy tên đang sáng. Tên không hợp lệ thì tính là không chọn ai: bên ngoài vẫn hiện "Đã ghi nhận" như mọi người, lý do chỉ nằm trong lá bài. Vì vậy hãy giữ lá bài để kiểm tra; đổi lại được đến khi sang bước mới.
+- Ban đêm: **nhấn giữ yên lá bài** khoảng 1/4 giây để xem vai và thông tin đêm, thả ra là úp lại. Vuốt qua lá bài thì chỉ cuộn, không mở bài. Ban ngày lá bài nằm ngay trên các nút bấm, cũng nhấn giữ để xem. Ban đêm chạm tên ngay bên dưới rồi bấm **Xác nhận**. Đổi lại được đến khi sang bước mới.
+- Nhãn trên ô tên ban đêm: "cắn", "độc" màu đỏ; "soi", "che", "bắn", "cứu" và tim 1, 2 của Cupid màu xanh lá. Bấm **Xác nhận** xong thì thành "đã cắn", "đã soi"... Người không có việc ở bước đó vẫn chạm tên được: nhãn "chọn" với màu xanh lá hoặc đỏ ngẫu nhiên, không có tác dụng. Chạm lại tên đang sáng thì bỏ chọn.
+- **Người ngồi cạnh nhìn vào máy có thể đoán ra vai** từ nhãn. Hãy che màn hình, hoặc chủ phòng tắt **Hiện nhãn hành động ngoài lá bài**.
+- Tên không hợp lệ (Tiên tri hoặc Thợ săn chọn chính mình, Bảo vệ che lại người đêm trước, Sói chọn Sói khi luật không cho, Phù thủy cứu và độc cùng một người) sáng đỏ. Bấm **Xác nhận** thì hiện "Lựa chọn không hợp lệ. Hãy chọn lại." và chưa gửi gì: phải chọn tên khác, hoặc bỏ chọn, rồi mới Xác nhận được. Lý do ghi trong lá bài. Hết giờ hoặc bị **Bỏ qua** trước đó thì lựa chọn đã xác nhận lần trước vẫn tính; chưa có thì tính là không chọn ai.
 - Trong lá bài chỉ có vai, một ô lớn cần nhìn và vài nhãn ngắn. Đỏ: Sói hoặc chết. Xanh lá: an toàn, đã khớp. Vàng: cần bạn chọn. Xanh dương: người yêu. Xám: không có việc. Cách đọc đầy đủ ở **Menu** > **Luật vai**.
-- Bước Phù thủy: ai cũng có nút **① Trăng** và **② Sao**. Phù thủy bấm **① Trăng** để cứu trước, rồi **② Sao** và 1 tên để đầu độc; tên chỉ tính khi **Sao** bật. Một lần **Xác nhận** gửi cả hai.
-- Tiên tri chạm 1 tên, bấm **Xác nhận** rồi giữ lá bài để xem kết quả. Ban ngày giữ lá bài vẫn đọc lại được kết quả đêm qua; tải lại trang thì mất dòng này.
+- Bước Phù thủy: ai cũng có nút **① Trăng** và **② Sao**. Phù thủy bấm **① Trăng** để cứu trước (đêm Sói cắn 2 người: bấm lần nữa để cứu người thứ 2, bấm tiếp để thôi), rồi **② Sao** và 1 tên để đầu độc; tên chỉ tính khi **Sao** bật. Một lần **Xác nhận** gửi cả hai.
+- Tiên tri chạm 1 tên, bấm **Xác nhận** rồi giữ lá bài để xem kết quả. Đã soi thì không đổi sang người khác được. Ban ngày giữ lá bài vẫn đọc lại được kết quả đêm qua; tải lại trang thì mất dòng này.
 - Ma sói giữ lá bài: ô trên là người bầy đang cắn (**CHƯA KHỚP** nếu mỗi Sói chọn một người), mục **Đồng bọn** ở dưới cho biết từng Sói cắn ai, dấu tích là đã xác nhận. Ban ngày lá bài của Sói cũng ghi tên đồng bọn. Sói **Xác nhận** được cả khi bầy chưa thống nhất, nhưng đêm chỉ tự sang bước khi cả bầy xác nhận giống nhau. Đồng bọn chuyển sang tên khác thì mọi Sói phải xác nhận lại, lá bài sẽ báo. Hết giờ hoặc bị **Bỏ qua** mà chưa thống nhất thì cắn người bị nhắm nhiều nhất, hòa thì theo luật "Khi phiếu cắn bị hòa". Khi không bật **Sói phải cắn 1 người**, Sói còn sống đã **Xác nhận** mà không chọn tên nào là 1 phiếu không cắn: tên phải nhiều phiếu hơn phiếu không cắn mới bị cắn, bằng nhau thì cũng theo luật hòa phiếu (ngẫu nhiên có thể ra không cắn ai). Sói chưa chọn hoặc chưa xác nhận thì không tính.
 - Thợ săn chọn sẵn người đi cùng vào ban đêm. Nếu chết trong đêm đó, người này chết theo.
 - Ban ngày: người nhiều phiếu nhất **lên giàn**, nói lời cuối, rồi cả làng chọn **Sống / Chết / Không vote**. Chỉ bị treo khi phiếu Chết nhiều hơn phiếu Sống. Ai chọn gì chỉ hiện sau khi chốt. Chủ phòng bấm **Tiếp tục** thì hiện màn **CHẾT** hoặc **SỐNG** kèm tên, có ai chết theo cũng ghi ở đó, không nói vai. Phiếu treo người trong Cặp đôi của mình tính là Không vote; khi người đó trên giàn, chọn Sống hay Chết đều tính là Sống.

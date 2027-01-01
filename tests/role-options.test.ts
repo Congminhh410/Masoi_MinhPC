@@ -50,6 +50,7 @@ function settingsOf(cards: RoleId[], { rules, ...more }: Omit<Settings, 'rules'>
     continueWithoutHost: false,
     keepAwake: true,
     nightWaitsForAll: false,
+    showNightLabels: true,
     ...more,
   };
 }
@@ -441,11 +442,15 @@ describe('every room setting', () => {
     const code = await started(table(), { nightWaitsForAll });
     expect(viewOf(code).deadline === null).toBe(nightWaitsForAll);
   };
+  // The labels themselves are drawn by the phone, see "the labels of the night" in online-ui.test.tsx.
+  const labels = async (showNightLabels: boolean) =>
+    expect(viewOf(await started(table(), { showNightLabels })).settings.showNightLabels).toBe(showNightLabels);
   const SETTINGS: Values<Omit<RoomSettings, 'counts' | 'rules' | 'timers'>> = {
     wolfTie: { random: () => tie('random', 1), none: () => tie('none', 0) },
     continueWithoutHost: { true: () => withoutHost(true, null), false: () => withoutHost(false, 'notHost') },
     keepAwake: { true: () => awake(true), false: () => awake(false) },
     nightWaitsForAll: { true: () => waits(true), false: () => waits(false) },
+    showNightLabels: { true: () => labels(true), false: () => labels(false) },
   };
   it.each(testsOf(SETTINGS))('%s = %s', async (_option, _value, play) => {
     await play();

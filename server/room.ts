@@ -101,6 +101,7 @@ function defaultSettings(): RoomSettings {
     continueWithoutHost: false,
     keepAwake: true,
     nightWaitsForAll: true,
+    showNightLabels: true,
   };
 }
 

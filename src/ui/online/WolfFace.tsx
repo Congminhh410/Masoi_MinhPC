@@ -24,12 +24,14 @@ interface WolfFaceProps extends Pick<GameProps, 'room' | 'seat'> {
   changing: boolean;
   /** A mate took back the confirmations of the pack. */
   packChanged: boolean;
+  /** A banner about a name that cannot be bitten. */
+  problem: ReactNode;
   /** Chips that every role may have. */
   chips: ReactNode;
 }
 
 /** Above: whom the pack bites as it stands. Below: every wolf with its own pick. */
-export function WolfFace({ room, seat, task, mine, confirmed, changing, packChanged, chips }: WolfFaceProps) {
+export function WolfFace({ room, seat, task, mine, confirmed, changing, packChanged, problem, chips }: WolfFaceProps) {
   const { players, rules } = gameOf(room);
   const me = seat.seat!;
   const name = (id: PlayerId) => players[id]!.name;
@@ -134,6 +136,7 @@ export function WolfFace({ room, seat, task, mine, confirmed, changing, packChan
   return (
     <>
       {cub}
+      {problem}
       {mine?.includes(me) && <Banner tone="red">{text.selfBite}</Banner>}
       {loverNews && (
         <Banner tone="blue">
